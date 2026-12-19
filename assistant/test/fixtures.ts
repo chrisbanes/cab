@@ -628,3 +628,107 @@ export function recordingPush() {
     },
   };
 }
+
+/**
+ * A fake MCP client: `mcp add|get|list|remove` as Claude Code, Codex and Antigravity answer
+ * them, kept in each one's config file under $HOME. Every call is logged to
+ * $HOME/client-calls.log, one JSON array per line.
+ */
+const fakeMcpClient = String.raw`
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+const [client, mcp, verb, ...rest] = process.argv.slice(2);
+const home = process.env.HOME;
+appendFileSync(join(home, "client-calls.log"), JSON.stringify([client, mcp, verb, ...rest]) + "\n");
+if (mcp !== "mcp") process.exit(2);
+const fail = (message) => { process.stderr.write(message + "\n"); process.exit(1); };
+const read = (file) => (existsSync(file) ? readFileSync(file, "utf8") : undefined);
+const write = (file, text) => { mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, text); };
+const json = (value) => JSON.stringify(value, null, 2) + "\n";
+const after = (args) => { if (args[0] !== "--") process.exit(2); return args.slice(1); };
+if (client === "claude") {
+  const file = join(home, ".claude.json");
+  const config = JSON.parse(read(file) ?? "{}");
+  const servers = config.mcpServers ?? {};
+  if (verb === "add") {
+    if (rest.slice(0, 3).join(" ") !== "--scope user cab") process.exit(2);
+    if (servers.cab) fail("MCP server cab already exists in user config");
+    const [command, ...args] = after(rest.slice(3));
+    write(file, json({ ...config, mcpServers: { ...servers, cab: { type: "stdio", command, args, env: {} } } }));
+  } else if (verb === "get") {
+    const server = servers[rest[0]];
+    if (!server) fail("No MCP server named \"" + rest[0] + "\".");
+    console.log(rest[0] + ":\n  Scope: User config (available in all your projects)\n  Status: ✘ Failed to connect\n  Type: stdio\n  Command: " + server.command + "\n  Args: " + server.args.join(" ") + "\n");
+  } else if (verb === "remove") {
+    if (rest.join(" ") !== "cab --scope user") process.exit(2);
+    if (!servers.cab) fail("No MCP server named \"cab\" in user scope");
+    delete servers.cab;
+    write(file, json({ ...config, mcpServers: servers }));
+  } else process.exit(2);
+} else if (client === "codex") {
+  const file = join(home, ".codex", "config.toml");
+  const text = read(file) ?? "";
+  const header = "[mcp_servers.cab]\n";
+  const start = text.indexOf(header);
+  const next = start < 0 ? -1 : text.indexOf("\n[", start);
+  const end = next < 0 ? text.length : next + 1;
+  const without = () => {
+    const kept = text.slice(0, start) + text.slice(end);
+    return text.slice(0, start).endsWith("\n\n") && end === text.length ? kept.slice(0, -1) : kept;
+  };
+  if (verb === "add") {
+    if (rest[0] !== "cab") process.exit(2);
+    const [command, ...args] = after(rest.slice(1));
+    const base = start < 0 ? text : without();
+    write(file, base + (base ? "\n" : "") + header + "command = " + JSON.stringify(command) + "\nargs = [" + args.map((a) => JSON.stringify(a)).join(", ") + "]\n");
+  } else if (verb === "get") {
+    if (rest.join(" ") !== "cab --json") process.exit(2);
+    if (start < 0) fail("Error: No MCP server named 'cab' found.");
+    const table = Object.fromEntries(text.slice(start + header.length, end).split("\n").filter(Boolean).map((line) => line.split(" = ")));
+    console.log(json({ name: "cab", enabled: true, transport: { type: "stdio", command: JSON.parse(table.command), args: JSON.parse(table.args), env: null }, tool_timeout_sec: table.tool_timeout_sec ? Number(table.tool_timeout_sec) : null }));
+  } else if (verb === "remove") {
+    if (rest[0] !== "cab") process.exit(2);
+    if (start < 0) console.log("No MCP server named 'cab' found.");
+    else write(file, without());
+  } else process.exit(2);
+} else if (client === "agy") {
+  const file = join(home, ".gemini", "config", "mcp_config.json");
+  const config = JSON.parse(read(file) ?? "{}");
+  const servers = config.mcpServers ?? {};
+  if (verb === "add") {
+    const [command, ...args] = after(rest.slice(1));
+    write(file, json({ ...config, mcpServers: { ...servers, [rest[0]]: { args, command, disabled: false } } }));
+  } else if (verb === "list") {
+    const names = Object.keys(servers);
+    if (!names.length) console.log("No MCP servers configured.");
+    else console.log(["NAME  TYPE   STATUS   COMMAND/URL", ...names.map((n) => n + "  stdio  enabled  " + [servers[n].command, ...servers[n].args].join(" "))].join("\n"));
+  } else if (verb === "remove") {
+    if (!servers[rest[0]]) fail("Error: MCP server \"" + rest[0] + "\" not found");
+    delete servers[rest[0]];
+    write(file, json({ ...config, mcpServers: servers }));
+  } else process.exit(2);
+} else process.exit(2);
+`;
+
+/**
+ * Writes the fake MCP client into `dir` and returns, for a client executable's name, the shell
+ * line that hands its `mcp` calls to the fake.
+ */
+export async function fakeMcpClientDispatch(dir: string) {
+  const script = join(dir, "fake-mcp-client.mjs");
+  await writeFile(script, fakeMcpClient);
+  return (name: string) =>
+    `[ "$1" = mcp ] && exec '${process.execPath}' '${script}' ${name} "$@"`;
+}
+
+/** Fake `claude`, `codex` and `agy` executables in `dir` that answer only `mcp` calls. */
+export async function fakeMcpClients(
+  dir: string,
+  names: readonly string[] = ["claude", "codex", "agy"],
+) {
+  const dispatch = await fakeMcpClientDispatch(dir);
+  for (const name of names) {
+    await writeFile(join(dir, name), `#!/bin/sh\n${dispatch(name)}\nexit 2\n`);
+    await chmod(join(dir, name), 0o755);
+  }
+}

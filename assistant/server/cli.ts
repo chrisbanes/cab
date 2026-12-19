@@ -20,6 +20,7 @@ import { type Database, openDatabase, schemaVersion } from "./db.js";
 import { AssistantHttp } from "./http.js";
 import { InitAbort, Prompter, readText, runInit } from "./init.js";
 import { serveMcp } from "./mcp.js";
+import { connectClient, disconnectClient } from "./connect.js";
 import { type McpClient, mcpClients } from "./mcp-setup.js";
 import {
   askDecision,
@@ -35,7 +36,11 @@ import {
 } from "./outside-client.js";
 import { type Evidence, evidenceSchema, refusalIssues } from "./questions.js";
 import { AssistantService, acquire, readConfig } from "./service.js";
-import { serviceActions, serviceCommand } from "./service-install.js";
+import {
+  installedJob,
+  serviceActions,
+  serviceCommand,
+} from "./service-install.js";
 import {
   formatWatchFile,
   missingDomains,
@@ -52,11 +57,17 @@ const usage = `Usage: cab-assistant <command> [--data-dir DIR]
 
 Commands:
   init [--runtime claude|codex] [--model M] [--install-service] [--starter NAME] [--sample]
-       [--check-ins HH:MM,...|none] [--connect claude,codex] [--port N] [--origin URL]...
+       [--check-ins HH:MM,...|none] [--connect claude,codex,antigravity] [--port N]
+       [--origin URL]...
                                     Set up the runtime, password, phone access and MCP clients
                                     (see docs/init.md)
   serve [--port N] [--origin URL]...
                                     Serve the assistant on 127.0.0.1 (default port 8788)
+  connect claude|codex|antigravity [--url URL] [--print] [--yes] [--rotate]
+                                    Give a coding agent cab's MCP server, through its own
+                                    mcp add, and the cab skill (see docs/mcp.md)
+  disconnect claude|codex|antigravity
+                                    Remove them and revoke the agent's credential
   password                          Set the sign-in password: a masked prompt, or stdin when piped
   credential issue --name NAME --scope read|read-write [--app t3|github|web]...
                                     --app: an app its asks may name with ask --from
@@ -175,6 +186,9 @@ const parse = (argv: string[]) =>
       sample: { type: "boolean" },
       "check-ins": { type: "string" },
       connect: { type: "string" },
+      print: { type: "boolean" },
+      yes: { type: "boolean" },
+      rotate: { type: "boolean" },
     },
   });
 
@@ -231,7 +245,9 @@ async function main(argv: string[]): Promise<number> {
       return usageError("--port takes a port number");
     const connect = values.connect?.split(",").map((c) => c.trim());
     if (connect?.some((c) => !Object.hasOwn(mcpClients, c)))
-      return usageError("--connect takes claude, codex or both: claude,codex");
+      return usageError(
+        "--connect takes claude, codex or antigravity, comma-separated",
+      );
     try {
       servedOrigins(values.origin ?? [], port);
     } catch (error) {
@@ -254,6 +270,57 @@ async function main(argv: string[]): Promise<number> {
       error: process.stderr,
       database: (use) => withDatabase(dataDir, use),
     });
+  }
+  if (command === "connect" || command === "disconnect") {
+    const client = action ?? "";
+    if (positionals.length !== 2 || !Object.hasOwn(mcpClients, client))
+      return usageError(
+        `${command} takes one client: claude, codex or antigravity`,
+      );
+    const options = {
+      dataDir,
+      database: <T>(use: (db: Database) => T) => withDatabase(dataDir, use),
+      out: (line = "") => process.stdout.write(`${line}\n`),
+    };
+    if (command === "disconnect")
+      return disconnectClient(client as McpClient, options);
+    let url = values.url;
+    if (url === undefined)
+      url = `http://127.0.0.1:${(await installedJob(dataDir, process.platform))?.job?.port ?? 8788}`;
+    else {
+      let parsed: URL;
+      try {
+        parsed = new URL(url);
+      } catch {
+        return usageError(`--url is not a URL: ${url}`);
+      }
+      const insecure = insecureOriginError(parsed);
+      if (insecure) return usageError(insecure);
+    }
+    const prompter = process.stdin.isTTY
+      ? new Prompter(process.stdin, process.stdout)
+      : undefined;
+    try {
+      return await connectClient(client as McpClient, {
+        ...options,
+        url,
+        print: values.print,
+        yes: values.yes,
+        rotate: values.rotate,
+        confirm: prompter && ((question) => prompter.confirm(question, true)),
+      });
+    } catch (error) {
+      if (error instanceof InitAbort) {
+        console.error("Cancelled.");
+        return 130;
+      }
+      console.error(
+        `Could not connect ${mcpClients[client as McpClient]}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return 1;
+    } finally {
+      prompter?.close();
+    }
   }
   if (command === "credential" && (action === "issue" || action === "revoke")) {
     return withDatabase(dataDir, (db) => {

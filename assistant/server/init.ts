@@ -9,18 +9,14 @@ import { writeAtomic } from "./config-file.js";
 import { CredentialStore } from "./credentials.js";
 import type { Database } from "./db.js";
 import { resolveOnPath } from "./executable.js";
-import {
-  type McpClient,
-  mcpClients,
-  mcpSetup,
-  shellWord,
-} from "./mcp-setup.js";
+import { type ConnectOptions, connectClient } from "./connect.js";
+import { clientExecutables, type McpClient, mcpClients } from "./mcp-setup.js";
 import {
   askDecision,
   OutsideClientError,
   outsideAsk,
 } from "./outside-client.js";
-import { CREDENTIAL_TOKEN_PATTERN, canonicalTimeZone } from "./contracts.js";
+import { canonicalTimeZone } from "./contracts.js";
 import type { Agent } from "./runtime.js";
 import { configSchema } from "./service.js";
 import {
@@ -57,6 +53,10 @@ export interface InitOptions {
   checkIns?: string | undefined;
   /** The MCP clients to connect; offered one by one when interactive and absent. */
   connect?: McpClient[] | undefined;
+  /** The HOME the MCP clients run under; the user's by default. */
+  home?: string | undefined;
+  /** Runs an MCP client's executable; tests pass a fake. */
+  runClient?: ConnectOptions["run"];
   /** Prompts only when true; otherwise every choice comes from the flags and `input` is the password. */
   interactive: boolean;
   input: TtyInput;
@@ -681,12 +681,27 @@ async function init(
         : prompter &&
           (await prompter.confirm(
             `Connect ${mcpClients[client]} to cab (cab-assistant mcp)?`,
-            state[client] !== "missing",
+            await resolveOnPath(clientExecutables[client]).then(
+              () => true,
+              () => false,
+            ),
           )))
     )
       continue;
     try {
-      await connect(options, client, url, out);
+      if (
+        (await connectClient(client, {
+          dataDir,
+          database: options.database,
+          out,
+          url,
+          // The offer, or --connect, was the confirmation.
+          yes: true,
+          home: options.home,
+          run: options.runClient,
+        })) !== 0
+      )
+        failed = true;
     } catch (error) {
       failed = true;
       out(
@@ -803,53 +818,6 @@ async function init(
 /** The address to open on a phone: the first https origin, else the first one given. */
 function phoneOrigin(origins: readonly string[]): string | undefined {
   return origins.find((value) => value.startsWith("https:")) ?? origins[0];
-}
-
-/** Gives `client` a read-write credential in its own token file, unless it has one, and prints its setup. */
-async function connect(
-  options: InitOptions,
-  client: McpClient,
-  url: string,
-  out: (line?: string) => void,
-): Promise<void> {
-  const name = mcpClients[client];
-  const dir = join(options.dataDir, "tokens");
-  const file = join(dir, `${client}.token`);
-  const held = await readFile(file, "utf8").catch(
-    (error: NodeJS.ErrnoException) =>
-      error.code === "ENOENT" || error.code === "ENOTDIR"
-        ? undefined
-        : Promise.reject(error),
-  );
-  if (held === undefined) {
-    // Before issuing, so a path that cannot hold the file leaves no credential behind.
-    await mkdir(dir, { recursive: true, mode: 0o700 });
-    const issued = await options.database((db) => {
-      const { credential, token } = new CredentialStore(db).issue({
-        name,
-        scope: "read-write",
-      });
-      return { id: credential.id, token };
-    });
-    try {
-      await writeAtomic(file, `${issued.token}\n`, false);
-    } catch (error) {
-      // Nobody holds the token, so its credential goes too.
-      await options.database((db) => new CredentialStore(db).revoke(issued.id));
-      throw error;
-    }
-    out(`Issued ${name} a read-write credential in ${file}.`);
-  } else {
-    const id = CREDENTIAL_TOKEN_PATTERN.exec(held.split(/\r?\n/)[0]!)?.[1];
-    out(
-      `Kept ${name}'s token file ${file}. To replace it, revoke its credential with cab-assistant credential revoke --id ${id ?? "ID"} --data-dir ${shellWord(options.dataDir)}, delete the file, then run init again.`,
-    );
-  }
-  out(
-    client === "claude"
-      ? `Add cab to Claude Code:\n  ${mcpSetup(client, file, url)}`
-      : `Add cab to Codex in ~/.codex/config.toml:\n${mcpSetup(client, file, url)}`,
-  );
 }
 
 /** Asks one decision through a credential that exists only for this call. */

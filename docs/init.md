@@ -7,7 +7,8 @@ carries the sign-in password.
 ```
 cab-assistant init [--runtime claude|codex] [--model MODEL] [--install-service]
                    [--starter NAME] [--sample] [--check-ins HH:MM,...|none]
-                   [--connect claude,codex] [--port N] [--origin URL]... [--data-dir DIR]
+                   [--connect claude,codex,antigravity] [--port N] [--origin URL]...
+                   [--data-dir DIR]
 ```
 
 Run it again at any time: each step reports what it did or skipped, and nothing is replaced
@@ -82,19 +83,20 @@ supervisor, or as a `systemd --user` service
    An already installed service is reported and left alone, and the sign-in address init
    prints is the one that service was installed with. An install failure is reported,
    the rest of init continues, and the exit code is 1.
-7. **MCP clients.** Offers to connect Claude Code and Codex to
-   [`cab-assistant mcp`](mcp.md), one at a time, defaulting to yes for a runtime found on
-   `PATH`. `--connect claude,codex` (or one of them) connects those without asking; without
-   it a non-interactive run connects none. Each client gets a `read-write` credential named
-   `Claude Code` or `Codex` in `<data dir>/tokens/<client>.token` (mode 0600, directory 0700),
-   and init prints the `claude mcp add` command or the Codex `[mcp_servers.cab]` table that
-   uses it, at `http://127.0.0.1:PORT` (an installed service's port, else `--port`). It never prints the
-   token and never edits `~/.claude.json` or `~/.codex/config.toml`. The credential expires
-   after 90 days, like any `credential issue`. A re-run keeps an existing token file and
-   issues no credential: to replace it, revoke its credential with
-   `cab-assistant credential revoke --id ID --data-dir DIR`, delete the file and run init again. If the
-   file cannot be written, its new credential is revoked, the rest of init continues and the
-   exit code is 1.
+7. **MCP clients.** Offers to connect Claude Code, Codex and Antigravity to
+   [`cab-assistant mcp`](mcp.md), one at a time, defaulting to yes for a client whose
+   executable (`claude`, `codex`, `agy`) is on `PATH`. `--connect claude,codex,antigravity`
+   (or some of them) connects those without asking; without it a non-interactive run
+   connects none. Each accepted client is set up as
+   [`cab-assistant connect`](mcp.md#connecting-a-coding-agent) sets it up, at
+   `http://127.0.0.1:PORT` (an installed service's port, else `--port`): the offer, or
+   `--connect`, is its confirmation. It gets a `read-write` credential named `Claude Code`,
+   `Codex` or `Antigravity` in `<data dir>/tokens/<client>.token` (mode 0600, directory
+   0700), its own `mcp add` command runs, and the cab skill is written to its skills
+   directory. The token is never printed. A re-run keeps a live credential and replaces an
+   expired or revoked one. A client not on `PATH`, or a step that fails, is reported with
+   the setup to apply by hand, the rest of init continues and the exit code is 1; a new
+   credential whose token file cannot be written is revoked.
 8. **Starter watch.** Lists the package's bundled starters (`assistant/starters/`, see
    [watch files](watch-files.md)) and imports the one you choose (`--starter ID`, the file
    name without `.md`) paused, as `watch import` does, printing what it requires. A watch
