@@ -1,7 +1,7 @@
 # Asking from an MCP client
 
 `cab-assistant mcp` is an MCP server on stdio. It gives an agent that cab does not run, such
-as Claude Code or Codex, five tools: `cab_ask` asks you a decision, which shows in Today
+as Claude Code, Codex or Antigravity, five tools: `cab_ask` asks you a decision, which shows in Today
 named by the credential that asked it, `cab_wait` waits for your answer, `cab_withdraw`
 takes back a decision that no longer matters, `cab_list_open` lists the decisions it has
 asked, and `cab_next_check_in` says when you next check in. An agent ends its turn after
@@ -13,17 +13,85 @@ of the [outside decision routes](design/assistant-api.md#outside-decisions), lik
 cab-assistant mcp [--url URL] [--token-file FILE]
 ```
 
+## Connecting a coding agent
+
+```
+cab-assistant connect claude|codex|antigravity [--url URL] [--print] [--yes] [--rotate]
+                                               [--data-dir DIR]
+cab-assistant disconnect claude|codex|antigravity [--data-dir DIR]
+```
+
+`connect` installs cab in a local coding agent: a credential, the agent's `cab` MCP entry
+and the [cab skill](#the-cab-skill). It changes only what differs, says what it did or
+kept, and never prints the token.
+
+1. **Credential.** A `read-write` credential named `Claude Code`, `Codex` or `Antigravity`
+   in `<data dir>/tokens/<client>.token` (mode 0600, directory 0700), the same one
+   [init](init.md#what-it-does) sets up. A live one is kept. A missing, expired or revoked
+   one is replaced and reported. `--rotate` issues a new one and revokes the old. A running
+   agent's `cab-assistant mcp` read its token when it started: after a replacement,
+   restart the agent or reconnect its cab MCP server.
+2. **MCP entry.** cab runs the agent's own command, without a shell:
+   `claude mcp add --scope user cab -- cab-assistant mcp --token-file FILE --url URL`,
+   `codex mcp add cab -- …` or `agy mcp add cab -- …`. Codex's has no flag for
+   `tool_timeout_sec`, so cab then sets `tool_timeout_sec = 120` in the `[mcp_servers.cab]`
+   table it just added; that is the only client config cab edits itself, and the rest of
+   `config.toml` is kept. An identical, enabled `cab` entry is left alone, read with
+   `claude mcp get cab`, `codex mcp get cab --json` or `agy mcp list`; if that read fails,
+   connect stops before changing anything. A `cab` entry that differs, or is disabled, is
+   replaced (Claude Code's with `claude mcp remove cab --scope user` first). A Claude Code
+   `cab` entry outside user scope is left alone: connect stops and says so.
+3. **Skill.** The cab skill is written to the agent's user skills directory:
+   `~/.claude/skills/cab/SKILL.md` (under `CLAUDE_CONFIG_DIR` when it is set),
+   `~/.codex/skills/cab/SKILL.md` (under `CODEX_HOME` when it is set) or
+   `~/.gemini/config/skills/cab/SKILL.md`. A `cab` skill there with other content is never
+   overwritten; connect reports it. Nothing is installed in a project, and no `AGENTS.md`
+   is edited.
+
+The address is `--url`, else `http://127.0.0.1:PORT` with the port of the service installed
+for the data directory, else 8788.
+
+`connect` lists the changes and asks before making them. When stdin is not a terminal it
+applies them only with `--yes`; without it, it prints the setup below, changes nothing and
+exits 1. `--print` sets up the credential and prints the setup, even when the agent is already
+connected, without running the agent or writing the skill; it cannot be combined with
+`--rotate`. When the agent's executable is not on `PATH`, connect prints the setup,
+changes nothing and exits 1.
+
+`disconnect` undoes it: it runs the agent's `mcp remove cab`, deletes the cab skill only
+if its content is still what cab writes, revokes the credential and deletes its token
+file. Each step says what it did or skipped, and a failed step does not stop the next; a
+piece already gone is not an error, and a Claude Code `cab` entry outside user scope is
+left alone. When the agent's executable is not on `PATH`, its entry cannot be removed:
+disconnect still removes the skill and the credential, and exits 1. A cab
+skill written by an older version of cab, whose text has changed since, counts as not
+cab's and is left in place.
+
+`--url` takes an `http:` or `https:` address, under the same rule as `mcp`'s.
+
+Exit codes: 0 done or declined; 1 a failure, an agent not on `PATH`, or a run without a
+terminal and without `--yes`; 2 a usage error, such as a connect option given to
+`disconnect`; 130 cancelled.
+
+### The cab skill
+
+The skill tells an agent when and how to use the tools, from one source in the package,
+[`assistant/skills/cab/SKILL.md`](../assistant/skills/cab/SKILL.md): ask only when waiting
+costs you more than the question does, name the app it asks from as `source`, word each
+option as the action it takes, and end its turn after `cab_ask`. A credential names no
+source app until you allow one ([the source](ask.md#the-source)), so until then the
+skill's asks fall back to asking without a source.
+
 ## Credential and address
 
 In the web app, Settings › Connected agents issues a `read` or `read-write` credential and
 shows its token once, with a suggested token file and, for `read-write`, the Claude Code and
 Codex setup below for it; save the token to that file, readable only by you. Settings also
 lists credentials and revokes them. From the command line,
-`cab-assistant init --connect claude,codex` (or one of them) sets up a credential for each
-client in a token file and prints the setup below with its path; see
-[init](init.md#what-it-does). The credential expires after 90 days, like any
-`credential issue`, and a re-run keeps the token file: to replace it, revoke the credential,
-delete the file and run init again. To do it by hand, issue a `read-write` credential for the
+[`cab-assistant connect`](#connecting-a-coding-agent) sets up the credential, the entry and
+the skill; `init --connect` does the same. The credential expires after 90 days, like any
+`credential issue`; run connect again to replace an expired or revoked one. To do it by
+hand, issue a `read-write` credential for the
 agent straight into a file only you can read, so the token is never shown; `set -C` keeps
 an existing token file:
 
@@ -80,6 +148,14 @@ tool_timeout_sec = 120
 Codex stops a tool call after `tool_timeout_sec`, 60 seconds by default. Keep `cab_wait`'s
 `timeoutSeconds` below it. `codex exec` rejects tool approval requests, so for
 non-interactive runs also set `default_tools_approval_mode = "approve"` on the server.
+
+## Antigravity
+
+Add the server for your user:
+
+```sh
+agy mcp add cab -- cab-assistant mcp --token-file ~/.cab-assistant/tokens/antigravity.token --url http://127.0.0.1:8788
+```
 
 ## Tools
 
@@ -185,7 +261,8 @@ otherwise cab does not deliver it. A resumed agent may call `cab_wait` once with
 
 `cab_wait` is for scripts and for answers expected within the call. A script waits in steps:
 call `cab_wait` with a timeout below the client's tool-call timeout, and call it again while
-`timedOut` is true. Tell an agent how to ask in its instructions, for example: "Ask with
+`timedOut` is true. The [cab skill](#the-cab-skill) tells an agent to end its turn. To tell
+it yourself, put it in its instructions, for example: "Ask with
 cab_ask, then end your turn. When you are resumed, call cab_wait once with the decision id to
 read the answer." For a script that must have the answer first: "Ask with cab_ask, then call
 cab_wait until the decision is no longer open."

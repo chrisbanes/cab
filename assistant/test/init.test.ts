@@ -30,11 +30,16 @@ import {
   runInit,
   type TtyInput,
 } from "../server/init.js";
-import { mcpSetup } from "../server/mcp-setup.js";
+import { mcpSetup, shellWord } from "../server/mcp-setup.js";
 import { configSchema } from "../server/service.js";
 import { launchAgentPlist } from "../server/service-install.js";
 import { systemdUnit } from "../server/service-systemd.js";
-import { createFixture, sessionClient } from "./fixtures.js";
+import {
+  createFixture,
+  fakeMcpClientDispatch,
+  fakeMcpClients,
+  sessionClient,
+} from "./fixtures.js";
 
 const cli = fileURLToPath(new URL("../server/cli.js", import.meta.url));
 const password = "correct horse battery staple";
@@ -48,7 +53,7 @@ async function temp(t: TestContext, prefix = "cab-init-") {
 
 type Login = "in" | "out" | "none";
 
-/** A directory of fake `claude`, `codex` and `tailscale` executables. */
+/** A directory of fake `claude`, `codex` and `tailscale` executables; the first two also answer `mcp` calls. */
 async function fakes(
   t: TestContext,
   {
@@ -62,8 +67,9 @@ async function fakes(
   },
 ) {
   const dir = await temp(t, "cab-init-bin-");
+  const mcp = await fakeMcpClientDispatch(dir);
   const script = async (name: string, body: string) => {
-    await writeFile(join(dir, name), `#!/bin/sh\n${body}\n`);
+    await writeFile(join(dir, name), `#!/bin/sh\n${mcp(name)}\n${body}\n`);
     await chmod(join(dir, name), 0o755);
   };
   if (claude !== "none")
@@ -127,7 +133,7 @@ async function init(
     assert.ok(!stdout.includes(secret), "a secret is in stdout");
     assert.ok(!stderr.includes(secret), "a secret is in stderr");
   }
-  return { code, stdout, stderr, dir };
+  return { code, stdout, stderr, dir, home };
 }
 
 async function accepts(dataDir: string, candidate: string) {
@@ -408,7 +414,10 @@ async function inProcess(
   const output = sink();
   const error = sink();
   const dbFile = join(options.dataDir, "assistant.sqlite");
+  // Never the operator's own client config or skills.
+  const home = await temp(t, "cab-init-home-");
   const code = await runInit({
+    home,
     // Nothing listens here, so the sample offer is never made.
     port: 1,
     installService: false,
@@ -428,7 +437,7 @@ async function inProcess(
     ...options,
   });
   process.env.PATH = previous;
-  return { code, stdout: output.text(), stderr: error.text() };
+  return { code, stdout: output.text(), stderr: error.text(), home };
 }
 
 /** A loader for one bundled starter, `nudge`. */
@@ -646,7 +655,7 @@ test("init adds a starter's domains to config.json only when the operator says y
   const interactive = async (answer: string) => {
     const dataDir = await start();
     const input = terminal();
-    input.write(`skip\rpa55word\rpa55word\rn\rn\r${answer}\r`);
+    input.write(`skip\rpa55word\rpa55word\rn\rn\rn\r${answer}\r`);
     const run = await inProcess(t, path, {
       dataDir,
       interactive: true,
@@ -764,7 +773,7 @@ test("init on Linux offers the service and reports an installed unit's address",
   const path = await fakes(t, { claude: "in" });
   const dataDir = join(await temp(t), "data");
   const input = terminal();
-  input.write("skip\rpa55word\rpa55word\rn\rn\rn\r");
+  input.write("skip\rpa55word\rpa55word\rn\rn\rn\rn\r");
   const offered = await inProcess(t, path, {
     dataDir,
     interactive: true,
@@ -832,7 +841,7 @@ test("an interactive init asks for the password twice and keeps it off the scree
   const dataDir = join(await temp(t), "data");
   const input = terminal();
   // Mismatch first, then a match; answers wait in the buffer for their prompts.
-  input.write("skip\rone\rtwo\rpa55word\rpa55word\rn\rn\r");
+  input.write("skip\rone\rtwo\rpa55word\rpa55word\rn\rn\rn\r");
   const run = await inProcess(t, path, {
     dataDir,
     interactive: true,
@@ -880,7 +889,12 @@ test("accepting the default check-in times writes them in the host zone and Toda
   hostZone(t, "Europe/London");
   const path = await fakes(t, { claude: "in" });
   const dataDir = join(await temp(t), "data");
-  const run = await answered(t, path, dataDir, "\rpa55word\rpa55word\rn\rn\r");
+  const run = await answered(
+    t,
+    path,
+    dataDir,
+    "\rpa55word\rpa55word\rn\rn\rn\r",
+  );
   assert.equal(run.code, 0, run.stderr);
   assert.match(
     run.stdout,
@@ -904,7 +918,7 @@ test("accepting the default check-in times writes them in the host zone and Toda
     ).nextCheckInAt;
   assert.equal(await today(), null);
   // Defaults, then keep the password.
-  const accepted = await answered(t, path, fixture.dataDir, "\r\rn\rn\r");
+  const accepted = await answered(t, path, fixture.dataDir, "\r\rn\rn\rn\r");
   assert.equal(accepted.code, 0, accepted.stderr);
   assert.notEqual(await today(), null);
 });
@@ -917,7 +931,7 @@ test("an interactive init takes custom check-in times, re-asks after an invalid 
     t,
     path,
     custom,
-    "25:00\r 09:00 , 17:00\rpa55word\rpa55word\rn\rn\r",
+    "25:00\r 09:00 , 17:00\rpa55word\rpa55word\rn\rn\rn\r",
   );
   assert.equal(run.code, 0, run.stderr);
   assert.match(run.stdout, /^Check-ins: "25:00" is not an HH:MM time\.$/m);
@@ -938,7 +952,7 @@ test("an interactive init takes custom check-in times, re-asks after an invalid 
     t,
     path,
     skipped,
-    "skip\rpa55word\rpa55word\rn\rn\r",
+    "skip\rpa55word\rpa55word\rn\rn\rn\r",
   );
   assert.equal(none.code, 0, none.stderr);
   assert.deepEqual(await configOf(skipped), { agent: { runtime: "claude" } });
@@ -983,7 +997,7 @@ test("--check-ins sets weekday times and keeps the rest; re-runs keep them; none
   const unattended = await inProcess(t, path, { dataDir });
   assert.equal(unattended.code, 0, unattended.stderr);
   // Keep the check-ins, keep the password.
-  const kept = await answered(t, path, dataDir, "\r\rn\rn\r");
+  const kept = await answered(t, path, dataDir, "\r\rn\rn\rn\r");
   assert.equal(kept.code, 0, kept.stderr);
   assert.match(
     kept.stdout,
@@ -1085,7 +1099,7 @@ test("an interactive init connects each accepted client with its own read-write 
     t,
     path,
     dataDir,
-    "skip\rpa55word\rpa55word\r\r\r",
+    "skip\rpa55word\rpa55word\r\r\r\r",
   );
   assert.equal(run.code, 0, run.stderr);
   assert.match(
@@ -1108,9 +1122,8 @@ test("an interactive init connects each accepted client with its own read-write 
     const verified = store.verify(token);
     assert.equal(verified?.scope, "read-write");
     assert.equal(store.list().find((c) => c.id === verified.id)?.name, name);
-    assert.ok(
-      run.stdout.includes(mcpSetup(client, file, "http://127.0.0.1:1")),
-    );
+    assert.ok(run.stdout.includes(`Added cab in ${name}: ${client} mcp add`));
+    assert.ok(await exists(join(run.home, `.${client}`, "skills", "cab")));
   }
   assert.equal(store.list().length, 2);
 });
@@ -1123,7 +1136,7 @@ test("declining the offers, or a non-interactive init without --connect, connect
     t,
     path,
     declined,
-    "skip\rpa55word\rpa55word\rn\r\r",
+    "skip\rpa55word\rpa55word\rn\r\r\r",
   );
   assert.equal(run.code, 0, run.stderr);
   assert.match(
@@ -1158,22 +1171,62 @@ test("init --connect codex connects only Codex, at --port's address", async (t) 
   const token = (await readFile(file, "utf8")).trim();
   assert.ok(!run.stdout.includes(token) && !run.stderr.includes(token));
   assert.ok(
-    run.stdout.includes(mcpSetup("codex", file, "http://127.0.0.1:9003")),
+    run.stdout.includes(
+      `Added cab in Codex: codex mcp add cab -- cab-assistant mcp --token-file ${shellWord(file)} --url http://127.0.0.1:9003`,
+    ),
   );
   assert.ok(!run.stdout.includes("claude mcp add"));
   assert.ok(!(await exists(tokenFile(run.dir, "claude"))));
+});
+
+test("init --connect claude,codex,antigravity connects all three as connect does", async (t) => {
+  const path = await fakes(t, { claude: "in", codex: "in" });
+  await fakeMcpClients(path, ["agy"]);
+  const run = await init(t, {
+    path,
+    args: ["--connect", "claude,codex,antigravity"],
+  });
+  assert.equal(run.code, 0, run.stderr);
+  for (const [client, name, skills] of [
+    ["claude", "Claude Code", ".claude/skills"],
+    ["codex", "Codex", ".codex/skills"],
+    ["antigravity", "Antigravity", ".gemini/config/skills"],
+  ] as const) {
+    assert.match(
+      run.stdout,
+      new RegExp(`Issued ${name} a read-write credential`),
+    );
+    assert.ok(run.stdout.includes(`Added cab in ${name}: `));
+    assert.ok(await exists(join(run.home, skills, "cab", "SKILL.md")));
+    assert.equal((await stat(tokenFile(run.dir, client))).mode & 0o777, 0o600);
+  }
+  assert.match(
+    await readFile(join(run.home, ".codex", "config.toml"), "utf8"),
+    /tool_timeout_sec = 120/,
+  );
+  assert.deepEqual(
+    credentialsOf(t, run.dir)
+      .list()
+      .map((c) => [c.name, c.scope])
+      .sort(),
+    [
+      ["Antigravity", "read-write"],
+      ["Claude Code", "read-write"],
+      ["Codex", "read-write"],
+    ],
+  );
 });
 
 test("an unknown --connect client is a usage error that writes nothing", async (t) => {
   const path = await fakes(t, { claude: "in" });
   const run = await init(t, { path, args: ["--connect", "claude,cursor"] });
   assert.equal(run.code, 2);
-  assert.match(run.stderr, /--connect takes claude, codex or both/);
+  assert.match(run.stderr, /--connect takes claude, codex or antigravity/);
   assert.ok(!(await exists(run.dir)));
 });
 
 test("a re-run keeps an existing token file and issues no new credential", async (t) => {
-  const path = await fakes(t, { claude: "in" });
+  const path = await fakes(t, { claude: "in", codex: "in" });
   const dataDir = join(await temp(t), "data");
   const first = await inProcess(t, path, {
     dataDir,
@@ -1188,19 +1241,13 @@ test("a re-run keeps an existing token file and issues no new credential", async
     dataDir,
     connect: ["codex"],
     starters: async () => [],
+    home: first.home,
   });
   assert.equal(again.code, 0, again.stderr);
   assert.deepEqual(await readFile(file), written);
-  const [credential, ...rest] = credentialsOf(t, dataDir).list();
-  assert.deepEqual(rest, []);
-  assert.ok(
-    again.stdout.includes(
-      `cab-assistant credential revoke --id ${credential!.id} --data-dir ${dataDir}, delete`,
-    ),
-  );
-  assert.ok(
-    again.stdout.includes(mcpSetup("codex", file, "http://127.0.0.1:1")),
-  );
+  assert.equal(credentialsOf(t, dataDir).list().length, 1);
+  assert.match(again.stdout, /Kept Codex's live credential/);
+  assert.match(again.stdout, /Codex is connected; nothing changed/);
   assert.ok(!again.stdout.includes(written.toString().trim()));
 });
 

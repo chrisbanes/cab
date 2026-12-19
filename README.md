@@ -56,6 +56,11 @@ other developers, after a two-week own-use pilot
   [waiting guidance](docs/mcp.md#waiting) tell an agent to end its turn after asking and,
   when it is resumed, to call `cab_wait` once to read the answer. `cab_wait` and
   `cab-assistant ask --wait` are for scripts and answers expected within the call.
+- **Connect a coding agent
+  ([#2250](https://github.com/chrisbanes/cab/issues/2250)).**
+  [`cab-assistant connect claude|codex|antigravity`](docs/mcp.md#connecting-a-coding-agent)
+  gives the agent a credential, runs its own `mcp add` for `cab` and installs the cab skill
+  at user level; `disconnect` removes all three.
 - **Typed sources and tap-out links
   ([#2226](https://github.com/chrisbanes/cab/issues/2226)).** Each ask can name the app it
   came from: a T3 thread, a GitHub URL or a web URL. Each credential lists the apps its asks

@@ -4,7 +4,11 @@
 decision shows in Today, named by the credential that asked it, and the command can wait for
 your answer. It is a client of the [outside decision routes](design/assistant-api.md#outside-decisions)
 ([ADR-1044](adr/1044-outside-decisions.md)). An agent that speaks MCP can use
-[`cab-assistant mcp`](mcp.md) instead.
+[`cab-assistant mcp`](mcp.md) instead: `cab-assistant connect claude|codex|antigravity`
+installs it in a local coding agent with the cab skill, which tells the agent to ask only
+when waiting costs you more than the question, name the app it asks from, word options as
+actions and end its turn after asking; `cab-assistant disconnect` removes them
+([connecting a coding agent](mcp.md#connecting-a-coding-agent)).
 
 ```
 cab-assistant ask QUESTION [--context TEXT] [--option "LABEL=WHAT CHOOSING IT CAUSES"]...

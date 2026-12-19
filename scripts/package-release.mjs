@@ -250,6 +250,10 @@ async function build(commit, out) {
       "package.json",
       "package-lock.json",
       "LICENSE",
+      // Only commits with `cab-assistant connect` have the cab skill.
+      ...(existsSync(join(source, "assistant/skills"))
+        ? ["assistant/skills"]
+        : []),
     ])
       await cp(join(source, path), join(release, path), {
         recursive: true,
