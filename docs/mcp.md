@@ -28,7 +28,9 @@ kept, and never prints the token.
 1. **Credential.** A `read-write` credential named `Claude Code`, `Codex` or `Antigravity`
    in `<data dir>/tokens/<client>.token` (mode 0600, directory 0700), the same one
    [init](init.md#what-it-does) sets up. A live one is kept. A missing, expired or revoked
-   one is replaced and reported. `--rotate` issues a new one and revokes the old.
+   one is replaced and reported. `--rotate` issues a new one and revokes the old. A running
+   agent's `cab-assistant mcp` read its token when it started: after a replacement,
+   restart the agent or reconnect its cab MCP server.
 2. **MCP entry.** cab runs the agent's own command, without a shell:
    `claude mcp add --scope user cab -- cab-assistant mcp --token-file FILE --url URL`,
    `codex mcp add cab -- …` or `agy mcp add cab -- …`. Codex's has no flag for
@@ -60,12 +62,16 @@ changes nothing and exits 1.
 if its content is still what cab writes, revokes the credential and deletes its token
 file. Each step says what it did or skipped, and a failed step does not stop the next; a
 piece already gone is not an error, and a Claude Code `cab` entry outside user scope is
-left alone. A cab
+left alone. When the agent's executable is not on `PATH`, its entry cannot be removed:
+disconnect still removes the skill and the credential, and exits 1. A cab
 skill written by an older version of cab, whose text has changed since, counts as not
 cab's and is left in place.
 
+`--url` takes an `http:` or `https:` address, under the same rule as `mcp`'s.
+
 Exit codes: 0 done or declined; 1 a failure, an agent not on `PATH`, or a run without a
-terminal and without `--yes`; 2 a usage error; 130 cancelled.
+terminal and without `--yes`; 2 a usage error, such as a connect option given to
+`disconnect`; 130 cancelled.
 
 ### The cab skill
 

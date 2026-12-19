@@ -237,7 +237,10 @@ test("an expired or revoked credential is replaced, and --rotate revokes a live 
     await connectClient("codex", it.options({ yes: true, rotate: true })),
     0,
   );
-  assert.match(await it.printed(), /new credential .* revoked the old one/);
+  assert.match(
+    await it.printed(),
+    /new credential .* revoked the old one\.\nRestart Codex, or reconnect its cab MCP server/,
+  );
   const rotated = it.store.verify((await readFile(file, "utf8")).trim());
   assert.ok(rotated && rotated.id !== live);
   assert.equal(it.store.list().find((c) => c.id === live)?.state, "revoked");
@@ -274,6 +277,11 @@ test("connect without --yes when not interactive changes nothing and prints the 
     text.includes(mcpSetup("codex", tokenFile(it.dataDir, "codex"), url)),
   );
   assert.match(text, /Nothing changed: pass --yes/);
+  assert.ok(
+    text.includes(
+      `Add cab to Codex in ${join(it.home, ".codex", "config.toml")}:`,
+    ),
+  );
   assert.deepEqual(await it.snapshot(), before);
   assert.deepEqual(await it.calls(), ["codex mcp get cab --json"]);
   assert.deepEqual(it.store.list(), []);
@@ -360,6 +368,13 @@ test("a client not on PATH gets the printed setup and exit code 1", async (t) =>
     ),
   );
   assert.deepEqual(it.store.list(), []);
+
+  // Disconnect cannot remove an entry it cannot read, so it says so and fails.
+  assert.equal(await disconnectClient("antigravity", options), 1);
+  assert.match(
+    await it.printed(),
+    /Could not remove the cab entry: agy is not on PATH/,
+  );
 });
 
 test("cab-assistant connect and disconnect run the client on PATH under HOME", async (t) => {
@@ -395,6 +410,18 @@ test("cab-assistant connect and disconnect run the client on PATH under HOME", a
   );
   assert.equal(printRotate.code, 2);
   assert.match(printRotate.stderr, /--rotate revokes a credential/);
+  const disconnectYes = await run("disconnect", "antigravity", "--yes");
+  assert.equal(disconnectYes.code, 2);
+  assert.match(disconnectYes.stderr, /disconnect takes no --print/);
+  const mailto = await run(
+    "connect",
+    "antigravity",
+    "--yes",
+    "--url",
+    "mailto:a@example.test",
+  );
+  assert.equal(mailto.code, 2);
+  assert.match(mailto.stderr, /--url must be an http or https address/);
   const usage = await run("connect", "cursor");
   assert.equal(usage.code, 2);
   assert.match(
@@ -540,6 +567,19 @@ test("a disabled cab entry counts as differing and is replaced", async (t) => {
     0,
   );
   assert.match(await it.printed(), /Replaced cab in Codex/);
+});
+
+test("a codex entry cab cannot read stops connect before any change", async (t) => {
+  const it = await setup(t);
+  const client = scripted((args) =>
+    args === "mcp get cab --json" ? { stdout: "{}" } : {},
+  );
+  await assert.rejects(
+    connectClient("codex", it.options({ yes: true, run: client.run })),
+    /printed an entry cab cannot read/,
+  );
+  assert.deepEqual(it.store.list(), []);
+  assert.deepEqual(client.calls, ["mcp get cab --json"]);
 });
 
 test("a codex add that leaves no config.toml where cab looks is an error", async (t) => {

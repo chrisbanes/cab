@@ -16,6 +16,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { type Browser, chromium, type Page } from "playwright";
 import { PasswordAuth } from "../server/auth.js";
 import { AssistantHttp } from "../server/http.js";
+import { shellWord } from "../server/mcp-setup.js";
 import type { PushRequest, PushTransport } from "../server/push.js";
 import type {
   QuestionForm,
@@ -718,7 +719,7 @@ export async function fakeMcpClientDispatch(dir: string) {
   const script = join(dir, "fake-mcp-client.mjs");
   await writeFile(script, fakeMcpClient);
   return (name: string) =>
-    `[ "$1" = mcp ] && exec '${process.execPath}' '${script}' ${name} "$@"`;
+    `[ "$1" = mcp ] && exec ${shellWord(process.execPath)} ${shellWord(script)} ${shellWord(name)} "$@"`;
 }
 
 /** Fake `claude`, `codex` and `agy` executables in `dir` that answer only `mcp` calls. */

@@ -30,7 +30,7 @@ import {
   runInit,
   type TtyInput,
 } from "../server/init.js";
-import { mcpSetup } from "../server/mcp-setup.js";
+import { mcpSetup, shellWord } from "../server/mcp-setup.js";
 import { configSchema } from "../server/service.js";
 import { launchAgentPlist } from "../server/service-install.js";
 import { systemdUnit } from "../server/service-systemd.js";
@@ -1172,7 +1172,7 @@ test("init --connect codex connects only Codex, at --port's address", async (t) 
   assert.ok(!run.stdout.includes(token) && !run.stderr.includes(token));
   assert.ok(
     run.stdout.includes(
-      `Added cab in Codex: codex mcp add cab -- cab-assistant mcp --token-file ${file} --url http://127.0.0.1:9003`,
+      `Added cab in Codex: codex mcp add cab -- cab-assistant mcp --token-file ${shellWord(file)} --url http://127.0.0.1:9003`,
     ),
   );
   assert.ok(!run.stdout.includes("claude mcp add"));

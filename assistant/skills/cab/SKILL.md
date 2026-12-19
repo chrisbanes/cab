@@ -30,7 +30,9 @@ may still be open. Withdraw one that no longer matters with `cab_withdraw`.
 - `options`: word each label as the action it takes, such as "Merge now" or "Keep the
   branch", never "Yes" or "Option A", and say in `effect` what choosing it causes. Set
   `recommended` to the label you would pick.
-- `deadline`: give one when the choice stops mattering at a known time.
+- `deadline`: when the decision is due, if it is; add `preparationMinutes` when the
+  operator needs time before it to act. `expiresAt`: when the choice stops mattering,
+  after which it is withdrawn unanswered.
 - `evidence`: list what you checked, so the operator can decide without opening anything.
 
 ## After asking

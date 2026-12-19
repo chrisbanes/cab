@@ -109,7 +109,8 @@ function runClient(
     execFile(
       file,
       args,
-      { cwd: env.HOME, env, timeout: 60_000 },
+      // SIGKILL: a client that ignores SIGTERM must not hold connect open.
+      { cwd: env.HOME, env, timeout: 60_000, killSignal: "SIGKILL" },
       (error, stdout, stderr) =>
         done({
           status: error
@@ -203,10 +204,13 @@ class Client {
       try {
         json = JSON.parse(text);
       } catch {
-        return "different";
+        json = undefined;
       }
       const parsed = codexServerSchema.safeParse(json);
-      if (!parsed.success) return "different";
+      if (!parsed.success)
+        throw new Error(
+          "codex mcp get cab --json printed an entry cab cannot read",
+        );
       const { enabled, transport, tool_timeout_sec } = parsed.data;
       return same(
         enabled &&
@@ -297,7 +301,7 @@ export async function connectClient(
   const setup = () =>
     out(
       client === "codex"
-        ? `Add cab to Codex in ~/.codex/config.toml:\n${mcpSetup(client, file, options.url)}`
+        ? `Add cab to Codex in ${join(clientEnvironment(client, options).dir, "config.toml")}:\n${mcpSetup(client, file, options.url)}`
         : `Add cab to ${name}:\n  ${mcpSetup(client, file, options.url)}`,
     );
   const exe = await (options.resolve ?? resolveOnPath)(
@@ -425,6 +429,11 @@ async function issue(
     options.out(
       `${name}'s credential was ${held.state}: issued a new one in ${file}.`,
     );
+  // A running `cab-assistant mcp` read its token at start.
+  if (held !== undefined)
+    options.out(
+      `Restart ${name}, or reconnect its cab MCP server, so it reads the new token.`,
+    );
 }
 
 /**
@@ -451,11 +460,12 @@ export async function disconnectClient(
   const exe = await (options.resolve ?? resolveOnPath)(
     clientExecutables[client],
   ).catch(() => undefined);
-  if (!exe)
+  if (!exe) {
+    failed = true;
     options.out(
-      `Skipped the cab entry: ${clientExecutables[client]} is not on PATH.`,
+      `Could not remove the cab entry: ${clientExecutables[client]} is not on PATH, so ${name} may still have one.`,
     );
-  else
+  } else
     await step(`cab from ${name}`, async () => {
       const it = new Client(client, options, exe);
       const entry = await it.entry([]);

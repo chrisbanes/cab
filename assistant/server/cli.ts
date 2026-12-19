@@ -282,8 +282,18 @@ async function main(argv: string[]): Promise<number> {
       database: <T>(use: (db: Database) => T) => withDatabase(dataDir, use),
       out: (line = "") => process.stdout.write(`${line}\n`),
     };
-    if (command === "disconnect")
+    if (command === "disconnect") {
+      if (
+        values.print ||
+        values.yes ||
+        values.rotate ||
+        values.url !== undefined
+      )
+        return usageError(
+          "disconnect takes no --print, --yes, --rotate or --url",
+        );
       return disconnectClient(client as McpClient, options);
+    }
     if (values.print && values.rotate)
       return usageError(
         "--rotate revokes a credential, so it needs a confirmed connect, not --print",
@@ -298,6 +308,8 @@ async function main(argv: string[]): Promise<number> {
       } catch {
         return usageError(`--url is not a URL: ${url}`);
       }
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:")
+        return usageError(`--url must be an http or https address: ${url}`);
       const insecure = insecureOriginError(parsed);
       if (insecure) return usageError(insecure);
     }
