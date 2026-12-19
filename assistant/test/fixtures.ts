@@ -647,7 +647,7 @@ const write = (file, text) => { mkdirSync(dirname(file), { recursive: true }); w
 const json = (value) => JSON.stringify(value, null, 2) + "\n";
 const after = (args) => { if (args[0] !== "--") process.exit(2); return args.slice(1); };
 if (client === "claude") {
-  const file = join(home, ".claude.json");
+  const file = join(process.env.CLAUDE_CONFIG_DIR ?? home, ".claude.json");
   const config = JSON.parse(read(file) ?? "{}");
   const servers = config.mcpServers ?? {};
   if (verb === "add") {
@@ -666,7 +666,7 @@ if (client === "claude") {
     write(file, json({ ...config, mcpServers: servers }));
   } else process.exit(2);
 } else if (client === "codex") {
-  const file = join(home, ".codex", "config.toml");
+  const file = join(process.env.CODEX_HOME ?? join(home, ".codex"), "config.toml");
   const text = read(file) ?? "";
   const header = "[mcp_servers.cab]\n";
   const start = text.indexOf(header);

@@ -31,13 +31,20 @@ export interface ClientOptions {
   /** Runs `use` on the data directory's database. */
   database: <T>(use: (db: Database) => T) => Promise<T>;
   out: (line?: string) => void;
-  /** The HOME the client runs under, which holds its skills; the user's by default. */
+  /**
+   * The HOME the client runs under, which holds its config and skills. By default the user's,
+   * where CODEX_HOME and CLAUDE_CONFIG_DIR move Codex's and Claude Code's; a given one ignores them.
+   */
   home?: string | undefined;
   /** The client's executable; throws when it is not on PATH. `resolveOnPath` by default. */
   resolve?: ((name: string) => Promise<string>) | undefined;
-  /** Runs the client's executable under `home`; tests pass a fake. */
+  /** Runs the client's executable in `env`; tests pass a fake. */
   run?:
-    | ((file: string, args: string[], home: string) => Promise<CommandResult>)
+    | ((
+        file: string,
+        args: string[],
+        env: NodeJS.ProcessEnv,
+      ) => Promise<CommandResult>)
     | undefined;
 }
 
@@ -58,13 +65,24 @@ const skillSource = new URL(
   "../../../assistant/skills/cab/SKILL.md",
   import.meta.url,
 );
-const skillDirs: Record<McpClient, string[]> = {
-  claude: [".claude", "skills"],
-  codex: [".codex", "skills"],
-  antigravity: [".gemini", "config", "skills"],
-};
-const skillFile = (home: string, client: McpClient) =>
-  join(home, ...skillDirs[client], "cab", "SKILL.md");
+/** What the client's own CLI reads: its environment and its config directory. */
+function clientEnvironment(client: McpClient, options: ClientOptions) {
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  if (options.home !== undefined) {
+    // A given HOME is the whole picture: the client must not look elsewhere.
+    delete env.CODEX_HOME;
+    delete env.CLAUDE_CONFIG_DIR;
+  }
+  const home = options.home ?? homedir();
+  env.HOME = home;
+  const dir =
+    client === "codex"
+      ? env.CODEX_HOME || join(home, ".codex")
+      : client === "claude"
+        ? env.CLAUDE_CONFIG_DIR || join(home, ".claude")
+        : join(home, ".gemini", "config");
+  return { env, dir, skill: join(dir, "skills", "cab", "SKILL.md") };
+}
 
 export const tokenFile = (dataDir: string, client: McpClient) =>
   join(dataDir, "tokens", `${client}.token`);
@@ -85,13 +103,13 @@ const readIfAny = (file: string | URL) =>
 function runClient(
   file: string,
   args: string[],
-  home: string,
+  env: NodeJS.ProcessEnv,
 ): Promise<CommandResult> {
   return new Promise((done) =>
     execFile(
       file,
       args,
-      { cwd: home, env: { ...process.env, HOME: home }, timeout: 60_000 },
+      { cwd: env.HOME, env, timeout: 60_000 },
       (error, stdout, stderr) =>
         done({
           status: error
@@ -107,6 +125,7 @@ function runClient(
 }
 
 const codexServerSchema = z.object({
+  enabled: z.boolean(),
   transport: z.object({
     type: z.string(),
     command: z.string().optional(),
@@ -117,75 +136,96 @@ const codexServerSchema = z.object({
 
 /** One client, as `connect` and `disconnect` drive it through its own CLI. */
 class Client {
-  readonly name: string;
-  private readonly home: string;
+  private readonly env: NodeJS.ProcessEnv;
   private readonly run: NonNullable<ClientOptions["run"]>;
+  /** The client's config directory. */
+  readonly dir: string;
 
   constructor(
     readonly client: McpClient,
     options: ClientOptions,
     private readonly exe: string,
   ) {
-    this.name = mcpClients[client];
-    this.home = options.home ?? homedir();
+    ({ env: this.env, dir: this.dir } = clientEnvironment(client, options));
     this.run = options.run ?? runClient;
   }
 
-  /** Runs the client, throwing when it fails. */
-  async must(args: string[]): Promise<void> {
-    const result = await this.run(this.exe, args, this.home);
-    if (result.status === 0) return;
+  private failure(args: string[], result: CommandResult): Error {
     const said = result.stderr.trim().split("\n")[0];
-    throw new Error(
+    return new Error(
       `${[clientExecutables[this.client], ...args].map(shellWord).join(" ")} failed${said ? `: ${said}` : ` with exit code ${result.status}`}`,
     );
   }
 
-  /** Whether the client has a `cab` entry, and whether it is `want`, read through its own CLI. */
-  async entry(want: string[]): Promise<"absent" | "same" | "different"> {
+  /** Runs the client, throwing when it fails. */
+  async must(args: string[]): Promise<CommandResult> {
+    const result = await this.run(this.exe, args, this.env);
+    if (result.status !== 0) throw this.failure(args, result);
+    return result;
+  }
+
+  /** Runs a read; undefined when it fails saying there is no such server, a throw on any other failure. */
+  private async read(args: string[]): Promise<string | undefined> {
+    const result = await this.run(this.exe, args, this.env);
+    if (result.status === 0) return result.stdout;
+    if (
+      result.status > 0 &&
+      /No MCP server named/.test(result.stdout + result.stderr)
+    )
+      return undefined;
+    throw this.failure(args, result);
+  }
+
+  /**
+   * Whether the client has a `cab` entry, and whether it is `want` and enabled, read through its
+   * own CLI. For Claude Code, `scope` names a `cab` entry outside user scope, which cab leaves alone.
+   */
+  async entry(
+    want: string[],
+  ): Promise<"absent" | "same" | "different" | { scope: string }> {
     const same = (found: boolean) => (found ? "same" : "different");
     if (this.client === "claude") {
-      const result = await this.run(this.exe, ["mcp", "get", "cab"], this.home);
-      if (result.status !== 0) return "absent";
-      const lines = result.stdout.split("\n").map((line) => line.trim());
+      const text = await this.read(["mcp", "get", "cab"]);
+      if (text === undefined) return "absent";
+      const lines = text.split("\n").map((line) => line.trim());
+      const scope = lines.find((line) => line.startsWith("Scope: "));
+      if (!scope?.startsWith("Scope: User config"))
+        return { scope: scope?.slice("Scope: ".length) ?? "unknown" };
       return same(
         lines.includes(`Command: ${want[0]}`) &&
           lines.includes(`Args: ${want.slice(1).join(" ")}`),
       );
     }
     if (this.client === "codex") {
-      const result = await this.run(
-        this.exe,
-        ["mcp", "get", "cab", "--json"],
-        this.home,
-      );
-      if (result.status !== 0) return "absent";
+      const text = await this.read(["mcp", "get", "cab", "--json"]);
+      if (text === undefined) return "absent";
       let json: unknown;
       try {
-        json = JSON.parse(result.stdout);
+        json = JSON.parse(text);
       } catch {
         return "different";
       }
       const parsed = codexServerSchema.safeParse(json);
       if (!parsed.success) return "different";
-      const { transport, tool_timeout_sec } = parsed.data;
+      const { enabled, transport, tool_timeout_sec } = parsed.data;
       return same(
-        transport.type === "stdio" &&
+        enabled &&
+          transport.type === "stdio" &&
           JSON.stringify([transport.command, ...(transport.args ?? [])]) ===
             JSON.stringify(want) &&
           tool_timeout_sec === 120,
       );
     }
-    const result = await this.run(this.exe, ["mcp", "list"], this.home);
-    if (result.status !== 0)
-      throw new Error(`agy mcp list failed with exit code ${result.status}`);
+    const { stdout } = await this.must(["mcp", "list"]);
     // Columns: NAME TYPE STATUS COMMAND/URL.
-    const row = result.stdout
+    const row = stdout
       .split("\n")
-      .map((line) => /^cab\s+(\S+)\s+\S+\s+(.*?)\s*$/.exec(line))
+      .map((line) => /^cab\s+(\S+)\s+(\S+)\s+(.*?)\s*$/.exec(line))
       .find(Boolean);
     if (!row) return "absent";
-    return same(row[1] === "stdio" && row[2] === want.join(" "));
+    return same(
+      row[1] === "stdio" && row[2] === "enabled" && row[3] === want.join(" "),
+    );
   }
 
   /** Adds `cab`, replacing a differing entry; Codex's then gets `tool_timeout_sec = 120`. */
@@ -194,7 +234,7 @@ class Client {
     if (replace && this.client === "claude")
       await this.must(removeArgs(this.client));
     await this.must(command.slice(1));
-    if (this.client === "codex") await setCodexToolTimeout(this.home);
+    if (this.client === "codex") await setCodexToolTimeout(this.dir);
   }
 
   async remove(): Promise<void> {
@@ -206,9 +246,9 @@ class Client {
  * Sets `tool_timeout_sec = 120` in the `[mcp_servers.cab]` table `codex mcp add` just wrote,
  * which has no flag for it; every other byte of the file, and its mode, is kept.
  */
-async function setCodexToolTimeout(home: string): Promise<void> {
-  // Through a symlink, so a linked config file stays linked.
-  const file = await realpath(join(home, ".codex", "config.toml"));
+export async function setCodexToolTimeout(codexDir: string): Promise<void> {
+  // Through a symlink, so a linked config file stays linked; a missing file is an error.
+  const file = await realpath(join(codexDir, "config.toml"));
   const lines = (await readFile(file, "utf8")).split("\n");
   const start = lines.findIndex((line) => line.trim() === "[mcp_servers.cab]");
   if (start < 0)
@@ -270,13 +310,24 @@ export async function connectClient(
     setup();
     return 1;
   }
-  const it = new Client(client, options, exe);
-  const home = options.home ?? homedir();
-  const command = mcpAddCommand(client, file, options.url);
-  const entry = await it.entry(command.slice(command.indexOf("--") + 1));
   const held = await heldCredential(options, file);
   const renew = options.rotate || held?.state !== "active";
-  const skill = skillFile(home, client);
+  if (options.print) {
+    // The printed setup needs a live token file; nothing else changes.
+    if (renew) await issue(options, client, held, file);
+    else out(`Kept ${name}'s live credential in ${file}.`);
+    setup();
+    out("Not run (--print), and the cab skill not written.");
+    return 0;
+  }
+  const it = new Client(client, options, exe);
+  const command = mcpAddCommand(client, file, options.url);
+  const entry = await it.entry(command.slice(command.indexOf("--") + 1));
+  if (typeof entry === "object")
+    throw new Error(
+      `${name} has a cab entry in ${entry.scope}, which cab leaves alone. Remove it with claude mcp remove cab, then run connect again.`,
+    );
+  const { skill } = clientEnvironment(client, options);
   const source = await readFile(skillSource, "utf8");
   const current = await readIfAny(skill);
   if (current !== undefined && current !== source)
@@ -306,17 +357,6 @@ export async function connectClient(
   else if (current === source) out(`The cab skill in ${skill} is current.`);
   if (!changes.length) {
     out(`${name} is connected; nothing changed.`);
-    return 0;
-  }
-
-  if (options.print) {
-    if (renew) await issue(options, client, held, file);
-    setup();
-    out(
-      current === undefined
-        ? `Not run (--print), and the cab skill not written to ${skill}.`
-        : "Not run (--print).",
-    );
     return 0;
   }
   if (!options.yes) {
@@ -376,6 +416,7 @@ async function issue(
     options.out(`Issued ${name} a read-write credential in ${file}.`);
   else if (held.state === "active" && held.id) {
     const id = held.id;
+    // shortcut: a crash between the write and this revoke leaves the old credential live until it expires; journal its id if that matters.
     await options.database((db) => new CredentialStore(db).revoke(id));
     options.out(
       `Issued ${name} a new credential in ${file} and revoked the old one.`,
@@ -395,8 +436,17 @@ export async function disconnectClient(
   options: ClientOptions,
 ): Promise<number> {
   const name = mcpClients[client];
-  const home = options.home ?? homedir();
   let failed = false;
+  const step = async (what: string, run: () => Promise<void>) => {
+    try {
+      await run();
+    } catch (error) {
+      failed = true;
+      options.out(
+        `Could not remove ${what}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  };
 
   const exe = await (options.resolve ?? resolveOnPath)(
     clientExecutables[client],
@@ -405,47 +455,54 @@ export async function disconnectClient(
     options.out(
       `Skipped the cab entry: ${clientExecutables[client]} is not on PATH.`,
     );
-  else {
-    const it = new Client(client, options, exe);
-    try {
-      if ((await it.entry([])) === "absent")
+  else
+    await step(`cab from ${name}`, async () => {
+      const it = new Client(client, options, exe);
+      const entry = await it.entry([]);
+      if (entry === "absent")
         options.out(`Skipped the cab entry: ${name} has none.`);
+      else if (typeof entry === "object")
+        options.out(
+          `Left ${name}'s cab entry alone: it is in ${entry.scope}, not user scope.`,
+        );
       else {
         await it.remove();
         options.out(`Removed cab from ${name}.`);
       }
-    } catch (error) {
-      failed = true;
-      options.out(
-        `Could not remove cab from ${name}: ${error instanceof Error ? error.message : String(error)}`,
-      );
-    }
-  }
+    });
 
-  const skill = skillFile(home, client);
-  const current = await readIfAny(skill);
-  if (current === undefined)
-    options.out(`Skipped the cab skill: there is none in ${skill}.`);
-  // shortcut: a skill cab wrote from an older package's text reads as not cab's; mark written files once the text changes between releases.
-  else if (current !== (await readFile(skillSource, "utf8")))
-    options.out(`Left ${skill} alone: it is not the skill cab writes.`);
-  else {
-    await rm(skill);
-    await rmdir(dirname(skill)).catch(() => {});
-    options.out(`Deleted the cab skill ${skill}.`);
-  }
+  const { skill } = clientEnvironment(client, options);
+  await step(`the cab skill ${skill}`, async () => {
+    const current = await readIfAny(skill);
+    if (current === undefined)
+      options.out(`Skipped the cab skill: there is none in ${skill}.`);
+    // shortcut: a skill cab wrote from an older package's text reads as not cab's; mark written files once the text changes between releases.
+    else if (current !== (await readFile(skillSource, "utf8")))
+      options.out(`Left ${skill} alone: it is not the skill cab writes.`);
+    else {
+      await rm(skill);
+      await rmdir(dirname(skill)).catch(() => {});
+      options.out(`Deleted the cab skill ${skill}.`);
+    }
+  });
 
   const file = tokenFile(options.dataDir, client);
-  const held = await heldCredential(options, file);
-  if (held === undefined)
-    options.out(`Skipped the credential: there is no token file ${file}.`);
-  else {
+  await step(`${name}'s credential`, async () => {
+    const held = await heldCredential(options, file);
+    if (held === undefined) {
+      options.out(`Skipped the credential: there is no token file ${file}.`);
+      return;
+    }
     const id = held.id;
-    if (id) await options.database((db) => new CredentialStore(db).revoke(id));
+    const revoked =
+      id &&
+      (await options.database((db) => new CredentialStore(db).revoke(id)));
     await rm(file);
     options.out(
-      `${id ? "Revoked" : "Found no credential for"} ${name}'s token and deleted ${file}.`,
+      revoked
+        ? `Revoked ${name}'s credential and deleted ${file}.`
+        : `Found no credential for ${name}'s token; deleted ${file}.`,
     );
-  }
+  });
   return failed ? 1 : 0;
 }

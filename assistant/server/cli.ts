@@ -284,6 +284,10 @@ async function main(argv: string[]): Promise<number> {
     };
     if (command === "disconnect")
       return disconnectClient(client as McpClient, options);
+    if (values.print && values.rotate)
+      return usageError(
+        "--rotate revokes a credential, so it needs a confirmed connect, not --print",
+      );
     let url = values.url;
     if (url === undefined)
       url = `http://127.0.0.1:${(await installedJob(dataDir, process.platform))?.job?.port ?? 8788}`;

@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import {
   access,
+  chmod,
   mkdir,
   mkdtemp,
   readFile,
@@ -18,6 +19,7 @@ import {
   type ConnectOptions,
   connectClient,
   disconnectClient,
+  setCodexToolTimeout,
   tokenFile,
 } from "../server/connect.js";
 import { CredentialStore } from "../server/credentials.js";
@@ -177,7 +179,7 @@ for (const client of ["claude", "codex", "antigravity"] as const) {
     const disconnected = await it.printed();
     assert.match(disconnected, /Removed cab from/);
     assert.match(disconnected, /Deleted the cab skill/);
-    assert.match(disconnected, /Revoked .* token and deleted/);
+    assert.match(disconnected, /Revoked .*'s credential and deleted/);
     assert.deepEqual(await it.snapshot(), before);
     assert.equal(await read(file), undefined);
     assert.deepEqual(
@@ -290,7 +292,23 @@ test("--print issues the credential and prints the setup without running the cli
   assert.ok(text.includes(mcpSetup("antigravity", file, url)));
   assert.ok(it.store.verify((await readFile(file, "utf8")).trim()));
   assert.deepEqual(await it.snapshot(), before);
-  assert.deepEqual(await it.calls(), ["agy mcp list"]);
+  assert.deepEqual(await it.calls(), []);
+
+  // Connected already, --print still prints the setup and runs nothing.
+  assert.equal(
+    await connectClient("antigravity", it.options({ yes: true })),
+    0,
+  );
+  await it.printed();
+  const ran = (await it.calls()).length;
+  assert.equal(
+    await connectClient("antigravity", it.options({ print: true })),
+    0,
+  );
+  const again = await it.printed();
+  assert.ok(again.includes(mcpSetup("antigravity", file, url)));
+  assert.match(again, /Kept Antigravity's live credential/);
+  assert.equal((await it.calls()).length, ran);
 });
 
 test("a differing cab entry is replaced only once the operator confirms", async (t) => {
@@ -369,6 +387,14 @@ test("cab-assistant connect and disconnect run the client on PATH under HOME", a
     const [code] = (await once(child, "close")) as [number];
     return { code, stdout, stderr };
   };
+  const printRotate = await run(
+    "connect",
+    "antigravity",
+    "--print",
+    "--rotate",
+  );
+  assert.equal(printRotate.code, 2);
+  assert.match(printRotate.stderr, /--rotate revokes a credential/);
   const usage = await run("connect", "cursor");
   assert.equal(usage.code, 2);
   assert.match(
@@ -395,5 +421,212 @@ test("cab-assistant connect and disconnect run the client on PATH under HOME", a
   const disconnected = await run("disconnect", "antigravity");
   assert.equal(disconnected.code, 0, disconnected.stderr);
   assert.equal(await entryOf(home, "antigravity"), undefined);
+  assert.equal(await read(file), undefined);
+});
+
+/** A client whose every call is answered by `answer`; calls are recorded. */
+function scripted(
+  answer: (args: string) => {
+    status?: number;
+    stdout?: string;
+    stderr?: string;
+  },
+) {
+  const calls: string[] = [];
+  return {
+    calls,
+    run: async (_file: string, args: string[]) => {
+      calls.push(args.join(" "));
+      return { status: 0, stdout: "", stderr: "", ...answer(args.join(" ")) };
+    },
+  };
+}
+
+test("a failed entry read stops connect before any change, and disconnect still runs its other steps", async (t) => {
+  const it = await setup(t);
+  const client = scripted((args) =>
+    args.startsWith("mcp get") ? { status: 1, stderr: "config is locked" } : {},
+  );
+  await assert.rejects(
+    connectClient("codex", it.options({ yes: true, run: client.run })),
+    /codex mcp get cab --json failed: config is locked/,
+  );
+  assert.deepEqual(it.store.list(), []);
+  assert.equal(await read(tokenFile(it.dataDir, "codex")), undefined);
+  assert.equal(
+    await read(join(it.home, ".codex/skills/cab/SKILL.md")),
+    undefined,
+  );
+
+  assert.equal(await connectClient("codex", it.options({ yes: true })), 0);
+  await it.printed();
+  assert.equal(
+    await disconnectClient("codex", it.options({ run: client.run })),
+    1,
+  );
+  const text = await it.printed();
+  assert.match(text, /Could not remove cab from Codex: .*config is locked/);
+  assert.match(text, /Deleted the cab skill/);
+  assert.match(text, /Revoked Codex's credential/);
+  // The failed connect's read, then disconnect's: no remove.
+  assert.deepEqual(client.calls, ["mcp get cab --json", "mcp get cab --json"]);
+});
+
+test("a Claude Code cab entry outside user scope is left alone", async (t) => {
+  const it = await setup(t);
+  const client = scripted(() => ({
+    stdout:
+      "cab:\n  Scope: Local config (private to you in this project)\n  Type: stdio\n  Command: other\n",
+  }));
+  await assert.rejects(
+    connectClient("claude", it.options({ yes: true, run: client.run })),
+    /cab entry in Local config .* which cab leaves alone/,
+  );
+  assert.deepEqual(it.store.list(), []);
+  assert.equal(
+    await disconnectClient("claude", it.options({ run: client.run })),
+    0,
+  );
+  assert.match(
+    await it.printed(),
+    /Left Claude Code's cab entry alone: it is in Local config/,
+  );
+  assert.deepEqual(client.calls, ["mcp get cab", "mcp get cab"]);
+});
+
+test("a disabled cab entry counts as differing and is replaced", async (t) => {
+  const it = await setup(t);
+  const want = (client: McpClient) => [
+    "cab-assistant",
+    "mcp",
+    "--token-file",
+    tokenFile(it.dataDir, client),
+    "--url",
+    url,
+  ];
+  const agy = scripted((args) =>
+    args === "mcp list"
+      ? {
+          stdout: `NAME  TYPE   STATUS    COMMAND/URL\ncab   stdio  disabled  ${want("antigravity").join(" ")}\n`,
+        }
+      : {},
+  );
+  assert.equal(
+    await connectClient("antigravity", it.options({ yes: true, run: agy.run })),
+    0,
+  );
+  assert.match(await it.printed(), /Replaced cab in Antigravity/);
+  assert.ok(agy.calls.some((call) => call.startsWith("mcp add cab --")));
+
+  const [command, ...args] = want("codex");
+  const codex = scripted((call) =>
+    call === "mcp get cab --json"
+      ? {
+          stdout: JSON.stringify({
+            enabled: false,
+            transport: { type: "stdio", command, args },
+            tool_timeout_sec: 120,
+          }),
+        }
+      : {},
+  );
+  // What the scripted add leaves for cab to give a timeout.
+  await writeFile(
+    join(it.home, ".codex", "config.toml"),
+    `[mcp_servers.cab]\ncommand = "cab-assistant"\n`,
+  );
+  assert.equal(
+    await connectClient("codex", it.options({ yes: true, run: codex.run })),
+    0,
+  );
+  assert.match(await it.printed(), /Replaced cab in Codex/);
+});
+
+test("a codex add that leaves no config.toml where cab looks is an error", async (t) => {
+  const it = await setup(t);
+  await rm(join(it.home, ".codex", "config.toml"));
+  const client = scripted((args) =>
+    args.startsWith("mcp get")
+      ? { status: 1, stderr: "Error: No MCP server named 'cab' found." }
+      : {},
+  );
+  await assert.rejects(
+    connectClient("codex", it.options({ yes: true, run: client.run })),
+    /ENOENT/,
+  );
+});
+
+test("CODEX_HOME and CLAUDE_CONFIG_DIR place the clients' config and the skill", async (t) => {
+  const home = await temp(t, "cab-connect-home-");
+  const bin = await temp(t, "cab-connect-bin-");
+  const codexHome = await temp(t, "cab-connect-codex-");
+  const claudeDir = await temp(t, "cab-connect-claude-");
+  const dataDir = join(await temp(t, "cab-connect-"), "data");
+  await fakeMcpClients(bin, ["claude", "codex"]);
+  for (const client of ["codex", "claude"]) {
+    const child = spawn(
+      process.execPath,
+      [cli, "connect", client, "--yes", "--data-dir", dataDir],
+      {
+        env: {
+          HOME: home,
+          PATH: bin,
+          CODEX_HOME: codexHome,
+          CLAUDE_CONFIG_DIR: claudeDir,
+        },
+        stdio: "ignore",
+      },
+    );
+    assert.deepEqual(await once(child, "close"), [0, null]);
+  }
+  assert.match(
+    (await read(join(codexHome, "config.toml"))) ?? "",
+    /^\[mcp_servers\.cab\]\n.*\n.*\ntool_timeout_sec = 120\n$/,
+  );
+  assert.ok(await read(join(claudeDir, ".claude.json")));
+  assert.equal(await read(join(codexHome, "skills", "cab", "SKILL.md")), skill);
+  assert.equal(await read(join(claudeDir, "skills", "cab", "SKILL.md")), skill);
+  for (const unused of [".codex", ".claude", ".claude.json"])
+    assert.equal(
+      await stat(join(home, unused)).then(
+        () => true,
+        () => false,
+      ),
+      false,
+    );
+});
+
+test("the Codex timeout goes only in cab's table, keeping every other byte and the mode", async (t) => {
+  const dir = await temp(t, "cab-connect-codex-");
+  const file = join(dir, "config.toml");
+  const rest =
+    '[mcp_servers.other]\ncommand = "other"\ntool_timeout_sec = 30\n';
+  await writeFile(
+    file,
+    `model = "x"\n\n[mcp_servers.cab]\ncommand = "cab-assistant"\n\n${rest}`,
+  );
+  await chmod(file, 0o640);
+  await setCodexToolTimeout(dir);
+  assert.equal(
+    await read(file),
+    `model = "x"\n\n[mcp_servers.cab]\ncommand = "cab-assistant"\ntool_timeout_sec = 120\n\n${rest}`,
+  );
+  assert.equal((await stat(file)).mode & 0o777, 0o640);
+});
+
+test("disconnect deletes a token file whose credential is unknown and says so", async (t) => {
+  const it = await setup(t);
+  const other = join(it.dataDir, "other.sqlite");
+  const db = openDatabase(other);
+  const { token } = new CredentialStore(db).issue({ name: "x", scope: "read" });
+  db.close();
+  const file = tokenFile(it.dataDir, "codex");
+  await mkdir(join(it.dataDir, "tokens"));
+  await writeFile(file, `${token}\n`);
+  assert.equal(await disconnectClient("codex", it.options()), 0);
+  assert.match(
+    await it.printed(),
+    /Found no credential for Codex's token; deleted/,
+  );
   assert.equal(await read(file), undefined);
 });

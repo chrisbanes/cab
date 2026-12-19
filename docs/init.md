@@ -94,9 +94,9 @@ supervisor, or as a `systemd --user` service
    `Codex` or `Antigravity` in `<data dir>/tokens/<client>.token` (mode 0600, directory
    0700), its own `mcp add` command runs, and the cab skill is written to its skills
    directory. The token is never printed. A re-run keeps a live credential and replaces an
-   expired or revoked one. A client not on `PATH`, or a step that fails, is reported with
-   the setup to apply by hand, the rest of init continues and the exit code is 1; a new
-   credential whose token file cannot be written is revoked.
+   expired or revoked one. A client not on `PATH` is reported with the setup to apply by
+   hand, and a step that fails is reported; either way the rest of init continues and the
+   exit code is 1. A new credential whose token file cannot be written is revoked.
 8. **Starter watch.** Lists the package's bundled starters (`assistant/starters/`, see
    [watch files](watch-files.md)) and imports the one you choose (`--starter ID`, the file
    name without `.md`) paused, as `watch import` does, printing what it requires. A watch

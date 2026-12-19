@@ -246,6 +246,7 @@ async function build(commit, out) {
     for (const path of [
       "dist/assistant/server",
       "dist/assistant/public",
+      "assistant/skills",
       "node_modules",
       "package.json",
       "package-lock.json",

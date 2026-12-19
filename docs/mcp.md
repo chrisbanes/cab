@@ -34,11 +34,14 @@ kept, and never prints the token.
    `codex mcp add cab -- …` or `agy mcp add cab -- …`. Codex's has no flag for
    `tool_timeout_sec`, so cab then sets `tool_timeout_sec = 120` in the `[mcp_servers.cab]`
    table it just added; that is the only client config cab edits itself, and the rest of
-   `~/.codex/config.toml` is kept. An identical `cab` entry is left alone, read with
-   `claude mcp get cab`, `codex mcp get cab --json` or `agy mcp list`. A `cab` entry that
-   differs is replaced (Claude Code's with `claude mcp remove cab --scope user` first).
+   `config.toml` is kept. An identical, enabled `cab` entry is left alone, read with
+   `claude mcp get cab`, `codex mcp get cab --json` or `agy mcp list`; if that read fails,
+   connect stops before changing anything. A `cab` entry that differs, or is disabled, is
+   replaced (Claude Code's with `claude mcp remove cab --scope user` first). A Claude Code
+   `cab` entry outside user scope is left alone: connect stops and says so.
 3. **Skill.** The cab skill is written to the agent's user skills directory:
-   `~/.claude/skills/cab/SKILL.md`, `~/.codex/skills/cab/SKILL.md` or
+   `~/.claude/skills/cab/SKILL.md` (under `CLAUDE_CONFIG_DIR` when it is set),
+   `~/.codex/skills/cab/SKILL.md` (under `CODEX_HOME` when it is set) or
    `~/.gemini/config/skills/cab/SKILL.md`. A `cab` skill there with other content is never
    overwritten; connect reports it. Nothing is installed in a project, and no `AGENTS.md`
    is edited.
@@ -48,13 +51,16 @@ for the data directory, else 8788.
 
 `connect` lists the changes and asks before making them. When stdin is not a terminal it
 applies them only with `--yes`; without it, it prints the setup below, changes nothing and
-exits 1. `--print` sets up the credential and prints the setup instead of running the agent
-or writing the skill. When the agent's executable is not on `PATH`, connect prints the setup,
+exits 1. `--print` sets up the credential and prints the setup, even when the agent is already
+connected, without running the agent or writing the skill; it cannot be combined with
+`--rotate`. When the agent's executable is not on `PATH`, connect prints the setup,
 changes nothing and exits 1.
 
 `disconnect` undoes it: it runs the agent's `mcp remove cab`, deletes the cab skill only
 if its content is still what cab writes, revokes the credential and deletes its token
-file. Each step says what it did or skipped; a piece already gone is not an error. A cab
+file. Each step says what it did or skipped, and a failed step does not stop the next; a
+piece already gone is not an error, and a Claude Code `cab` entry outside user scope is
+left alone. A cab
 skill written by an older version of cab, whose text has changed since, counts as not
 cab's and is left in place.
 
