@@ -1,11 +1,110 @@
-import type { AssistantCredential, CheckIns } from "../../server/contracts.js";
+import type {
+  AssistantCredential,
+  AssistantHostConnection,
+  CheckIns,
+} from "../../server/contracts.js";
+import {
+  clientExecutables,
+  type McpClient,
+  mcpClients,
+  shellWord,
+} from "../../server/mcp-setup.js";
 import { sourceAppLabels } from "./decision-presentation.js";
 
-export const credentialStateLabels = {
-  active: { label: "Active", tone: "success" },
-  expired: { label: "Expired", tone: "idle" },
-  revoked: { label: "Revoked", tone: "idle" },
-} as const;
+/**
+ * A credential's connection state, from the credential alone: cab can't see an agent's config,
+ * so a live credential that has been used reads as connected.
+ */
+export function credentialState(
+  credential: Pick<AssistantCredential, "state" | "lastUsedAt">,
+) {
+  if (credential.state === "revoked")
+    return { label: "Revoked", tone: "idle" } as const;
+  if (credential.state === "expired")
+    return { label: "Expired", tone: "idle" } as const;
+  return credential.lastUsedAt === null
+    ? ({ label: "Never used", tone: "neutral" } as const)
+    : ({ label: "Connected", tone: "success" } as const);
+}
+
+/**
+ * The agent a credential connects, if any: `host` when its token file is cab's own for that
+ * agent, else `remote` when it is active, read-write and named for the agent, as Connect agent
+ * issues one for another machine.
+ */
+export function credentialConnection(
+  credential: Pick<AssistantCredential, "id" | "name" | "state" | "scope">,
+  hostConnections: readonly { client: McpClient; credentialId: string }[],
+): { client: McpClient; where: "host" | "remote" } | undefined {
+  const host = hostConnections.find((c) => c.credentialId === credential.id);
+  if (host) return { client: host.client, where: "host" };
+  if (credential.state !== "active" || credential.scope !== "read-write")
+    return undefined;
+  const named = (Object.keys(mcpClients) as McpClient[]).find(
+    (client) => mcpClients[client] === credential.name,
+  );
+  return named && { client: named, where: "remote" };
+}
+
+/** The confirmation before Settings connects or disconnects an agent on cab's host. */
+export function hostConnectionConfirmation(
+  client: McpClient,
+  action: "connect" | "disconnect",
+) {
+  const name = mcpClients[client];
+  const exe = clientExecutables[client];
+  return action === "connect"
+    ? {
+        title: `Connect ${name} on this machine?`,
+        body: `cab runs ${exe} mcp add as the user it runs as, the same as cab-assistant connect ${client}. It changes ${name}'s cab MCP entry, the cab skill in ${name}'s skills folder, and ${name}'s token file in cab's data directory. cab keeps a live credential, and issues a read-write replacement only when it needs one.`,
+        confirm: "Connect",
+      }
+    : {
+        title: `Disconnect ${name} on this machine?`,
+        body: `cab runs ${exe} mcp remove as the user it runs as, the same as cab-assistant disconnect ${client}. It removes ${name}'s cab MCP entry, the cab skill cab wrote, and ${name}'s token file, and revokes its credential.`,
+        confirm: "Disconnect",
+      };
+}
+
+/** The confirmation before Settings revokes an agent's credential on another machine. */
+export function remoteDisconnectConfirmation(client: McpClient) {
+  const name = mcpClients[client];
+  return {
+    title: `Disconnect ${name} on its machine?`,
+    body: `cab revokes ${name}'s credential at once; this can't be undone. Then run cab-assistant disconnect ${client} on that machine to remove the cab MCP entry, the cab skill and the token file.`,
+    confirm: "Revoke and disconnect",
+  };
+}
+
+/** What connects an agent on another machine: a token prompt, then the usual connect steps. */
+export const remoteConnectCommand = (client: McpClient, origin: string) =>
+  `cab-assistant connect ${client} --url ${shellWord(origin)} --token-stdin`;
+
+/** Why the command may not reach cab from another machine: this page is on a loopback origin. */
+export function loopbackOriginNote(origin: string): string | undefined {
+  const { hostname } = new URL(origin);
+  return ["127.0.0.1", "localhost", "[::1]"].includes(hostname)
+    ? `This page is on ${origin}, which only this machine reaches. On the other machine, use an address of cab it can reach, such as its HTTPS origin, or a tunnel to this one.`
+    : undefined;
+}
+
+/** The heading over what a host connect or disconnect did. */
+export function hostConnectionResult(
+  result: Pick<AssistantHostConnection, "client" | "outcome">,
+  action: "connect" | "disconnect",
+): string {
+  const name = mcpClients[result.client];
+  switch (result.outcome) {
+    case "done":
+      return action === "connect"
+        ? `${name} is connected on this machine.`
+        : `${name} is disconnected on this machine.`;
+    case "failed":
+      return `${name} could not be ${action}ed on this machine: a step failed. Run this command there to finish.`;
+    case "not-found":
+      return `cab can't find ${clientExecutables[result.client]} on this machine, so nothing changed. Run this command there instead.`;
+  }
+}
 
 export const scopeLabels = {
   read: "Read only",

@@ -125,6 +125,9 @@ const CREDENTIAL_APPS = new RegExp(
 const CREDENTIAL_DELIVERY = new RegExp(
   `^${assistantApiPrefix}/credentials/([^/]+)/delivery$`,
 );
+/** Connects or disconnects a coding agent on cab's own host: a browser session only. */
+const HOST_CONNECT = `${assistantApiPrefix}/host-connections/connect`;
+const HOST_DISCONNECT = `${assistantApiPrefix}/host-connections/disconnect`;
 /** Looks at Today: a signed-in browser records them; any reader may read the daily counts. */
 const LOOKS = `${assistantApiPrefix}/looks`;
 const READS = new Set([
@@ -375,6 +378,8 @@ export class AssistantHttp {
     private readonly streams: ChangeStreams,
     /** Every origin served: the listed ones, then `http://127.0.0.1:PORT` and `http://localhost:PORT`. */
     readonly origins: readonly string[],
+    /** `http://127.0.0.1:PORT` on the port listened on: where an agent on this host reaches cab. */
+    private readonly loopback: string,
   ) {
     this.originByHost = new Map(
       origins.map((origin) => [new URL(origin).host, origin]),
@@ -435,6 +440,7 @@ export class AssistantHttp {
         auth,
         new ChangeStreams(() => service.changeKey()),
         origins,
+        `http://127.0.0.1:${address.port}`,
       );
       return http;
     } catch (error) {
@@ -552,6 +558,8 @@ export class AssistantHttp {
         ? { method: "POST", kind: "command", path, sessionOnly: true }
         : { method: "GET", kind: "read", path, sessionOnly: true };
     if (
+      path === HOST_CONNECT ||
+      path === HOST_DISCONNECT ||
       CREDENTIAL_REVOKE.test(path) ||
       CREDENTIAL_APPS.test(path) ||
       CREDENTIAL_DELIVERY.test(path) ||
@@ -658,6 +666,7 @@ export class AssistantHttp {
       return assistantCredentialListResponseSchema.parse({
         apiVersion: assistantApiVersion,
         credentials: service.credentials.list(),
+        hostConnections: await service.hostConnections(),
       });
     if (path === PUSH_KEY)
       return assistantPushKeyResponseSchema.parse({
@@ -711,6 +720,7 @@ export class AssistantHttp {
    * snoozes a thread; pins or unpins it; links or revokes a thread's context; moves a task; creates, edits, removes or links a
    * watch or cancels its occurrence; or makes a push endpoint active,
    * revokes it or reports whether it is active; or records a look; or acknowledges a failed reply;
+   * or connects or disconnects a coding agent on this host;
    * or asks or withdraws an outside decision for `credentialId`. `authorized` runs inside its write transaction. Returns the
    * status and body.
    */
@@ -735,6 +745,16 @@ export class AssistantHttp {
       return {
         status: 201,
         body: service.issueCredential(body, origin, authorized),
+      };
+    if (path === HOST_CONNECT || path === HOST_DISCONNECT)
+      return {
+        status: 200,
+        body: await service.hostConnection(
+          path === HOST_CONNECT ? "connect" : "disconnect",
+          body,
+          this.loopback,
+          authorized,
+        ),
       };
     const credentialApps = CREDENTIAL_APPS.exec(path);
     if (credentialApps)

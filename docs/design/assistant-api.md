@@ -60,10 +60,12 @@ and `/api/logout`.
 | `GET /looks` | no query | `200` with `{apiVersion: 1, days: [{day, looks, alertLooks}]}` |
 | `GET /settings/check-ins` | no query; browser session only | `200` with `{apiVersion: 1, checkIns, systemTimeZone}` |
 | `POST /settings/check-ins` | `{checkIns: {weekdays, weekends?, timeZone?} \| null}`; browser session only | `200` with the saved `{apiVersion: 1, checkIns, systemTimeZone}` |
-| `GET /credentials` | no query; browser session only | `200` with `{apiVersion: 1, credentials}` |
+| `GET /credentials` | no query; browser session only | `200` with `{apiVersion: 1, credentials, hostConnections}` |
 | `POST /credentials` | `{name, scope, expiresInDays?, apps?}`; browser session only | `201` with `{apiVersion: 1, credential, token, setup?}` |
 | `POST /credentials/{credentialId}/apps` | `{apps}`; browser session only | `200` with `{apiVersion: 1, credential}` |
 | `POST /credentials/{credentialId}/revoke` | `{}`; browser session only | `200` with `{apiVersion: 1, credential}` |
+| `POST /host-connections/connect` | `{client}`; browser session only | `200` with `{apiVersion: 1, client, outcome, steps, command?}` |
+| `POST /host-connections/disconnect` | `{client, credentialId}`; browser session only | `200` with `{apiVersion: 1, client, outcome, steps, command?}` |
 | `POST /threads/{threadId}/context-links` | `{commandId, threadId, lifetime, taskId?}` | `201` with the thread; `200` with it on a replay |
 | `POST /threads/{threadId}/context-links/{linkId}/revoke` | `{commandId}` | `200` with the thread |
 | `POST /threads/{threadId}/tasks/{taskId}/move` | `{commandId, revision, to: {threadId} \| {newThread: true}}` | `200` with the source thread, the same on a replay |
@@ -1288,7 +1290,34 @@ credential's asks may name, keeping its token; the next ask follows them, and se
 again reverses it. A revoked or expired credential is `409 conflict`, an unknown id
 `404 not-found`. `POST /credentials/{credentialId}/revoke` revokes for good, answering the
 credential (a repeat answers it unchanged); an unknown id is `404 not-found`. There is no
-undo: recovery is issuing a replacement.
+undo: recovery is issuing a replacement. The list also carries `hostConnections`:
+`[{client, credentialId}]`, one for each of `claude`, `codex` and `antigravity` whose token
+file `<data directory>/tokens/<client>.token` on cab's host holds the token of a credential
+cab knows, by that credential's id.
+
+**Host connections.** `POST /host-connections/connect` and `POST /host-connections/disconnect`
+run `cab-assistant connect <client> --yes` or `cab-assistant disconnect <client>`'s steps
+([connecting a coding agent](../mcp.md#connecting-a-coding-agent)) on cab's host, as the
+service's user, for the data directory it serves; the entry connect adds points at the
+service's loopback origin, `http://127.0.0.1:<port>`. Connect's body is `{client}`, one of
+`claude`, `codex` or `antigravity`; disconnect's is `{client, credentialId}`, the credential
+the page showed for that client. Either takes nothing else; any other body is
+`400 invalid-input`. The client is the only part of the request that reaches a command line:
+`credentialId` is only compared with the id in the client's token file, and a disconnect
+whose token file holds another credential, or none, is `409 conflict` and changes nothing.
+The page confirms first; the routes ask nothing more. One host connection runs at a time, and
+one queued behind another checks the session again when it starts: a session that ended
+meanwhile gets `401 unauthenticated` and changes nothing. A session that ends while one runs
+also gets `401 unauthenticated`, after the work finished: sign in again and read the list
+before retrying. The service finishes a host connection in flight before it closes its
+database. The answer lists each `steps` line the command line would print, never a token,
+with `outcome`: `done`, `failed` (a step failed, as its line says; disconnect still runs the
+steps after it), or `not-found` when the client's executable is not on the service's `PATH`
+and nothing changed. With `failed` and `not-found`, `command` is the command to run on the
+host instead: `cab-assistant connect <client> --url <loopback origin> --data-dir <data
+directory>` or `cab-assistant disconnect <client> --data-dir <data directory>`, each value
+shell-quoted. Neither is keyed by `commandId`: connect and disconnect each change only what
+differs, so a repeat is safe.
 
 ## Standing instructions
 

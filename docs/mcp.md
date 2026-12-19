@@ -18,8 +18,12 @@ cab-assistant mcp [--url URL] [--token-file FILE]
 ```
 cab-assistant connect claude|codex|antigravity [--url URL] [--print] [--yes] [--rotate]
                                                [--data-dir DIR]
+cab-assistant connect claude|codex|antigravity --url URL --token-stdin [--print] [--yes]
 cab-assistant disconnect claude|codex|antigravity [--data-dir DIR]
 ```
+
+The web app does the same from Settings › Connected agents; see
+[From the web app](#from-the-web-app).
 
 `connect` installs cab in a local coding agent: a credential, the agent's `cab` MCP entry
 and the [cab skill](#the-cab-skill). It changes only what differs, says what it did or
@@ -71,9 +75,61 @@ cab's and is left in place.
 
 `--url` takes an `http:` or `https:` address, under the same rule as `mcp`'s.
 
+`--token-stdin` connects an agent on a machine other than cab's, with a token from
+Settings: it reads the token with a masked prompt, or from stdin when piped, saves it to
+`<data dir>/tokens/<client>.token` (mode 0600) in place of issuing a credential, and then
+adds the MCP entry, pointed at `--url`, and the skill as usual. It needs `--url`, cannot be
+combined with `--rotate`, and never opens or creates a cab database. Piped, it changes
+nothing without `--yes`, unless `--print` is given: `--print` saves the token and prints the
+setup, as it sets up the credential without `--token-stdin`. When the agent's executable is
+not on `PATH`, nothing is saved, and connect says to run it again with the same `--url` and
+`--token-stdin` and give it the token again. On a machine with no cab database (no
+`<data dir>/assistant.sqlite`), `disconnect` deletes the token file without revoking
+anything; revoke the credential in Settings.
+
 Exit codes: 0 done or declined; 1 a failure, an agent not on `PATH`, or a run without a
 terminal and without `--yes`; 2 a usage error, such as a connect option given to
-`disconnect`; 130 cancelled.
+`disconnect` or `--token-stdin` input that is not a cab token; 130 cancelled.
+
+### From the web app
+
+Settings › Connected agents › **Connect agent** takes Claude Code, Codex or Antigravity
+and where it runs:
+
+- **This machine**, where cab runs. A confirmation names the agent's command and what it
+  changes: its `cab` MCP entry, the cab skill and its token file. On confirm, the service
+  runs connect's steps above as the user it runs as, with no further prompt, and shows
+  each step done or skipped. The entry points at the service's own loopback address,
+  `http://127.0.0.1:PORT`. A live credential is kept; a replacement is issued only when one
+  is needed. When the agent's executable is not on the service's `PATH`, nothing changes and
+  Settings shows the `cab-assistant connect <client>` command to run instead, with the
+  service's `--url` and `--data-dir`; a step that fails shows the same command to finish.
+- **Another machine.** Settings issues a `read-write` credential named for the agent and
+  shows its token once, with `cab-assistant connect <client> --url <this page's origin>
+  --token-stdin` to run on that machine and paste the token into. When the page is on a
+  loopback origin, which another machine cannot reach, Settings says to use an address of
+  cab that machine can reach, or a tunnel. Only one credential is issued at a time, so one
+  token never replaces another not yet copied.
+
+Each credential shows its state from the credential alone, since cab cannot see an
+agent's config: Connected (live and used, with when it was last used), Never used, Expired
+or Revoked. **Disconnect** on a connection on this machine confirms, then runs
+`disconnect`'s steps there, for the credential the page showed: if the agent's token file
+now holds another, nothing changes and Settings asks to check the list. When the agent's
+executable is not on the service's `PATH`, it changes nothing and shows the command, and
+**Revoke** beside it still revokes the credential; a step that fails shows the command to
+finish. On another machine's connection, a `read-write` credential named for the agent,
+Disconnect revokes the credential after a confirmation and shows
+`cab-assistant disconnect <client>` to run on that machine.
+
+The host routes, `POST /api/assistant/v1/host-connections/connect` and `…/disconnect`,
+serve a signed-in browser session with its CSRF token only, like every Settings change;
+a bearer credential is refused. Their body is `{"client": "claude" | "codex" |
+"antigravity"}`, and disconnect's also the `credentialId` the page showed, which is only
+compared with the token file's: no other value reaches a command line. Any signed-in
+session may use them; the confirmation is the only other gate. If the session ends while
+one runs, the work it started finishes and the page is signed out: sign in again and check
+the list before trying again.
 
 ### The cab skill
 
@@ -86,10 +142,11 @@ skill's asks fall back to asking without a source.
 
 ## Credential and address
 
-In the web app, Settings › Connected agents issues a `read` or `read-write` credential and
+In the web app, Settings › Connected agents connects an agent
+([from the web app](#from-the-web-app)), or issues a `read` or `read-write` credential and
 shows its token once, with a suggested token file and, for `read-write`, the Claude Code and
 Codex setup below for it; save the token to that file, readable only by you. Settings also
-lists credentials and revokes them. From the command line,
+lists credentials with their state and revokes them. From the command line,
 [`cab-assistant connect`](#connecting-a-coding-agent) sets up the credential, the entry and
 the skill; `init --connect` does the same. The credential expires after 90 days, like any
 `credential issue`; run connect again to replace an expired or revoked one. To do it by
