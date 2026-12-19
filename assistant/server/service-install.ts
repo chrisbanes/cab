@@ -714,6 +714,14 @@ class ServiceCommand {
       throw new Error(
         `No service is installed for ${this.options.dataDir}: run cab-assistant service install`,
       );
+    // An earlier version accepted origins this one refuses; refuse before anything stops.
+    try {
+      servedOrigins(old.origins, old.port);
+    } catch (error) {
+      throw new Error(
+        `${(error as Error).message}. The installed service keeps running unchanged; to upgrade, run cab-assistant service uninstall, then service install again without that origin`,
+      );
+    }
     // Staging happens while the old version still runs, so a failed copy changes nothing.
     const version = await this.stage();
     const job = this.job(version, old);

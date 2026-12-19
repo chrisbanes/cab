@@ -30,7 +30,11 @@ cab-assistant service uninstall
 ```
 
 `install` takes `[--port N] [--origin URL]... [--label NAME]`; `--origin` is repeatable,
-as on macOS, and loopback is always accepted. `--label` names the unit
+as on macOS, and loopback is always accepted. As on macOS, `upgrade` refuses before
+stopping anything a unit whose origins this version refuses, and going back to a version
+that takes one `--origin` after installing with several origins or an `http://localhost`
+origin needs `cab-assistant service uninstall` with the newer CLI first, then install with
+the older one. `--label` names the unit
 `NAME.service` (default `cab-assistant`): letters, digits, `_`, `.` and `-`, starting with
 a letter or digit, without the `.service` suffix. Install refuses when
 `~/.config/systemd/user/NAME.service` already exists or systemd already knows a unit of

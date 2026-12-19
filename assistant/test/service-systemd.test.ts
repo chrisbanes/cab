@@ -273,6 +273,13 @@ test("the unit quotes every argument, escapes specifiers and variables, and read
   );
 });
 
+/** Text as the one-origin version's unit writer escaped it. */
+const plain = (value: string) => value.replaceAll("%", "%%");
+const quoted = (value: string, dollar: boolean) => {
+  const text = plain(value).replaceAll("\\", "\\\\").replaceAll('"', '\\"');
+  return `"${dollar ? text.replaceAll("$", () => "$$") : text}"`;
+};
+
 /** A unit as the one-origin version wrote it: nine arguments, `--origin` last. */
 function oneOriginUnit(job: {
   label: string;
@@ -285,17 +292,28 @@ function oneOriginUnit(job: {
   stdout: string;
   stderr: string;
 }) {
+  const args = [
+    job.node,
+    job.cli,
+    "serve",
+    "--data-dir",
+    job.dataDir,
+    "--port",
+    String(job.port),
+    "--origin",
+    job.origin,
+  ];
   return `[Unit]
-Description=cab-assistant (${job.dataDir})
+Description=cab-assistant (${plain(job.dataDir)})
 
 [Service]
 Type=simple
 SyslogIdentifier=${job.label}
-ExecStart="${job.node}" "${job.cli}" "serve" "--data-dir" "${job.dataDir}" "--port" "${job.port}" "--origin" "${job.origin}"
-Environment="PATH=${job.path}"
+ExecStart=${args.map((arg) => quoted(arg, true)).join(" ")}
+Environment=${quoted(`PATH=${job.path}`, false)}
 Restart=on-failure
-StandardOutput=append:${job.stdout}
-StandardError=append:${job.stderr}
+StandardOutput=append:${plain(job.stdout)}
+StandardError=append:${plain(job.stderr)}
 
 [Install]
 WantedBy=default.target
@@ -309,7 +327,7 @@ const oldUnit = oneOriginUnit({
   dataDir: "/home/a/data",
   port: 8788,
   origin: "https://box.example.net",
-  path: "/usr/bin:/bin",
+  path: '/usr/bin:/opt/50%/$x/"q"',
   stdout: "/home/a/data/logs/service.out.log",
   stderr: "/home/a/data/logs/service.err.log",
 });
@@ -377,6 +395,39 @@ test("a Linux upgrade keeps a one-origin unit an earlier version wrote", async (
   );
   assert.match(await s.status(), /^URL: https:\/\/box\.example\.net$/m);
   assert.equal(await s.run("uninstall"), 0);
+});
+
+test("a Linux upgrade refuses, before stopping anything, an earlier origin this version refuses", async (t) => {
+  const s = await setup(t);
+  assert.equal(await s.install(), 0);
+  const installed = parseSystemdUnit(await readFile(s.unitFile, "utf8"));
+  const earlier = oneOriginUnit({
+    ...installed,
+    origin: `https://localhost:${s.port}`,
+  });
+  for (const file of [s.unitFile, s.activation]) await writeFile(file, earlier);
+  const versions = await readdir(s.versionsDir);
+  await writeBuild(s.packageRoot, "2.0.0");
+  const calls = s.fake.calls.length;
+  await assert.rejects(
+    s.run("upgrade"),
+    /share the host localhost:\d+.*keeps running unchanged.*service uninstall/,
+  );
+  assert.deepEqual(
+    s.fake.calls
+      .slice(calls)
+      .map((call) => call[2])
+      .filter((verb) => verb !== "show"),
+    [],
+  );
+  for (const file of [s.unitFile, s.activation])
+    assert.equal(await readFile(file, "utf8"), earlier);
+  assert.deepEqual(await readdir(s.versionsDir), versions);
+  assert.equal(await s.serving(), "1.0.0");
+  assert.match(
+    await s.status(),
+    new RegExp(`^URL: https://localhost:${s.port}$`, "m"),
+  );
 });
 
 test("systemd-analyze accepts the generated unit", async (t) => {

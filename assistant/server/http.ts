@@ -297,13 +297,29 @@ async function readJson(
   }
 }
 
-function cookieId(request: IncomingMessage): string | undefined {
+/**
+ * The session cookie's name for each origin. Browsers scope cookies by hostname, not port, so
+ * origins sharing a hostname each get the name suffixed with their port (443 or 80 by default).
+ */
+function cookieNames(origins: readonly string[]): Map<string, string> {
+  const urls = origins.map((origin) => new URL(origin));
+  return new Map(
+    urls.map((url) => [
+      url.origin,
+      urls.filter((other) => other.hostname === url.hostname).length > 1
+        ? `${SESSION_COOKIE}_${url.port || (url.protocol === "https:" ? 443 : 80)}`
+        : SESSION_COOKIE,
+    ]),
+  );
+}
+
+function cookieId(request: IncomingMessage, name: string): string | undefined {
   const values = String(request.headers.cookie ?? "")
     .split(";")
     .map((part) => part.trim())
-    .filter((part) => part.startsWith(`${SESSION_COOKIE}=`));
+    .filter((part) => part.startsWith(`${name}=`));
   if (values.length !== 1) return undefined;
-  const value = values[0]?.slice(SESSION_COOKIE.length + 1);
+  const value = values[0]?.slice(name.length + 1);
   return value && /^[A-Za-z0-9_-]{43}$/.test(value) ? value : undefined;
 }
 
@@ -334,6 +350,8 @@ export interface HttpOptions {
 export class AssistantHttp {
   /** Each origin by its host: a request's Host picks one. */
   private readonly originByHost: ReadonlyMap<string, string>;
+  /** Each origin's session cookie name. */
+  private readonly cookieNames: ReadonlyMap<string, string>;
 
   private constructor(
     private readonly server: Server,
@@ -345,6 +363,7 @@ export class AssistantHttp {
     this.originByHost = new Map(
       origins.map((origin) => [new URL(origin).host, origin]),
     );
+    this.cookieNames = cookieNames(origins);
   }
 
   /** The first origin served: the first listed one, or `http://127.0.0.1:PORT`. */
@@ -1042,9 +1061,10 @@ export class AssistantHttp {
       writeJson(response, status, apiError(code));
     };
     const secure = new URL(origin).protocol === "https:";
+    const name = this.cookieNames.get(origin)!;
     const cookie = (id: string) =>
-      `${SESSION_COOKIE}=${id}; Path=/; HttpOnly; SameSite=Strict${secure ? "; Secure" : ""}`;
-    const id = cookieId(request);
+      `${name}=${id}; Path=/; HttpOnly; SameSite=Strict${secure ? "; Secure" : ""}`;
+    const id = cookieId(request, name);
     const session = id ? this.auth.getSession(id, origin) : undefined;
     const current = (held: Session | undefined) => {
       const now = held && this.auth.getSession(held.id, origin);

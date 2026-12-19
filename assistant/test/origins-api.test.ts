@@ -330,3 +330,36 @@ test("the served origins add both loopback origins once and refuse two sharing a
     /share the host localhost:9000/,
   );
 });
+
+test("origins sharing a hostname on different ports get their own cookie names, so both stay signed in", async (t) => {
+  const box = "https://box.example.net";
+  const boxAlt = "https://box.example.net:8443";
+  const localTls = "https://localhost:9443";
+  const s = await started(t, [box, boxAlt, localTls]);
+  const names = new Map([
+    [box, "cab_assistant_session_443"],
+    [boxAlt, "cab_assistant_session_8443"],
+    [localTls, "cab_assistant_session_9443"],
+    [`http://localhost:${s.port}`, `cab_assistant_session_${s.port}`],
+    [`http://127.0.0.1:${s.port}`, "cab_assistant_session"],
+  ]);
+  const signedIn = new Map<string, string>();
+  for (const [origin, name] of names) {
+    const operator = browser(s.port, origin);
+    await operator.signIn(s.fixture.password);
+    assert.equal(operator.cookie.split("=")[0], name, origin);
+    signedIn.set(origin, operator.cookie);
+  }
+  // A browser sends every cookie for the hostname, whichever port it asks.
+  const jar = [...signedIn.values()].join("; ");
+  for (const origin of names.keys())
+    assert.equal(
+      (
+        await call(s.port, new URL(origin).host, "GET", `${api}/today`, {
+          cookie: jar,
+        })
+      ).status,
+      200,
+      origin,
+    );
+});

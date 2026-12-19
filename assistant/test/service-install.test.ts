@@ -232,6 +232,13 @@ test("the plist runs serve with explicit absolute paths and PATH as its only env
     await promisify(execFile)("/usr/bin/plutil", ["-lint", s.plistFile]);
 });
 
+/** XML text as the one-origin version's writer escaped it. */
+const xml = (value: string) =>
+  value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
+
 /** A plist as the one-origin version wrote it: nine arguments, `--origin` last. */
 function oneOriginPlist(job: {
   label: string;
@@ -249,23 +256,23 @@ function oneOriginPlist(job: {
 <plist version="1.0">
 <dict>
   <key>Label</key>
-  <string>${job.label}</string>
+  <string>${xml(job.label)}</string>
   <key>ProgramArguments</key>
   <array>
-    <string>${job.node}</string>
-    <string>${job.cli}</string>
+    <string>${xml(job.node)}</string>
+    <string>${xml(job.cli)}</string>
     <string>serve</string>
     <string>--data-dir</string>
-    <string>${job.dataDir}</string>
+    <string>${xml(job.dataDir)}</string>
     <string>--port</string>
     <string>${job.port}</string>
     <string>--origin</string>
-    <string>${job.origin}</string>
+    <string>${xml(job.origin)}</string>
   </array>
   <key>EnvironmentVariables</key>
   <dict>
     <key>PATH</key>
-    <string>${job.path}</string>
+    <string>${xml(job.path)}</string>
   </dict>
   <key>RunAtLoad</key>
   <true/>
@@ -277,9 +284,9 @@ function oneOriginPlist(job: {
   <key>ProcessType</key>
   <string>Background</string>
   <key>StandardOutPath</key>
-  <string>${job.stdout}</string>
+  <string>${xml(job.stdout)}</string>
   <key>StandardErrorPath</key>
-  <string>${job.stderr}</string>
+  <string>${xml(job.stderr)}</string>
 </dict>
 </plist>
 `;
@@ -292,7 +299,7 @@ const oldPlist = oneOriginPlist({
   dataDir: "/Users/a/data",
   port: 8788,
   origin: "https://box.example.net",
-  path: "/usr/bin:/bin",
+  path: "/usr/bin:/opt/a&b/<c>",
   stdout: "/Users/a/data/logs/service.out.log",
   stderr: "/Users/a/data/logs/service.err.log",
 });
@@ -383,6 +390,37 @@ test("upgrade keeps a one-origin plist an earlier version wrote, and install ref
     /Invalid origin http:\/\/a\.example\.net/,
   );
   assert.ok(!(await exists(s.plistFile)));
+});
+
+test("upgrade refuses, before stopping anything, an earlier origin this version refuses", async (t) => {
+  const s = await setup(t);
+  assert.equal(await s.install(), 0);
+  const installed = parseLaunchAgentPlist(await readFile(s.plistFile, "utf8"));
+  const earlier = oneOriginPlist({
+    ...installed,
+    origin: `https://localhost:${s.port}`,
+  });
+  for (const file of [s.plistFile, s.activation])
+    await writeFile(file, earlier);
+  const versions = await readdir(s.versionsDir);
+  await writeBuild(s.packageRoot, "2.0.0");
+  const calls = s.fake.calls.length;
+  await assert.rejects(
+    s.run("upgrade"),
+    /share the host localhost:\d+.*keeps running unchanged.*service uninstall/,
+  );
+  assert.deepEqual(
+    s.fake.calls.slice(calls).filter((call) => call[0] !== "print"),
+    [],
+  );
+  for (const file of [s.plistFile, s.activation])
+    assert.equal(await readFile(file, "utf8"), earlier);
+  assert.deepEqual(await readdir(s.versionsDir), versions);
+  assert.equal(await s.serving(), "1.0.0");
+  assert.match(
+    await s.status(),
+    new RegExp(`^URL: https://localhost:${s.port}$`, "m"),
+  );
 });
 
 test("staging refuses a checkout or a missing dependency, and the staged copy outlives its source", async (t) => {
