@@ -46,6 +46,8 @@ test("the fake Codex's received messages leave out a line still being appended u
   const log = join(dirname(fake.executable), "received.jsonl");
   await writeFile(log, '{"method":"first"}\n{"method":"sec');
   assert.deepEqual(fake.received(), [{ method: "first" }]);
+  await writeFile(log, '{"method":"first"}\n{"method":"second"}');
+  assert.deepEqual(fake.received(), [{ method: "first" }]);
   await writeFile(log, '{"method":"first"}\n{"method":"second"}\n');
   assert.deepEqual(fake.received(), [
     { method: "first" },
