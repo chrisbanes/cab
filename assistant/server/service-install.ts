@@ -17,6 +17,7 @@ import {
   stat,
   writeFile,
 } from "node:fs/promises";
+import { request } from "node:http";
 import { createServer } from "node:net";
 import { homedir } from "node:os";
 import { basename, dirname, join, sep } from "node:path";
@@ -791,14 +792,29 @@ class ServiceCommand {
   /** Whether the job runs and something answers its session API on the IPv6 loopback. */
   async answersOnIpv6(job: LaunchJob): Promise<boolean> {
     if ((await this.manager.inspect(job.label)).pid === undefined) return false;
-    const response = await fetch(
-      `http://[${this.options.ipv6Loopback ?? "::1"}]:${job.port}/api/session`,
-      { signal: AbortSignal.timeout(2000) },
-    ).catch(() => undefined);
-    return (
-      response?.status === 200 &&
-      !!response.headers.get("content-type")?.includes("application/json")
-    );
+    // serve refuses Host [::1], so ask over the [::1] socket as localhost, which it accepts.
+    return new Promise((done) => {
+      const asked = request(
+        {
+          host: this.options.ipv6Loopback ?? "::1",
+          port: job.port,
+          path: "/api/session",
+          headers: { host: `localhost:${job.port}` },
+          agent: false,
+          timeout: 2000,
+        },
+        (response) => {
+          response.resume();
+          done(
+            response.statusCode === 200 &&
+              !!response.headers["content-type"]?.includes("application/json"),
+          );
+        },
+      );
+      asked.on("timeout", () => asked.destroy());
+      asked.on("error", () => done(false));
+      asked.end();
+    });
   }
 
   /** Says how to keep a systemd user service running without a login, when it would not. */

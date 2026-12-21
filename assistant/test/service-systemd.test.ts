@@ -597,6 +597,7 @@ test("Linux install and upgrade refuse, changing nothing, while another process 
     0,
   );
 
+  const pid = s.fake.units.get(unit)!.child!.pid;
   const versions = await readdir(s.versionsDir);
   const files = [s.activation, s.unitFile];
   const before = await Promise.all(files.map((file) => readFile(file, "utf8")));
@@ -604,6 +605,7 @@ test("Linux install and upgrade refuse, changing nothing, while another process 
   await writeBuild(s.packageRoot, "2.0.0");
   await assert.rejects(s.run("upgrade"), /Port \d+ is in use/);
   assert.deepEqual(await readdir(s.versionsDir), versions);
+  assert.equal(s.fake.units.get(unit)!.child!.pid, pid);
   assert.deepEqual(
     s.fake.calls
       .slice(calls)

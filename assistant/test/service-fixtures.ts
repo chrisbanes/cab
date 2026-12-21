@@ -64,6 +64,11 @@ if (${mode !== "lockless"}) {
   globalThis.lock = lock;
 }
 const handler = (request, response) => {
+  // Like serve, which picks its origin by Host and accepts only 127.0.0.1 and localhost.
+  if (!/^(127\\.0\\.0\\.1|localhost):/.test(request.headers.host ?? "")) {
+    response.statusCode = 403;
+    return response.end("Request denied");
+  }
   response.setHeader("content-type", "application/json");
   response.end(JSON.stringify({ version: ${JSON.stringify(version)} }));
 };
