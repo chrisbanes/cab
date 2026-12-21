@@ -7,6 +7,7 @@ import {
   mkdir,
   mkdtemp,
   readFile,
+  rename,
   rm,
   stat,
   writeFile,
@@ -355,6 +356,77 @@ test("a journal naming the credential the token file still holds revokes nothing
   assert.equal(it.store.list().find((c) => c.id === held)?.state, "active");
   assert.equal(await read(journal), undefined);
   assert.doesNotMatch(await it.printed(), /Revoked/);
+});
+
+test("recovery waits for consent: a dry run, a decline and --print revoke nothing, --yes does", async (t) => {
+  const it = await setup(t);
+  const journal = join(it.dataDir, "tokens", "codex.displaced");
+  assert.equal(await connectClient("codex", it.options({ yes: true })), 0);
+  const owed = it.store.issue({ name: "Old", scope: "read-write" }).credential
+    .id;
+  await writeFile(journal, `${owed}\n`);
+  await it.printed();
+  const active = () => it.store.list().find((c) => c.id === owed)?.state;
+
+  // Nothing else to change, yet still not applied without --yes.
+  assert.equal(await connectClient("codex", it.options()), 1);
+  assert.match(
+    await it.printed(),
+    /Would revoke 1 credential Codex was moved off/,
+  );
+  assert.equal(
+    await connectClient("codex", it.options({ confirm: async () => false })),
+    0,
+  );
+  assert.match(await it.printed(), /Nothing changed\./);
+  assert.equal(await connectClient("codex", it.options({ print: true })), 0);
+  assert.match(await it.printed(), /did not revoke 1 credential/);
+  assert.equal(active(), "active");
+  assert.equal(await read(journal), `${owed}\n`);
+
+  assert.equal(await connectClient("codex", it.options({ yes: true })), 0);
+  assert.match(await it.printed(), /Revoked 1 credential/);
+  assert.equal(active(), "revoked");
+  assert.equal(await read(journal), undefined);
+});
+
+test("an unreadable token file or journal revokes nothing and keeps the journal", async (t) => {
+  const it = await setup(t);
+  const file = tokenFile(it.dataDir, "codex");
+  const journal = join(it.dataDir, "tokens", "codex.displaced");
+  assert.equal(await connectClient("codex", it.options({ yes: true })), 0);
+  const owed = it.store.issue({ name: "Old", scope: "read-write" }).credential
+    .id;
+  const state = () => it.store.list().find((c) => c.id === owed)?.state;
+  await it.printed();
+
+  // A token path that cannot be read (here a directory) is not "no credential held".
+  await rename(file, `${file}.moved`);
+  await mkdir(file);
+  await writeFile(journal, `${owed}\n`);
+  await assert.rejects(connectClient("codex", it.options({ yes: true })));
+  assert.match(await it.printed(), /Could not read Codex's token or displaced/);
+  assert.equal(await disconnectClient("codex", it.options()), 1);
+  await it.printed();
+  assert.equal(state(), "active");
+  assert.equal(await read(journal), `${owed}\n`);
+  await rm(file, { recursive: true });
+  await rename(`${file}.moved`, file);
+
+  // An unreadable journal is not an empty one: it is kept, and a rotation leaves no orphan.
+  await rm(journal);
+  await mkdir(journal);
+  const issued = it.store.list().length;
+  const token = await readFile(file, "utf8");
+  assert.equal(await connectClient("codex", it.options({ yes: true })), 0);
+  assert.match(await it.printed(), /Could not read Codex's token or displaced/);
+  await assert.rejects(
+    connectClient("codex", it.options({ yes: true, rotate: true })),
+  );
+  assert.equal(it.store.list().length, issued);
+  assert.equal(await readFile(file, "utf8"), token);
+  assert.ok((await stat(journal)).isDirectory());
+  assert.equal(state(), "active");
 });
 
 test("a journal is reported, not silently kept, when there is no database", async (t) => {
