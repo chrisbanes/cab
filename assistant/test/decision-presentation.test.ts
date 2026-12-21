@@ -225,6 +225,13 @@ test("a decision's chip shows its most pressing state, with local times", () => 
     words: "Due 11:00",
   });
   assert.equal(chip({ deadline: at(20, 11) })?.words, "Due Sun 11:00");
+  assert.equal(chip({ deadline: at(25, 11) })?.words, "Due Fri 11:00");
+  // A week or more away, or before today, the weekday alone would mislead.
+  assert.equal(chip({ deadline: at(26, 11) })?.words, "Due Sat 26 Dec 11:00");
+  assert.equal(
+    chip({ expiresAt: at(18, 18) })?.words,
+    "Expires Fri 18 Dec 18:00",
+  );
   assert.deepEqual(chip({ expiresAt: at(19, 18) }), {
     tone: "idle",
     words: "Expires 18:00",

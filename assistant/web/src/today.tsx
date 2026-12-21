@@ -677,11 +677,11 @@ export function DecisionCard({
         </p>
       )}
       {open && chip && (
-        <Badge variant={chipVariants[chip.tone]} className="decision-deadline">
-          {chip.words}
-        </Badge>
+        <Badge variant={chipVariants[chip.tone]}>{chip.words}</Badge>
       )}
-      {open && preparation && <p className="body">{preparation}</p>}
+      {open && preparation && (
+        <p className="body decision-preparation">{preparation}</p>
+      )}
       {open && decision.snoozedUntil !== null && (
         <p className="metadata muted">
           Snoozed until {shownTime(decision.snoozedUntil)}

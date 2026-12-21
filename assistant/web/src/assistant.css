@@ -537,6 +537,10 @@
   color: var(--risk);
 }
 
+.decision-preparation {
+  margin: 0;
+}
+
 .snoozed-list {
   display: grid;
   gap: var(--space-8);

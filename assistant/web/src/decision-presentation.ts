@@ -65,20 +65,28 @@ export function closureNote(
   return `Nothing needs you until ${shortTime(nextCheckInAt, now, locales)}.`;
 }
 
-/** A local 2-digit time, with its short weekday first when it is not `now`'s date. */
+/**
+ * A local 2-digit time, with its short weekday first when it is not `now`'s date, and its day and
+ * month too when it is a week or more away or before today.
+ */
 function shortTime(
   at: number,
   now: number,
   locales?: Intl.LocalesArgument,
 ): string {
   const date = new Date(at);
+  const today = new Date(now);
   const time = date.toLocaleTimeString(locales, {
     hour: "2-digit",
     minute: "2-digit",
   });
-  return date.toDateString() === new Date(now).toDateString()
-    ? time
-    : `${date.toLocaleDateString(locales, { weekday: "short" })} ${time}`;
+  if (date.toDateString() === today.toDateString()) return time;
+  today.setHours(0, 0, 0, 0);
+  const far = at - now >= 7 * 24 * 60 * 60 * 1000 || at < today.getTime();
+  return `${date.toLocaleDateString(locales, {
+    weekday: "short",
+    ...(far && { day: "numeric", month: "short" }),
+  })} ${time}`;
 }
 
 /** What another client did with a decision first, with the answer it recorded. */
