@@ -228,6 +228,10 @@ test("a decision's chip shows its most pressing state, with local times", () => 
   assert.equal(chip({ deadline: at(25, 11) })?.words, "Due Fri 11:00");
   // A week or more away, or before today, the weekday alone would mislead.
   assert.equal(chip({ deadline: at(26, 11) })?.words, "Due Sat 26 Dec 11:00");
+  // The edge is next week's local midnight, not seven elapsed days.
+  assert.equal(chip({ deadline: at(25, 23, 59) })?.words, "Due Fri 23:59");
+  assert.equal(chip({ deadline: at(26, 0) })?.words, "Due Sat 26 Dec 00:00");
+  assert.equal(chip({ deadline: at(26, 8) })?.words, "Due Sat 26 Dec 08:00");
   assert.equal(
     chip({ expiresAt: at(18, 18) })?.words,
     "Expires Fri 18 Dec 18:00",

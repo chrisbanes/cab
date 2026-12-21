@@ -54,7 +54,7 @@ export function decisionCount(count: number): string {
 
 /**
  * What Today says when no decision is open: the next check-in, with its weekday when it is not
- * today (it is always within a week), or that nothing is waiting without one. Times are local.
+ * today and its date too from a week on, or that nothing is waiting without one. Times are local.
  */
 export function closureNote(
   nextCheckInAt: number | null,
@@ -67,7 +67,7 @@ export function closureNote(
 
 /**
  * A local 2-digit time, with its short weekday first when it is not `now`'s date, and its day and
- * month too when it is a week or more away or before today.
+ * month too from the same weekday next week on, or before today.
  */
 function shortTime(
   at: number,
@@ -82,7 +82,10 @@ function shortTime(
   });
   if (date.toDateString() === today.toDateString()) return time;
   today.setHours(0, 0, 0, 0);
-  const far = at - now >= 7 * 24 * 60 * 60 * 1000 || at < today.getTime();
+  // By calendar day, so the edge is a local midnight whatever the time of day or DST.
+  const weekOn = new Date(today);
+  weekOn.setDate(weekOn.getDate() + 7);
+  const far = at >= weekOn.getTime() || at < today.getTime();
   return `${date.toLocaleDateString(locales, {
     weekday: "short",
     ...(far && { day: "numeric", month: "short" }),
