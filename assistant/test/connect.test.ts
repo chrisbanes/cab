@@ -321,25 +321,56 @@ for (const next of ["connect", "disconnect"] as const)
 
 test("a crash between the token write and the revoke is recovered, and the journal names only ids", async (t) => {
   const it = await setup(t);
+  const file = tokenFile(it.dataDir, "codex");
   const journal = join(it.dataDir, "tokens", "codex.displaced");
   assert.equal(await connectClient("codex", it.options({ yes: true })), 0);
-  const old = it.store.verify(
-    (await readFile(tokenFile(it.dataDir, "codex"), "utf8")).trim(),
-  )!.id;
-  // Token swapped and journal written, then the process died: another credential is held now.
-  const held = it.store.issue({ name: "Other", scope: "read-write" });
+  const old = it.store.verify((await readFile(file, "utf8")).trim())!.id;
+  const bystander = it.store.issue({ name: "Other", scope: "read-write" });
+  // Journal written and token swapped, then the process died: the old credential is still active.
   const swapped = it.store.issue({ name: "Codex", scope: "read-write" });
-  await writeFile(tokenFile(it.dataDir, "codex"), `${swapped.token}\n`);
-  await writeFile(journal, `${held.credential.id}\nnot an id\n../../etc\n`);
+  await writeFile(file, `${swapped.token}\n`);
+  await writeFile(journal, `${old}\nnot an id\n../../etc\n`);
   assert.equal(await connectClient("codex", it.options({ yes: true })), 0);
   assert.match(await it.printed(), /Revoked 1 credential/);
   const states = Object.fromEntries(
     it.store.list().map((c) => [c.id, c.state]),
   );
-  assert.equal(states[held.credential.id], "revoked");
+  assert.equal(states[old], "revoked");
   assert.equal(states[swapped.credential.id], "active");
-  assert.equal(states[old], "active");
+  assert.equal(states[bystander.credential.id], "active");
   assert.equal(await read(journal), undefined);
+});
+
+test("a journal naming the credential the token file still holds revokes nothing", async (t) => {
+  const it = await setup(t);
+  const file = tokenFile(it.dataDir, "codex");
+  const journal = join(it.dataDir, "tokens", "codex.displaced");
+  assert.equal(await connectClient("codex", it.options({ yes: true })), 0);
+  const held = it.store.verify((await readFile(file, "utf8")).trim())!.id;
+  await it.printed();
+  // A crash after the journal write, before the token write.
+  await writeFile(journal, `${held}\n`);
+  // A dry run (no --yes, not interactive) must not touch the live credential.
+  assert.equal(await connectClient("codex", it.options()), 0);
+  assert.equal(it.store.list().find((c) => c.id === held)?.state, "active");
+  assert.equal(await read(journal), undefined);
+  assert.doesNotMatch(await it.printed(), /Revoked/);
+});
+
+test("a journal is reported, not silently kept, when there is no database", async (t) => {
+  const it = await setup(t);
+  assert.equal(await connectClient("codex", it.options({ yes: true })), 0);
+  const journal = join(it.dataDir, "tokens", "codex.displaced");
+  const id = it.store.issue({ name: "Old", scope: "read-write" }).credential.id;
+  await writeFile(journal, `${id}\n`);
+  await it.printed();
+  assert.equal(
+    await disconnectClient("codex", it.options({ database: undefined })),
+    0,
+  );
+  assert.match(await it.printed(), /Could not retry revoking 1 credential/);
+  assert.equal(await read(journal), `${id}\n`);
+  assert.equal(it.store.list().find((c) => c.id === id)?.state, "active");
 });
 
 test("a replaced credential keeps the operator's delivery setting and allowed apps", async (t) => {

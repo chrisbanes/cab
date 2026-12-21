@@ -304,15 +304,26 @@ async function revokeDisplaced(
   client: McpClient,
   file: string,
   say = true,
-): Promise<{ failed: number }> {
+): Promise<string[]> {
   const journal = displacedFile(file);
-  const ids = await displacedIds(file).catch(() => []);
+  // The token file's own credential is live, so a journal naming it (a crash before the swap) is stale.
+  const heldId = CREDENTIAL_TOKEN_PATTERN.exec(
+    ((await readIfAny(file).catch(() => "")) ?? "").split(/\r?\n/)[0]!,
+  )?.[1];
+  const ids = (await displacedIds(file).catch(() => [])).filter(
+    (id) => id !== heldId,
+  );
   if (!ids.length) {
     // A journal naming nothing is not one to keep.
     await rm(journal, { force: true }).catch(() => {});
-    return { failed: 0 };
+    return [];
   }
-  if (!options.database) return { failed: 0 };
+  if (!options.database) {
+    options.out(
+      `Could not retry revoking ${ids.length} credential${ids.length > 1 ? "s" : ""} ${mcpClients[client]} was moved off: there is no cab database on this machine.`,
+    );
+    return [];
+  }
   const kept: string[] = [];
   let reason = "";
   for (const id of ids)
@@ -335,7 +346,7 @@ async function revokeDisplaced(
         ? `Could not revoke ${kept.length} credential${kept.length > 1 ? "s" : ""} ${name} was moved off (${reason}); the next connect or disconnect retries.`
         : `Revoked ${ids.length} credential${ids.length > 1 ? "s" : ""} ${name} was moved off in an earlier rotation.`,
     );
-  return { failed: kept.length };
+  return kept;
 }
 
 /**
@@ -537,7 +548,9 @@ async function issue(
   if (held === undefined)
     options.out(`Issued ${name} a read-write credential in ${file}.`);
   else if (held.state === "active" && held.id) {
-    if ((await revokeDisplaced(options, client, file, false)).failed)
+    const id = held.id;
+    // An older journalled id that failed is reported, not this rotation's failure.
+    if ((await revokeDisplaced(options, client, file, false)).includes(id))
       throw new Error(
         `the new credential is in ${file}, but the old one is not revoked yet`,
       );
