@@ -453,6 +453,16 @@ export class AssistantService {
         },
         ...this.options.clients,
       };
+      // Only compared: the page confirmed disconnecting this credential, not whatever is there now.
+      const confirm = async () => {
+        if (
+          credentialId !== undefined &&
+          (await this.heldCredentialId(client)) !== credentialId
+        )
+          throw new ApiError(409, "conflict");
+      };
+      // First, so a stale page gets no fallback command that disconnects the newer credential.
+      await confirm();
       const exe = await (options.resolve ?? resolveOnPath)(
         clientExecutables[client],
       ).catch(() => undefined);
@@ -464,12 +474,8 @@ export class AssistantService {
           ],
           command,
         };
-      // Only compared: the page confirmed disconnecting this credential, not whatever is there now.
-      if (
-        credentialId !== undefined &&
-        (await this.heldCredentialId(client)) !== credentialId
-      )
-        throw new ApiError(409, "conflict");
+      // Again: the connection can change while cab looks for the executable.
+      await confirm();
       // Resolved once: connect and disconnect run the executable found here.
       options.resolve = async () => exe;
       let code: number;
