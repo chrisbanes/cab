@@ -36,7 +36,8 @@ cab-assistant service uninstall
   refuses, before staging anything, when no password is set (`serve` cannot start
   without one), a service is already installed for the data directory, the activation
   plist already exists, launchd has the label loaded or does not answer, another
-  `cab-assistant` serves the data directory, or something listens on the port. It counts the service as
+  `cab-assistant` serves the data directory, or something listens on the port at
+  `127.0.0.1` or `[::1]` (a host without IPv6 loopback has no `[::1]` to check). It counts the service as
   ready only when the job is still running after `/api/session` answers and the data
   directory's `service.lock` is held. A failed install is undone (the job unloaded, its
   plists and staged copy removed) and prints the service's error output; if the job
@@ -66,7 +67,9 @@ cab-assistant service uninstall
   stopping anything, a job whose origins this version refuses, such as
   `https://localhost:<port>` from an earlier version, which shares its host with the
   always-accepted `http://localhost:<port>`: the old version keeps running, and uninstalling
-  and installing again without that origin fixes it.
+  and installing again without that origin fixes it. It also refuses, before staging or
+  stopping anything, when something holds the port at `[::1]`, unless the running job
+  answers `/api/session` there, as versions that also serve on `[::1]` do.
 - **uninstall** stops the service and removes the LaunchAgent and the staged versions. It
   keeps `assistant.sqlite`, `auth.json`, `config.json`, the push keys, `snapshots/` and
   `logs/`. If the service cannot be confirmed stopped, it removes nothing. With no service

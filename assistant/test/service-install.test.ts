@@ -24,6 +24,7 @@ import {
 import {
   exists,
   freePort,
+  hasIpv6Loopback,
   servicePackage,
   spawnIdle,
   writeBuild,
@@ -608,6 +609,55 @@ test("install refuses while another service holds the data directory or the port
   await writeBuild(s.packageRoot, "1.0.0", "lockless");
   await assert.rejects(s.install(), /Install failed and was undone/);
   assert.ok(!s.fake.jobs.has(label));
+});
+
+test("install and upgrade refuse, changing nothing, while another process holds [::1] on the port", async (t) => {
+  if (!(await hasIpv6Loopback())) return t.skip("no IPv6 loopback");
+  const s = await setup(t);
+  const other = createServer().listen(s.port, "::1");
+  await new Promise((done) => other.once("listening", done));
+  t.after(() => other.close());
+  await assert.rejects(s.install(), /Port \d+ is in use/);
+  assert.ok(!(await exists(s.plistFile)));
+  assert.ok(!(await exists(s.versionsDir)));
+  // A host without IPv6 loopback has no [::1] to hold, so the port counts as free.
+  assert.equal(
+    await s.run("install", {
+      label,
+      port: s.port,
+      ipv6Loopback: "2001:db8::1",
+    }),
+    0,
+  );
+
+  const pid = s.fake.jobs.get(label)!.pid;
+  const versions = await readdir(s.versionsDir);
+  const files = [s.activation, s.plistFile];
+  const before = await Promise.all(files.map((file) => readFile(file, "utf8")));
+  const calls = s.fake.calls.length;
+  await writeBuild(s.packageRoot, "2.0.0");
+  await assert.rejects(s.run("upgrade"), /Port \d+ is in use/);
+  assert.deepEqual(await readdir(s.versionsDir), versions);
+  assert.deepEqual(
+    s.fake.calls.slice(calls).filter((call) => call[0] !== "print"),
+    [],
+  );
+  assert.equal(s.fake.jobs.get(label)!.pid, pid);
+  assert.equal(await s.serving(), "1.0.0");
+  assert.deepEqual(
+    await Promise.all(files.map((file) => readFile(file, "utf8"))),
+    before,
+  );
+});
+
+test("upgrade proceeds while the running job itself holds [::1] on the port", async (t) => {
+  if (!(await hasIpv6Loopback())) return t.skip("no IPv6 loopback");
+  const s = await setup(t);
+  await writeBuild(s.packageRoot, "1.0.0", "ipv6");
+  assert.equal(await s.install(), 0);
+  await writeBuild(s.packageRoot, "2.0.0", "ipv6");
+  assert.equal(await s.run("upgrade"), 0);
+  assert.equal(await s.serving(), "2.0.0");
 });
 
 test("an upgrade that cannot change the activation plist leaves the job stopped and the install consistent", async (t) => {

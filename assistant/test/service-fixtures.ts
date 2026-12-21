@@ -13,6 +13,15 @@ export async function freePort(): Promise<number> {
   return port;
 }
 
+/** Whether this host has an IPv6 loopback to listen on. */
+export async function hasIpv6Loopback(): Promise<boolean> {
+  const server = createServer();
+  return new Promise((done) => {
+    server.once("error", () => done(false));
+    server.listen(0, "::1", () => server.close(() => done(true)));
+  });
+}
+
 export const exists = (path: string) =>
   stat(path).then(
     () => true,
@@ -21,12 +30,13 @@ export const exists = (path: string) =>
 
 /**
  * Writes a build of the fixture package. It serves `/api/session` and holds `service.lock`;
- * `fails` exits at start instead, and `lockless` serves without taking the lock.
+ * `fails` exits at start instead, `lockless` serves without taking the lock, and `ipv6` also
+ * serves on `[::1]`, as versions since #2252 do; the others serve on 127.0.0.1 only.
  */
 export async function writeBuild(
   root: string,
   version: string,
-  mode?: "fails" | "lockless",
+  mode?: "fails" | "lockless" | "ipv6",
 ) {
   await writeFile(
     join(root, "package.json"),
@@ -53,11 +63,18 @@ if (${mode !== "lockless"}) {
   lock.exec("PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE");
   globalThis.lock = lock;
 }
-const server = createServer((request, response) => {
+const handler = (request, response) => {
   response.setHeader("content-type", "application/json");
   response.end(JSON.stringify({ version: ${JSON.stringify(version)} }));
-}).listen(Number(get("--port")), "127.0.0.1");
-process.on("SIGTERM", () => server.close(() => process.exit(0)));
+};
+const servers = [createServer(handler).listen(Number(get("--port")), "127.0.0.1")];
+if (${mode === "ipv6"})
+  servers.push(createServer(handler).listen(Number(get("--port")), "::1"));
+process.on("SIGTERM", () =>
+  Promise.all(servers.map((server) => new Promise((done) => server.close(done)))).then(() =>
+    process.exit(0),
+  ),
+);
 `,
   );
 }
