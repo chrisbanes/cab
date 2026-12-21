@@ -537,14 +537,6 @@
   color: var(--risk);
 }
 
-.decision-deadline {
-  margin: 0;
-}
-
-.decision-deadline[data-at-risk] {
-  color: var(--risk);
-}
-
 .snoozed-list {
   display: grid;
   gap: var(--space-8);

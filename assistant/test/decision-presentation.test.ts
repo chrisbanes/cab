@@ -3,10 +3,11 @@ import { test } from "node:test";
 import type { AssistantDecision } from "../server/contracts.js";
 import {
   closureNote,
-  deadlineNote,
+  decisionChip,
   decisionCount,
   lineageNote,
   outsideNote,
+  preparationNote,
   recommendedAnswer,
   replyNote,
   settledAnnouncement,
@@ -175,19 +176,71 @@ test("Today announces the status the service returned, not the action sent", () 
   assert.equal(settledAnnouncement("withdrawn"), null);
 });
 
-test("a decision's deadline note says whether it is at risk and how long it needs", () => {
-  const format = (at: number) => `T${at}`;
-  assert.equal(deadlineNote(decision({}), format), null);
+test("a decision's chip shows its most pressing state, with local times", () => {
+  const now = new Date(2026, 11, 19, 9, 0).getTime(); // a Saturday
+  const at = (day: number, hour: number, minute = 0) =>
+    new Date(2026, 11, day, hour, minute).getTime();
+  const chip = (
+    overrides: Partial<AssistantDecision>,
+    next: number | null = null,
+  ) =>
+    decisionChip(
+      decision({ status: "open", ...overrides }),
+      now,
+      next,
+      "en-GB",
+    );
+  const failed = { status: "failed", failure: "offline", text: null } as const;
+  assert.deepEqual(
+    chip({ reply: failed, atRisk: true, deadline: at(19, 12) }),
+    {
+      tone: "risk",
+      words: "✕ Reply not delivered",
+    },
+  );
+  assert.deepEqual(chip({ atRisk: true, deadline: at(20, 11, 30) }), {
+    tone: "attn",
+    words: "▲ At risk · 26h left",
+  });
   assert.equal(
-    deadlineNote(decision({ deadline: 5_000 }), format),
-    "Due T5000",
+    chip({ atRisk: true, deadline: at(19, 9, 45) })?.words,
+    "▲ At risk · 45m left",
   );
   assert.equal(
-    deadlineNote(
-      decision({ deadline: 5_000, preparationMinutes: 30, atRisk: true }),
-      format,
-    ),
-    "At risk: due T5000; allow 30 min to prepare",
+    chip({ atRisk: true, deadline: at(19, 8) })?.words,
+    "▲ At risk · overdue",
+  );
+  assert.deepEqual(chip({ snoozedUntil: at(19, 13), deadline: at(20, 11) }), {
+    tone: "idle",
+    words: "◷ Snoozed · until 13:00",
+  });
+  // A snoozed decision at risk shows At risk.
+  assert.equal(
+    chip({ snoozedUntil: at(19, 13), atRisk: true, deadline: at(19, 10) })
+      ?.tone,
+    "attn",
+  );
+  assert.deepEqual(chip({ deadline: at(19, 11) }), {
+    tone: "idle",
+    words: "Due 11:00",
+  });
+  assert.equal(chip({ deadline: at(20, 11) })?.words, "Due Sun 11:00");
+  assert.deepEqual(chip({ expiresAt: at(19, 18) }), {
+    tone: "idle",
+    words: "Expires 18:00",
+  });
+  assert.deepEqual(chip({}, at(19, 12, 30)), {
+    tone: "idle",
+    words: "Next check-in 12:30",
+  });
+  assert.equal(chip({}), null);
+});
+
+test("a decision's preparation note says how long it needs", () => {
+  assert.equal(preparationNote(decision({})), null);
+  assert.equal(
+    preparationNote(decision({ preparationMinutes: 30 })),
+    "Allow 30 min to prepare",
   );
 });
 

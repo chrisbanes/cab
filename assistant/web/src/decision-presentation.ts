@@ -62,16 +62,23 @@ export function closureNote(
   locales?: Intl.LocalesArgument,
 ): string {
   if (nextCheckInAt === null) return "Nothing to decide.";
-  const at = new Date(nextCheckInAt);
-  const time = at.toLocaleTimeString(locales, {
+  return `Nothing needs you until ${shortTime(nextCheckInAt, now, locales)}.`;
+}
+
+/** A local 2-digit time, with its short weekday first when it is not `now`'s date. */
+function shortTime(
+  at: number,
+  now: number,
+  locales?: Intl.LocalesArgument,
+): string {
+  const date = new Date(at);
+  const time = date.toLocaleTimeString(locales, {
     hour: "2-digit",
     minute: "2-digit",
   });
-  const day =
-    at.toDateString() === new Date(now).toDateString()
-      ? ""
-      : `${at.toLocaleDateString(locales, { weekday: "short" })} `;
-  return `Nothing needs you until ${day}${time}.`;
+  return date.toDateString() === new Date(now).toDateString()
+    ? time
+    : `${date.toLocaleDateString(locales, { weekday: "short" })} ${time}`;
 }
 
 /** What another client did with a decision first, with the answer it recorded. */
@@ -211,21 +218,53 @@ export function threadEntries(
 }
 
 /**
- * What a decision's deadline says on its card: at risk, or simply due, with any preparation
- * time; null without a deadline. `format` renders a time.
+ * The one state chip a decision's card shows, first match wins: its reply failed, it is at risk
+ * (with the time left), snoozed, due, expiring, or the next check-in; null for none. Times are
+ * local, as `closureNote` words them.
  */
-export function deadlineNote(
+export function decisionChip(
   decision: Pick<
     AssistantDecision,
-    "deadline" | "preparationMinutes" | "atRisk"
+    "reply" | "atRisk" | "deadline" | "snoozedUntil" | "expiresAt"
   >,
-  format: (at: number) => string,
+  now: number,
+  nextCheckInAt: number | null,
+  locales?: Intl.LocalesArgument,
+): { tone: "attn" | "idle" | "risk"; words: string } | null {
+  const at = (time: number) => shortTime(time, now, locales);
+  if (decision.reply?.status === "failed")
+    return { tone: "risk", words: "✕ Reply not delivered" };
+  if (decision.atRisk) {
+    const left = (decision.deadline ?? now) - now;
+    const words =
+      left <= 0
+        ? "overdue"
+        : left < 3_600_000
+          ? `${Math.floor(left / 60_000)}m left`
+          : `${Math.floor(left / 3_600_000)}h left`;
+    return { tone: "attn", words: `▲ At risk · ${words}` };
+  }
+  if (decision.snoozedUntil !== null)
+    return {
+      tone: "idle",
+      words: `◷ Snoozed · until ${at(decision.snoozedUntil)}`,
+    };
+  if (decision.deadline !== null)
+    return { tone: "idle", words: `Due ${at(decision.deadline)}` };
+  if (decision.expiresAt !== null)
+    return { tone: "idle", words: `Expires ${at(decision.expiresAt)}` };
+  if (nextCheckInAt !== null)
+    return { tone: "idle", words: `Next check-in ${at(nextCheckInAt)}` };
+  return null;
+}
+
+/** How long a decision needs before its deadline: "Allow 30 min to prepare"; null for none. */
+export function preparationNote(
+  decision: Pick<AssistantDecision, "preparationMinutes">,
 ): string | null {
-  if (decision.deadline === null) return null;
-  const preparation = decision.preparationMinutes
-    ? `; allow ${decision.preparationMinutes} min to prepare`
-    : "";
-  return `${decision.atRisk ? "At risk: due" : "Due"} ${format(decision.deadline)}${preparation}`;
+  return decision.preparationMinutes
+    ? `Allow ${decision.preparationMinutes} min to prepare`
+    : null;
 }
 
 /** The snooze choices, each ending a snooze from `now`: in an hour, or 9:00 tomorrow locally. */
