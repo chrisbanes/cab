@@ -177,11 +177,14 @@ for (const client of ["claude", "codex", "antigravity"] as const) {
       await read(cabSkill),
       client === "antigravity" ? skill : undefined,
     );
-    assert.doesNotMatch(
-      connected,
-      client === "antigravity" ? /^$/ : /skill/,
-      "connect says nothing of the skill when there is none",
-    );
+    if (client === "antigravity")
+      assert.match(connected, /Wrote the cab skill to /);
+    else
+      assert.doesNotMatch(
+        connected,
+        /skill/,
+        "connect says nothing of the skill when there is none",
+      );
     // A skill cab wrote before the instructions existed is still cab's to remove.
     if (client !== "antigravity") {
       await mkdir(join(cabSkill, ".."), { recursive: true });

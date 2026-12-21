@@ -30,7 +30,8 @@ const text = (value: string, isError = false) => ({
  * line 1, the one line Codex shows before loading the tools, then the skill's body.
  */
 export async function mcpInstructions(): Promise<string> {
-  const skill = await readFile(skillSource, "utf8");
+  // A CRLF checkout must not stop the server from starting.
+  const skill = (await readFile(skillSource, "utf8")).replace(/\r\n/g, "\n");
   const match =
     /^---\n(?:[^\n]*\n)*?description: ([^\n]+)\n(?:[^\n]*\n)*?---\n+/.exec(
       skill,

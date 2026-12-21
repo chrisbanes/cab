@@ -138,7 +138,7 @@ test("connecting an agent names its command, the files it changes, and what came
   // Claude Code and Codex read the server's instructions; only a skill an earlier cab wrote is deleted.
   assert.deepEqual(hostConnectionConfirmation("claude", "connect"), {
     title: "Connect Claude Code on this machine?",
-    body: "cab runs claude mcp add as the user it runs as, the same as cab-assistant connect claude. It changes Claude Code's cab MCP entry, deletes the cab skill an earlier cab wrote in Claude Code's skills folder if there is one, and Claude Code's token file in cab's data directory. cab keeps a live credential, and issues a read-write replacement only when it needs one.",
+    body: "cab runs claude mcp add as the user it runs as, the same as cab-assistant connect claude. It changes Claude Code's cab MCP entry and Claude Code's token file in cab's data directory, and deletes the cab skill an earlier cab wrote in Claude Code's skills folder, if there is one. cab keeps a live credential, and issues a read-write replacement only when it needs one.",
     confirm: "Connect",
   });
   assert.equal(
