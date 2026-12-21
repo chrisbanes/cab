@@ -41,14 +41,19 @@ const read = (file: string) => readFile(file, "utf8").catch(() => undefined);
 
 /**
  * A served fixture whose host runs fake clients in a throwaway HOME; `missing` are off PATH,
- * and `run`, when given, answers in place of the fakes.
+ * `resolving` runs as cab looks one up, and `run`, when given, answers in place of the fakes.
  */
 async function setup(
   t: TestContext,
   {
     missing = [],
+    resolving,
     run,
-  }: { missing?: readonly string[]; run?: ClientOptions["run"] } = {},
+  }: {
+    missing?: readonly string[];
+    resolving?: () => Promise<void>;
+    run?: ClientOptions["run"];
+  } = {},
 ) {
   const temp = async (prefix: string) => {
     const dir = await mkdtemp(join(tmpdir(), prefix));
@@ -61,6 +66,7 @@ async function setup(
   const f = await createFixture(t, undefined, undefined, undefined, {
     home,
     resolve: async (name) => {
+      await resolving?.();
       if (missing.includes(name)) throw new Error(`${name} is not on PATH`);
       await access(join(bin, name));
       return join(bin, name);
@@ -390,6 +396,33 @@ test("a host disconnect acts only on the credential the page confirmed", async (
   assert.equal(await readFile(file, "utf8"), token);
   assert.equal(await read(join(s.home, skillFile.codex)), skill);
   assert.equal(s.f.service.credentials.list()[0]?.state, "active");
+});
+
+test("a host disconnect is refused when the connection changes while cab looks for the executable", async (t) => {
+  let resolving = async () => {};
+  const s = await setup(t, { resolving: () => resolving() });
+  const connected = await s.post("connect", { client: "codex" });
+  assert.equal(connected.outcome, "done");
+  const confirmed = s.f.service.credentials.list()[0]!.id;
+  const file = tokenFile(s.f.dataDir, "codex");
+  const calls = (await s.calls()).length;
+  // Reconnected from the command line while the page's disconnect looks for codex.
+  const { token } = s.f.service.credentials.issue({
+    name: "Codex",
+    scope: "read-write",
+  });
+  resolving = async () => writeFile(file, `${token}\n`);
+  const response = await s.client.post(`${api}/host-connections/disconnect`, {
+    client: "codex",
+    credentialId: confirmed,
+  });
+  assert.equal(response.status, 409);
+  assert.equal((await s.calls()).length, calls);
+  assert.equal(await read(file), `${token}\n`);
+  assert.deepEqual(
+    s.f.service.credentials.list().map((c) => c.state),
+    ["active", "active"],
+  );
 });
 
 test("a host disconnect with a failed step gives the command to finish it", async (t) => {
