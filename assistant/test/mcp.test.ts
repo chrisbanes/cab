@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
+import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { type TestContext, test } from "node:test";
@@ -99,6 +100,28 @@ test("mcp lists its tools", async (t) => {
     "cab_withdraw",
   ]);
   assert.equal(client.getServerVersion()?.name, "cab-assistant");
+});
+
+test("mcp serves the cab skill as its instructions: a one-line trigger first, under the client limits", async (t) => {
+  const { connect } = await started(t);
+  const { client } = await connect();
+  const instructions = client.getInstructions() ?? "";
+  const [first = "", blank, ...rest] = instructions.split("\n");
+  assert.ok(first.length > 0 && first.length <= 250, "line 1 fits Codex's 250");
+  assert.ok(
+    instructions.length < 4096,
+    "the whole text fits Claude Code's 4096",
+  );
+  assert.equal(blank, "");
+  const skill = await readFile(
+    new URL("../../../assistant/skills/cab/SKILL.md", import.meta.url),
+    "utf8",
+  );
+  assert.ok(skill.includes(`description: ${first}\n`));
+  assert.equal(
+    rest.join("\n"),
+    skill.slice(skill.indexOf("\n---\n", 4) + 5).trim(),
+  );
 });
 
 test("cab_ask asks at once and cab_wait returns the operator's answer", async (t) => {

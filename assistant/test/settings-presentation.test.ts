@@ -135,11 +135,16 @@ test("a credential is a host connection by its token file, a remote one by its a
 });
 
 test("connecting an agent names its command, the files it changes, and what came of it", () => {
+  // Claude Code and Codex read the server's instructions; only a skill an earlier cab wrote is deleted.
   assert.deepEqual(hostConnectionConfirmation("claude", "connect"), {
     title: "Connect Claude Code on this machine?",
-    body: "cab runs claude mcp add as the user it runs as, the same as cab-assistant connect claude. It changes Claude Code's cab MCP entry, the cab skill in Claude Code's skills folder, and Claude Code's token file in cab's data directory. cab keeps a live credential, and issues a read-write replacement only when it needs one.",
+    body: "cab runs claude mcp add as the user it runs as, the same as cab-assistant connect claude. It changes Claude Code's cab MCP entry and Claude Code's token file in cab's data directory, and deletes the cab skill an earlier cab wrote in Claude Code's skills folder, if there is one. cab keeps a live credential, and issues a read-write replacement only when it needs one.",
     confirm: "Connect",
   });
+  assert.equal(
+    hostConnectionConfirmation("antigravity", "connect").body,
+    "cab runs agy mcp add as the user it runs as, the same as cab-assistant connect antigravity. It changes Antigravity's cab MCP entry, the cab skill in Antigravity's skills folder, and Antigravity's token file in cab's data directory. cab keeps a live credential, and issues a read-write replacement only when it needs one.",
+  );
   assert.deepEqual(hostConnectionConfirmation("antigravity", "disconnect"), {
     title: "Disconnect Antigravity on this machine?",
     body: "cab runs agy mcp remove as the user it runs as, the same as cab-assistant disconnect antigravity. It removes Antigravity's cab MCP entry, the cab skill cab wrote, and Antigravity's token file, and revokes its credential.",

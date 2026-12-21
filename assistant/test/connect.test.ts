@@ -171,10 +171,25 @@ for (const client of ["claude", "codex", "antigravity"] as const) {
         ? `command = "cab-assistant"\nargs = ["mcp", "--token-file", ${JSON.stringify(file)}, "--url", "${url}"]\ntool_timeout_sec = 120\n`
         : `cab-assistant mcp --token-file ${file} --url ${url}`,
     );
+    // Only Antigravity gets the skill; the others read the server's instructions.
+    const cabSkill = join(it.home, skillDir[client], "cab", "SKILL.md");
     assert.equal(
-      await read(join(it.home, skillDir[client], "cab", "SKILL.md")),
-      skill,
+      await read(cabSkill),
+      client === "antigravity" ? skill : undefined,
     );
+    if (client === "antigravity")
+      assert.match(connected, /Wrote the cab skill to /);
+    else
+      assert.doesNotMatch(
+        connected,
+        /skill/,
+        "connect says nothing of the skill when there is none",
+      );
+    // A skill cab wrote before the instructions existed is still cab's to remove.
+    if (client !== "antigravity") {
+      await mkdir(join(cabSkill, ".."), { recursive: true });
+      await writeFile(cabSkill, skill);
+    }
 
     assert.equal(await disconnectClient(client, it.options()), 0);
     const disconnected = await it.printed();
@@ -478,6 +493,65 @@ test("a cab skill cab did not write is kept and reported, by connect and disconn
   assert.equal(await read(theirs), "my own cab notes\n");
 });
 
+for (const client of ["claude", "codex"] as const) {
+  test(`connect deletes the cab skill it wrote for ${client}, listing it, and keeps a differing one`, async (t) => {
+    const it = await setup(t);
+    const file = join(it.home, skillDir[client], "cab", "SKILL.md");
+    await mkdir(join(file, ".."));
+    await writeFile(file, skill);
+    // A dry run lists the deletion and changes nothing.
+    assert.equal(await connectClient(client, it.options()), 1);
+    assert.match(
+      await it.printed(),
+      /Would .*delete the cab skill .*MCP server/,
+    );
+    assert.equal(await read(file), skill);
+
+    assert.equal(await connectClient(client, it.options({ yes: true })), 0);
+    assert.match(
+      await it.printed(),
+      /Deleted the cab skill .*: cab's guidance now comes from its MCP server\./,
+    );
+    assert.equal(await read(file), undefined);
+    assert.equal(
+      await stat(join(file, "..")).then(
+        () => true,
+        () => false,
+      ),
+      false,
+    );
+    // Their own skills folder stays.
+    assert.equal(
+      await read(join(it.home, skillDir[client], "mine", "SKILL.md")),
+      "mine\n",
+    );
+
+    // Once gone, connect has nothing to say about it.
+    assert.equal(await connectClient(client, it.options({ yes: true })), 0);
+    assert.doesNotMatch(await it.printed(), /skill/);
+
+    await mkdir(join(file, ".."));
+    await writeFile(file, "my own cab notes\n");
+    assert.equal(await connectClient(client, it.options({ yes: true })), 0);
+    assert.match(await it.printed(), /Left .*SKILL\.md alone/);
+    assert.equal(await read(file), "my own cab notes\n");
+  });
+}
+
+test("a cab skill the operator edits while connect asks is kept", async (t) => {
+  const it = await setup(t);
+  const file = join(it.home, skillDir.claude, "cab", "SKILL.md");
+  await mkdir(join(file, ".."));
+  await writeFile(file, skill);
+  const confirm = async () => {
+    await writeFile(file, "edited while asked\n");
+    return true;
+  };
+  assert.equal(await connectClient("claude", it.options({ confirm })), 0);
+  assert.match(await it.printed(), /Left .*SKILL\.md alone/);
+  assert.equal(await read(file), "edited while asked\n");
+});
+
 test("connect without --yes when not interactive changes nothing and prints the setup", async (t) => {
   const it = await setup(t);
   const before = await it.snapshot();
@@ -765,7 +839,7 @@ test("connect --token-stdin on another machine saves the token with no cab datab
     assert.equal((await stat(file)).mode & 0o777, 0o600);
     assert.equal(
       await read(join(home, skillDir[client], "cab", "SKILL.md")),
-      skill,
+      client === "antigravity" ? skill : undefined,
     );
     assert.match(
       (await entryOf(home, client)) ?? "",
@@ -830,7 +904,7 @@ test("a failed entry read stops connect before any change, and disconnect still 
   );
   const text = await it.printed();
   assert.match(text, /Could not remove cab from Codex: .*config is locked/);
-  assert.match(text, /Deleted the cab skill/);
+  assert.match(text, /Skipped the cab skill/);
   assert.match(text, /Revoked Codex's credential/);
   // The failed connect's read, then disconnect's: no remove.
   assert.deepEqual(client.calls, ["mcp get cab --json", "mcp get cab --json"]);
@@ -933,13 +1007,17 @@ test("a codex add that leaves no config.toml where cab looks is an error", async
   );
 });
 
-test("CODEX_HOME and CLAUDE_CONFIG_DIR place the clients' config and the skill", async (t) => {
+test("CODEX_HOME and CLAUDE_CONFIG_DIR place the clients' config and the skill cab deletes", async (t) => {
   const home = await temp(t, "cab-connect-home-");
   const bin = await temp(t, "cab-connect-bin-");
   const codexHome = await temp(t, "cab-connect-codex-");
   const claudeDir = await temp(t, "cab-connect-claude-");
   const dataDir = join(await temp(t, "cab-connect-"), "data");
   await fakeMcpClients(bin, ["claude", "codex"]);
+  for (const dir of [codexHome, claudeDir]) {
+    await mkdir(join(dir, "skills", "cab"), { recursive: true });
+    await writeFile(join(dir, "skills", "cab", "SKILL.md"), skill);
+  }
   for (const client of ["codex", "claude"]) {
     const child = spawn(
       process.execPath,
@@ -961,8 +1039,14 @@ test("CODEX_HOME and CLAUDE_CONFIG_DIR place the clients' config and the skill",
     /^\[mcp_servers\.cab\]\n.*\n.*\ntool_timeout_sec = 120\n$/,
   );
   assert.ok(await read(join(claudeDir, ".claude.json")));
-  assert.equal(await read(join(codexHome, "skills", "cab", "SKILL.md")), skill);
-  assert.equal(await read(join(claudeDir, "skills", "cab", "SKILL.md")), skill);
+  assert.equal(
+    await read(join(codexHome, "skills", "cab", "SKILL.md")),
+    undefined,
+  );
+  assert.equal(
+    await read(join(claudeDir, "skills", "cab", "SKILL.md")),
+    undefined,
+  );
   for (const unused of [".codex", ".claude", ".claude.json"])
     assert.equal(
       await stat(join(home, unused)).then(

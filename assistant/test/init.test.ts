@@ -1123,7 +1123,7 @@ test("an interactive init connects each accepted client with its own read-write 
     assert.equal(verified?.scope, "read-write");
     assert.equal(store.list().find((c) => c.id === verified.id)?.name, name);
     assert.ok(run.stdout.includes(`Added cab in ${name}: ${client} mcp add`));
-    assert.ok(await exists(join(run.home, `.${client}`, "skills", "cab")));
+    assert.ok(!(await exists(join(run.home, `.${client}`, "skills", "cab"))));
   }
   assert.equal(store.list().length, 2);
 });
@@ -1197,7 +1197,11 @@ test("init --connect claude,codex,antigravity connects all three as connect does
       new RegExp(`Issued ${name} a read-write credential`),
     );
     assert.ok(run.stdout.includes(`Added cab in ${name}: `));
-    assert.ok(await exists(join(run.home, skills, "cab", "SKILL.md")));
+    // Only Antigravity gets the skill; the others read the server's instructions.
+    assert.equal(
+      await exists(join(run.home, skills, "cab", "SKILL.md")),
+      client === "antigravity",
+    );
     assert.equal((await stat(tokenFile(run.dir, client))).mode & 0o777, 0o600);
   }
   assert.match(

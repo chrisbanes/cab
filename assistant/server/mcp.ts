@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
@@ -13,6 +14,7 @@ import {
   waitForDecision,
   withdrawDecision,
 } from "./outside-client.js";
+import { skillSource } from "./connect.js";
 import { evidenceSchema } from "./questions.js";
 
 /** How long `cab_wait` waits by default: under Codex's 60-second default tool timeout. */
@@ -22,6 +24,21 @@ const text = (value: string, isError = false) => ({
   content: [{ type: "text" as const, text: value }],
   ...(isError ? { isError } : {}),
 });
+
+/**
+ * What the server tells every client about using cab, from the cab skill: its description is
+ * line 1, the one line Codex shows before loading the tools, then the skill's body.
+ */
+export async function mcpInstructions(): Promise<string> {
+  // A CRLF checkout must not stop the server from starting.
+  const skill = (await readFile(skillSource, "utf8")).replace(/\r\n/g, "\n");
+  const match =
+    /^---\n(?:[^\n]*\n)*?description: ([^\n]+)\n(?:[^\n]*\n)*?---\n+/.exec(
+      skill,
+    );
+  if (!match?.[1]) throw new Error("The cab skill has no description.");
+  return `${match[1]}\n\n${skill.slice(match[0].length).trim()}`;
+}
 
 /**
  * `cab-assistant mcp`: serves `cab_ask`, `cab_wait`, `cab_withdraw`, `cab_list_open` and `cab_next_check_in` over stdio until stdin closes. Only
@@ -38,7 +55,10 @@ export async function serveMcp(
     ...connection,
     signal: AbortSignal.any([stopped.signal, signal]),
   });
-  const server = new McpServer({ name: "cab-assistant", version });
+  const server = new McpServer(
+    { name: "cab-assistant", version },
+    { instructions: await mcpInstructions() },
+  );
 
   server.registerTool(
     "cab_ask",

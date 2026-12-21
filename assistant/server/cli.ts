@@ -66,7 +66,8 @@ Commands:
                                     Serve the assistant on 127.0.0.1 (default port 8788)
   connect claude|codex|antigravity [--url URL] [--print] [--yes] [--rotate]
                                     Give a coding agent cab's MCP server, through its own
-                                    mcp add, and the cab skill (see docs/mcp.md)
+                                    mcp add; Antigravity also gets the cab
+                                    skill (see docs/mcp.md)
   connect claude|codex|antigravity --url URL --token-stdin [--print] [--yes]
                                     The same on another machine, with a token from cab's
                                     Settings: a masked prompt, or stdin when piped

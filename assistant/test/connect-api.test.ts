@@ -110,7 +110,8 @@ for (const agent of ["claude", "codex", "antigravity"] as const) {
     const steps = connected.steps.join("\n");
     assert.match(steps, /Issued .* a read-write credential in/);
     assert.match(steps, /Added cab in /);
-    assert.match(steps, /Wrote the cab skill to /);
+    if (agent === "antigravity") assert.match(steps, /Wrote the cab skill to /);
+    else assert.doesNotMatch(steps, /skill/);
     assert.equal((await stat(file)).mode & 0o777, 0o600);
     const token = (await readFile(file, "utf8")).trim();
     assert.ok(!JSON.stringify(connected).includes(token));
@@ -121,7 +122,10 @@ for (const agent of ["claude", "codex", "antigravity"] as const) {
         ),
       ),
     );
-    assert.equal(await read(join(s.home, skillFile[agent])), skill);
+    assert.equal(
+      await read(join(s.home, skillFile[agent])),
+      agent === "antigravity" ? skill : undefined,
+    );
     const credential = s.f.service.credentials.verify(token);
     assert.equal(credential?.scope, "read-write");
     assert.deepEqual((await s.listed()).hostConnections, [
@@ -141,7 +145,12 @@ for (const agent of ["claude", "codex", "antigravity"] as const) {
     assert.equal(disconnected.outcome, "done", disconnected.steps.join("\n"));
     const removed = disconnected.steps.join("\n");
     assert.match(removed, /Removed cab from/);
-    assert.match(removed, /Deleted the cab skill/);
+    assert.match(
+      removed,
+      agent === "antigravity"
+        ? /Deleted the cab skill/
+        : /Skipped the cab skill/,
+    );
     assert.match(removed, /Revoked .*'s credential and deleted/);
     assert.equal(await read(file), undefined);
     assert.equal(await read(join(s.home, skillFile[agent])), undefined);
@@ -381,6 +390,9 @@ test("a host disconnect acts only on the credential the page confirmed", async (
   assert.equal(connected.outcome, "done");
   const file = tokenFile(s.f.dataDir, "codex");
   const token = await readFile(file, "utf8");
+  const cabSkill = join(s.home, skillFile.codex);
+  await mkdir(dirname(cabSkill), { recursive: true });
+  await writeFile(cabSkill, skill);
   const calls = (await s.calls()).length;
   // A page loaded before a reconnect still shows the replaced credential.
   const response = await s.client.post(`${api}/host-connections/disconnect`, {
@@ -394,7 +406,7 @@ test("a host disconnect acts only on the credential the page confirmed", async (
   );
   assert.equal((await s.calls()).length, calls);
   assert.equal(await readFile(file, "utf8"), token);
-  assert.equal(await read(join(s.home, skillFile.codex)), skill);
+  assert.equal(await read(cabSkill), skill);
   assert.equal(s.f.service.credentials.list()[0]?.state, "active");
 });
 
