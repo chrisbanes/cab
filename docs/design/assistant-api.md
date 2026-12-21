@@ -269,13 +269,15 @@ An agent passes what it checked before asking as `evidence` on `cab_ask_question
 ```
 
 It is display text: cab fetches and previews nothing, and the web app shows it above the
-options, linking only http and https sources. A request with a field outside these limits is
-refused naming the field: the tool's refusal text gives its path (`evidence.0.url`), and the
-`400 invalid-input` field list of `POST /decisions` drops indices (`evidence.url`). Evidence is redacted as question text is: a
-configured secret value in it withholds an agent's decision whole (shown with `evidence: []`)
-and is `400 invalid-input` on `POST /decisions`, storing nothing. Stored evidence that no longer
-parses, or that holds a value excluded since, withholds the decision on read. A decision without
-evidence, or a native one, reads `evidence: []`.
+options, linking only http and https sources. The first four facts, in the order sent, are what
+Today shows collapsed, as a label and value table; every other item follows them. A request
+with a field outside these limits is refused naming the field: the tool's refusal text gives
+its path (`evidence.0.url`), and the `400 invalid-input` field list of `POST /decisions` drops
+indices (`evidence.url`). Evidence is redacted as question text is: a configured secret value
+in it withholds an agent's decision whole (shown with `evidence: []`) and is
+`400 invalid-input` on `POST /decisions`, storing nothing. Stored evidence that no longer
+parses, or that holds a value excluded since, withholds the decision on read. A decision
+without evidence, or a native one, reads `evidence: []`.
 
 ## Outside decisions
 

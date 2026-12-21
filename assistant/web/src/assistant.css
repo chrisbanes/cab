@@ -514,6 +514,32 @@
   overflow-wrap: anywhere;
 }
 
+/* A card's main element until agents name one: its first four facts, label and value. */
+.decision-facts {
+  /* Separate borders, so the radius rounds the corners. */
+  border-collapse: separate;
+  border-spacing: 0;
+  border-radius: 6px;
+  background: var(--raised);
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.decision-facts th,
+.decision-facts td {
+  padding: var(--space-8) var(--space-12);
+  text-align: start;
+  vertical-align: baseline;
+}
+
+.decision-facts th {
+  font-weight: 600;
+}
+
+.decision-facts tr + tr > * {
+  border-block-start: 1px solid var(--line);
+}
+
 .decision-check-label {
   font-weight: 600;
 }
@@ -525,15 +551,18 @@
   white-space: pre-wrap;
 }
 
-.decision-checks [data-status="ok"] .decision-check-status {
+.decision-checks [data-status="ok"] .decision-check-status,
+.decision-facts [data-status="ok"] .decision-check-status {
   color: var(--ok);
 }
 
-.decision-checks [data-status="warn"] .decision-check-status {
+.decision-checks [data-status="warn"] .decision-check-status,
+.decision-facts [data-status="warn"] .decision-check-status {
   color: var(--attn);
 }
 
-.decision-checks [data-status="fail"] .decision-check-status {
+.decision-checks [data-status="fail"] .decision-check-status,
+.decision-facts [data-status="fail"] .decision-check-status {
   color: var(--risk);
 }
 

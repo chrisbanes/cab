@@ -29,7 +29,9 @@ import {
   closureNote,
   decisionChip,
   decisionCount,
+  collapsedFacts,
   evidenceStatusLabels,
+  type Fact,
   groupDecisions,
   keyedOptions,
   lineageNote,
@@ -267,52 +269,84 @@ export function SnoozeMenu({
   );
 }
 
-/** What the agent checked: React text only, with a link just for an http(s) source. */
+/**
+ * What the agent checked: its first four facts as a label and value table, then every other
+ * item. React text only, with a link just for an http(s) source.
+ */
 function EvidenceList({ evidence }: { evidence: Evidence }) {
-  if (!evidence.length) return null;
+  const { facts, rest } = collapsedFacts(evidence);
   return (
-    <ul className="decision-checks" aria-label="Evidence">
-      {evidence.map((item, index) => {
-        if (item.kind === "fact")
-          return (
-            // biome-ignore lint/suspicious/noArrayIndexKey: a fixed list of text the agent may repeat.
-            <li key={index} data-status={item.status}>
-              <span className="decision-check-label">{item.label}</span>{" "}
-              <span>{item.value}</span>
-              {item.status && (
-                <>
-                  {" "}
-                  <strong className="decision-check-status">
-                    {evidenceStatusLabels[item.status]}
-                  </strong>
-                </>
-              )}
-              {item.checkedAt && (
-                <>
-                  {" "}
-                  <time className="muted" dateTime={item.checkedAt}>
-                    checked {shownTime(Date.parse(item.checkedAt))}
-                  </time>
-                </>
-              )}
-            </li>
-          );
-        const href = webLink(item.url);
-        return (
-          // biome-ignore lint/suspicious/noArrayIndexKey: a fixed list of text the agent may repeat.
-          <li key={index}>
-            {href ? (
-              <a href={href} target="_blank" rel="noopener noreferrer">
-                {item.label}
-              </a>
-            ) : (
-              <span className="decision-check-label">{item.label}</span>
-            )}
-            {item.quote && <blockquote>{item.quote}</blockquote>}
-          </li>
-        );
-      })}
-    </ul>
+    <>
+      {facts.length > 0 && (
+        <table className="decision-facts" aria-label="Facts">
+          <tbody>
+            {facts.map((item, index) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: a fixed list of text the agent may repeat.
+              <tr key={index} data-status={item.status}>
+                <th scope="row">{item.label}</th>
+                <td>
+                  {item.value}
+                  <FactStatus item={item} />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {rest.length > 0 && (
+        <ul className="decision-checks" aria-label="Evidence">
+          {rest.map((item, index) => {
+            if (item.kind === "fact")
+              return (
+                // biome-ignore lint/suspicious/noArrayIndexKey: a fixed list of text the agent may repeat.
+                <li key={index} data-status={item.status}>
+                  <span className="decision-check-label">{item.label}</span>{" "}
+                  <span>{item.value}</span>
+                  <FactStatus item={item} />
+                </li>
+              );
+            const href = webLink(item.url);
+            return (
+              // biome-ignore lint/suspicious/noArrayIndexKey: a fixed list of text the agent may repeat.
+              <li key={index}>
+                {href ? (
+                  <a href={href} target="_blank" rel="noopener noreferrer">
+                    {item.label}
+                  </a>
+                ) : (
+                  <span className="decision-check-label">{item.label}</span>
+                )}
+                {item.quote && <blockquote>{item.quote}</blockquote>}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </>
+  );
+}
+
+/** A fact's status word, which its colour only repeats, and when it was checked. */
+function FactStatus({ item }: { item: Fact }) {
+  return (
+    <>
+      {item.status && (
+        <>
+          {" "}
+          <strong className="decision-check-status">
+            {evidenceStatusLabels[item.status]}
+          </strong>
+        </>
+      )}
+      {item.checkedAt && (
+        <>
+          {" "}
+          <time className="muted" dateTime={item.checkedAt}>
+            checked {shownTime(Date.parse(item.checkedAt))}
+          </time>
+        </>
+      )}
+    </>
   );
 }
 
