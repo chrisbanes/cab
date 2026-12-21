@@ -321,8 +321,10 @@ test("a decision stays locked until Today refreshes after a snooze, and unlocks 
     if (r.method() === "POST" && r.url().endsWith(`/${train}/snooze`))
       snoozed = true;
   });
+  const response = snoozeResponse(train);
   await card.locator('summary[aria-label="Snooze decision"]').click();
   await card.getByRole("button", { name: "For 1 hour" }).click();
+  await response;
   await until(() => held > 0);
   assert.equal(await card.getByLabel("Answer").inputValue(), "The 9:15");
   assert.ok(
