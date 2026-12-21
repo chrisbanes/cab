@@ -95,7 +95,7 @@ test("an alert's link opened signed out leads through sign-in to its decision, m
       `decision-${decisionId}`,
   );
   await card.getByText("Open", { exact: true }).waitFor();
-  await card.getByText(/^At risk: due /).waitFor();
+  await card.getByText(/^▲ At risk · /).waitFor();
   assert.deepEqual(
     f.db
       .prepare(

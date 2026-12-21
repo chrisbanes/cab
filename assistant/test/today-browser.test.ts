@@ -1627,7 +1627,7 @@ test("a thread's decisions group under its title, at-risk threads first, each se
   assert.deepEqual(await shownOrder(page), [boiler, train, day, seat, dinner]);
   await page
     .locator(`#decision-${boiler}`)
-    .getByText(/^At risk: due /)
+    .getByText(/^▲ At risk · /)
     .waitFor();
 
   // J and K move between cards inside and across groups, in the order shown.

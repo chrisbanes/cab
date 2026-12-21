@@ -27,13 +27,14 @@ import { randomUUID } from "./browser-crypto.js";
 import { Button, ResourceStatus, StatusBadge } from "./components.js";
 import {
   closureNote,
-  deadlineNote,
+  decisionChip,
   decisionCount,
   evidenceStatusLabels,
   groupDecisions,
   keyedOptions,
   lineageNote,
   outsideNote,
+  preparationNote,
   recommendedAnswer,
   replyNote,
   sourceLink,
@@ -52,6 +53,7 @@ import { useResource } from "./resource.js";
 import { ThreadComposer } from "./thread-composer.js";
 import { ThreadPeek } from "./thread-peek.js";
 import { Alert } from "./ui/alert.js";
+import { Badge } from "./ui/badge.js";
 import { Textarea } from "./ui/textarea.js";
 import { UndoNotice, useUndoWindow } from "./undo-window.js";
 import { useChanges } from "./changes.js";
@@ -93,6 +95,13 @@ type Settled = "answered" | "dismissed";
 const questionDomId = (decisionId: string, index: number) =>
   `decision-${decisionId}-q${index}`;
 const ownWordsId = (questionId: string) => `${questionId}-other-text`;
+
+// The Badge variant for each state chip tone (design/DESIGN.md "Today cards").
+const chipVariants = {
+  attn: "attention",
+  idle: "secondary",
+  risk: "destructive",
+} as const;
 
 const shownTime = (at: number) => new Date(at).toLocaleString();
 const shownDay = (at: number) =>
@@ -368,7 +377,8 @@ export function DecisionCard({
         ),
       until === null ? "Couldn't end the snooze." : "Couldn't snooze.",
     );
-  const deadline = deadlineNote(decision, shownTime);
+  const chip = decisionChip(decision, Date.now(), null);
+  const preparation = preparationNote(decision);
   const [answers, setAnswers] = useState<QuestionAnswers>(() =>
     decision.form ? initialAnswers(decision.form) : {},
   );
@@ -666,13 +676,11 @@ export function DecisionCard({
           )}
         </p>
       )}
-      {open && deadline && (
-        <p
-          className="body decision-deadline"
-          data-at-risk={decision.atRisk || undefined}
-        >
-          {deadline}
-        </p>
+      {open && chip && (
+        <Badge variant={chipVariants[chip.tone]}>{chip.words}</Badge>
+      )}
+      {open && preparation && (
+        <p className="body decision-preparation">{preparation}</p>
       )}
       {open && decision.snoozedUntil !== null && (
         <p className="metadata muted">

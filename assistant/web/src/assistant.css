@@ -537,12 +537,8 @@
   color: var(--risk);
 }
 
-.decision-deadline {
+.decision-preparation {
   margin: 0;
-}
-
-.decision-deadline[data-at-risk] {
-  color: var(--risk);
 }
 
 .snoozed-list {
