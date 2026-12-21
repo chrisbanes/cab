@@ -31,6 +31,7 @@ import {
   decisionCount,
   collapsedFacts,
   evidenceStatusLabels,
+  type Fact,
   groupDecisions,
   keyedOptions,
   lineageNote,
@@ -326,11 +327,7 @@ function EvidenceList({ evidence }: { evidence: Evidence }) {
 }
 
 /** A fact's status word, which its colour only repeats, and when it was checked. */
-function FactStatus({
-  item,
-}: {
-  item: Extract<Evidence[number], { kind: "fact" }>;
-}) {
+function FactStatus({ item }: { item: Fact }) {
   return (
     <>
       {item.status && (

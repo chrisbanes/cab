@@ -331,7 +331,7 @@ export function keyedOptions(form: QuestionForm | null): {
   };
 }
 
-type Fact = Extract<Evidence[number], { kind: "fact" }>;
+export type Fact = Extract<Evidence[number], { kind: "fact" }>;
 
 /** The text a fact's status shows; the colour only repeats it. */
 export const evidenceStatusLabels = {
