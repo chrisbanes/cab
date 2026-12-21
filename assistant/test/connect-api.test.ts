@@ -390,6 +390,9 @@ test("a host disconnect acts only on the credential the page confirmed", async (
   assert.equal(connected.outcome, "done");
   const file = tokenFile(s.f.dataDir, "codex");
   const token = await readFile(file, "utf8");
+  const cabSkill = join(s.home, skillFile.codex);
+  await mkdir(dirname(cabSkill), { recursive: true });
+  await writeFile(cabSkill, skill);
   const calls = (await s.calls()).length;
   // A page loaded before a reconnect still shows the replaced credential.
   const response = await s.client.post(`${api}/host-connections/disconnect`, {
@@ -403,7 +406,7 @@ test("a host disconnect acts only on the credential the page confirmed", async (
   );
   assert.equal((await s.calls()).length, calls);
   assert.equal(await readFile(file, "utf8"), token);
-  assert.equal(await read(join(s.home, skillFile.codex)), undefined);
+  assert.equal(await read(cabSkill), skill);
   assert.equal(s.f.service.credentials.list()[0]?.state, "active");
 });
 

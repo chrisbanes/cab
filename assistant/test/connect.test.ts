@@ -538,6 +538,20 @@ for (const client of ["claude", "codex"] as const) {
   });
 }
 
+test("a cab skill the operator edits while connect asks is kept", async (t) => {
+  const it = await setup(t);
+  const file = join(it.home, skillDir.claude, "cab", "SKILL.md");
+  await mkdir(join(file, ".."));
+  await writeFile(file, skill);
+  const confirm = async () => {
+    await writeFile(file, "edited while asked\n");
+    return true;
+  };
+  assert.equal(await connectClient("claude", it.options({ confirm })), 0);
+  assert.match(await it.printed(), /Left .*SKILL\.md alone/);
+  assert.equal(await read(file), "edited while asked\n");
+});
+
 test("connect without --yes when not interactive changes nothing and prints the setup", async (t) => {
   const it = await setup(t);
   const before = await it.snapshot();

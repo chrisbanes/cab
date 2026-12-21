@@ -536,10 +536,13 @@ export async function connectClient(
       out(`Wrote the cab skill to ${skill}.`);
     }
   } else if (current === source) {
-    await deleteSkill(skill);
-    out(
-      `Deleted the cab skill ${skill}: cab's guidance now comes from its MCP server.`,
-    );
+    // Read again: the operator may have edited it while the prompt was open.
+    if ((await readIfAny(skill)) === source) {
+      await deleteSkill(skill);
+      out(
+        `Deleted the cab skill ${skill}: cab's guidance now comes from its MCP server.`,
+      );
+    } else out(`Left ${skill} alone: it is not the skill cab writes.`);
   }
   return 0;
 }
