@@ -254,9 +254,19 @@ test("an agent whose executable cab can't find gets the command to run, and noth
     `cab-assistant connect antigravity --url ${s.web.origin} --data-dir ${shellWord(s.f.dataDir)}`,
   );
   assert.match(connect.steps.join("\n"), /agy is not on the PATH/);
+  assert.deepEqual(s.f.service.credentials.list(), []);
+  assert.equal(await read(tokenFile(s.f.dataDir, "antigravity")), undefined);
+  // Connected outside cab: a disconnect of the credential it holds still gets the command.
+  const { credential, token } = s.f.service.credentials.issue({
+    name: "Antigravity",
+    scope: "read-write",
+  });
+  const file = tokenFile(s.f.dataDir, "antigravity");
+  await mkdir(dirname(file), { recursive: true });
+  await writeFile(file, `${token}\n`);
   const disconnect = await s.post("disconnect", {
     client: "antigravity",
-    credentialId: randomUUID(),
+    credentialId: credential.id,
   });
   assert.equal(disconnect.outcome, "not-found");
   assert.equal(
@@ -264,9 +274,32 @@ test("an agent whose executable cab can't find gets the command to run, and noth
     `cab-assistant disconnect antigravity --data-dir ${shellWord(s.f.dataDir)}`,
   );
   assert.deepEqual(await s.calls(), []);
-  assert.deepEqual(s.f.service.credentials.list(), []);
-  assert.equal(await read(tokenFile(s.f.dataDir, "antigravity")), undefined);
+  assert.equal(s.f.service.credentials.list()[0]?.state, "active");
+  assert.equal(await read(file), `${token}\n`);
   assert.equal(await read(join(s.home, skillFile.antigravity)), undefined);
+});
+
+test("a stale host disconnect is refused before cab looks for the executable", async (t) => {
+  const s = await setup(t, { missing: ["agy"] });
+  const { token } = s.f.service.credentials.issue({
+    name: "Antigravity",
+    scope: "read-write",
+  });
+  const file = tokenFile(s.f.dataDir, "antigravity");
+  await mkdir(dirname(file), { recursive: true });
+  await writeFile(file, `${token}\n`);
+  // A page loaded before a reconnect: the command it would get removes the newer connection.
+  const response = await s.client.post(`${api}/host-connections/disconnect`, {
+    client: "antigravity",
+    credentialId: randomUUID(),
+  });
+  assert.equal(response.status, 409);
+  assert.equal(
+    apiErrorSchema.parse(await response.json()).error.code,
+    "conflict",
+  );
+  assert.equal(await read(file), `${token}\n`);
+  assert.equal(s.f.service.credentials.list()[0]?.state, "active");
 });
 
 test("a host connection queued behind another runs nothing once the session has ended", async (t) => {
