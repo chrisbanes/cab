@@ -23,7 +23,7 @@ import {
   tokenFile,
 } from "../server/connect.js";
 import { CredentialStore } from "../server/credentials.js";
-import { openDatabase } from "../server/db.js";
+import { type Database, openDatabase } from "../server/db.js";
 import { type McpClient, mcpSetup } from "../server/mcp-setup.js";
 import { fakeMcpClients } from "./fixtures.js";
 
@@ -251,6 +251,95 @@ test("an expired or revoked credential is replaced, and --rotate revokes a live 
       .sort(),
     ["active", "expired", "revoked", "revoked"],
   );
+});
+
+/** Options whose database refuses to revoke while `state.failing`. */
+function failingRevokes(it: Awaited<ReturnType<typeof setup>>, db: Database) {
+  const state = { failing: true };
+  const guarded = new Proxy(db, {
+    get(target, key) {
+      if (key === "prepare")
+        return (sql: string) => {
+          if (state.failing && sql.includes("SET revokedAt"))
+            throw new Error("disk full");
+          return target.prepare(sql);
+        };
+      const value = Reflect.get(target, key);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  return {
+    state,
+    options: (more: Partial<ConnectOptions> = {}) =>
+      it.options({ database: async (use) => use(guarded), ...more }),
+  };
+}
+
+for (const next of ["connect", "disconnect"] as const)
+  test(`a rotation whose revoke failed is retried by the next ${next}`, async (t) => {
+    const it = await setup(t);
+    const db = openDatabase(join(it.dataDir, "assistant.sqlite"));
+    t.after(() => db.close());
+    const file = tokenFile(it.dataDir, "codex");
+    const journal = join(it.dataDir, "tokens", "codex.displaced");
+    assert.equal(await connectClient("codex", it.options({ yes: true })), 0);
+    const old = it.store.verify((await readFile(file, "utf8")).trim())!.id;
+    const flaky = failingRevokes(it, db);
+    await assert.rejects(
+      connectClient("codex", flaky.options({ yes: true, rotate: true })),
+      /old one is not revoked yet/,
+    );
+    assert.equal(it.store.list().find((c) => c.id === old)?.state, "active");
+    assert.equal(await read(journal), `${old}\n`);
+    assert.equal((await stat(journal)).mode & 0o777, 0o600);
+    await it.printed();
+
+    // Still failing: reported, journal kept, command not failed (disconnect's own revoke would fail).
+    if (next === "connect") {
+      assert.equal(
+        await connectClient("codex", flaky.options({ yes: true })),
+        0,
+      );
+      assert.match(
+        await it.printed(),
+        /Could not revoke 1 credential.*disk full/,
+      );
+      assert.equal(await read(journal), `${old}\n`);
+    }
+
+    flaky.state.failing = false;
+    assert.equal(
+      next === "connect"
+        ? await connectClient("codex", it.options({ yes: true }))
+        : await disconnectClient("codex", it.options()),
+      0,
+    );
+    assert.match(await it.printed(), /Revoked 1 credential/);
+    assert.equal(it.store.list().find((c) => c.id === old)?.state, "revoked");
+    assert.equal(await read(journal), undefined);
+  });
+
+test("a crash between the token write and the revoke is recovered, and the journal names only ids", async (t) => {
+  const it = await setup(t);
+  const journal = join(it.dataDir, "tokens", "codex.displaced");
+  assert.equal(await connectClient("codex", it.options({ yes: true })), 0);
+  const old = it.store.verify(
+    (await readFile(tokenFile(it.dataDir, "codex"), "utf8")).trim(),
+  )!.id;
+  // Token swapped and journal written, then the process died: another credential is held now.
+  const held = it.store.issue({ name: "Other", scope: "read-write" });
+  const swapped = it.store.issue({ name: "Codex", scope: "read-write" });
+  await writeFile(tokenFile(it.dataDir, "codex"), `${swapped.token}\n`);
+  await writeFile(journal, `${held.credential.id}\nnot an id\n../../etc\n`);
+  assert.equal(await connectClient("codex", it.options({ yes: true })), 0);
+  assert.match(await it.printed(), /Revoked 1 credential/);
+  const states = Object.fromEntries(
+    it.store.list().map((c) => [c.id, c.state]),
+  );
+  assert.equal(states[held.credential.id], "revoked");
+  assert.equal(states[swapped.credential.id], "active");
+  assert.equal(states[old], "active");
+  assert.equal(await read(journal), undefined);
 });
 
 test("a replaced credential keeps the operator's delivery setting and allowed apps", async (t) => {
