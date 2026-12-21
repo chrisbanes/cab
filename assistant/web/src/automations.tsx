@@ -725,8 +725,7 @@ interface WatchFieldValues {
 }
 
 type WatchSchedule =
-  | { intervalMinutes: number }
-  | { daily: { time: string; timeZone: string } };
+  { intervalMinutes: number } | { daily: { time: string; timeZone: string } };
 
 /** The schedule the fields describe, as the service takes it; null when a field is invalid. */
 function scheduleOf(fields: WatchFieldValues): WatchSchedule | null {
