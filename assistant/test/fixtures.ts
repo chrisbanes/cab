@@ -467,11 +467,19 @@ ${script}
   await chmod(executable, 0o755);
   return {
     executable,
-    received: (): { id?: unknown; method?: string; [key: string]: unknown }[] =>
-      readFileSync(log, "utf8")
+    // A line still being appended is partial; ignore it until its newline lands.
+    received: (): {
+      id?: unknown;
+      method?: string;
+      [key: string]: unknown;
+    }[] => {
+      const text = readFileSync(log, "utf8");
+      return text
+        .slice(0, text.lastIndexOf("\n") + 1)
         .split("\n")
         .filter(Boolean)
-        .map((line) => JSON.parse(line)),
+        .map((line) => JSON.parse(line));
+    },
   };
 }
 

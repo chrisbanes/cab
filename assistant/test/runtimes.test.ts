@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { type TestContext, test } from "node:test";
 import { ClaudeRuntime, turnEnvironment } from "../server/claude.js";
 import { CodexRuntime } from "../server/codex.js";
@@ -40,6 +40,18 @@ async function codex(
   };
   return { fake, runtime, input };
 }
+
+test("the fake Codex's received messages leave out a line still being appended until it is complete", async (t) => {
+  const fake = await fakeCodex(t, "");
+  const log = join(dirname(fake.executable), "received.jsonl");
+  await writeFile(log, '{"method":"first"}\n{"method":"sec');
+  assert.deepEqual(fake.received(), [{ method: "first" }]);
+  await writeFile(log, '{"method":"first"}\n{"method":"second"}\n');
+  assert.deepEqual(fake.received(), [
+    { method: "first" },
+    { method: "second" },
+  ]);
+});
 
 test("a Claude turn's secrets never override its control variables or restore a removed credential", () => {
   const env = turnEnvironment(
