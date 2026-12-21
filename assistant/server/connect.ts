@@ -92,6 +92,9 @@ function clientEnvironment(client: McpClient, options: ClientOptions) {
 export const tokenFile = (dataDir: string, client: McpClient) =>
   join(dataDir, "tokens", `${client}.token`);
 
+/** Ids of credentials a rotation displaced, one per line, until their revoke succeeds. */
+const displacedFile = (file: string) => file.replace(/\.token$/, ".displaced");
+
 const removeArgs = (client: McpClient) =>
   ["mcp", "remove", "cab"].concat(
     client === "claude" ? ["--scope", "user"] : [],
@@ -286,6 +289,94 @@ function database(options: ClientOptions) {
   return options.database;
 }
 
+/** The ids in the journal; the file is data, so only lines that are ids count. */
+async function displacedIds(file: string) {
+  const text = (await readIfAny(displacedFile(file))) ?? "";
+  return text.split(/\r?\n/).filter((line) => z.uuid().safeParse(line).success);
+}
+
+/**
+ * The journalled ids still owed a revoke, or undefined (reported) when the token file or the
+ * journal cannot be read: then nothing is revoked and the journal is kept. The credential the
+ * token file holds is live, so a journal naming it (a crash before the swap) is stale and dropped.
+ */
+async function owedDisplaced(
+  options: ClientOptions,
+  client: McpClient,
+  file: string,
+): Promise<string[] | undefined> {
+  try {
+    const held = CREDENTIAL_TOKEN_PATTERN.exec(
+      ((await readIfAny(file)) ?? "").split(/\r?\n/)[0]!,
+    )?.[1];
+    const all = await displacedIds(file);
+    const ids = all.filter((id) => id !== held);
+    if (ids.length < all.length) {
+      const journal = displacedFile(file);
+      await (ids.length
+        ? writeAtomic(journal, `${ids.join("\n")}\n`)
+        : rm(journal, { force: true })
+      ).catch(() => {});
+    }
+    return ids;
+  } catch (error) {
+    options.out(
+      `Could not read ${mcpClients[client]}'s token or displaced-credential journal, so nothing was revoked and the journal is kept: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    return undefined;
+  }
+}
+
+/**
+ * Revokes the credentials the journal names and keeps the ones it could not (an unknown or
+ * already revoked credential is done). Says what it did in one line; never throws. Returns the
+ * ids kept, or undefined when the journal could not be read.
+ */
+async function revokeDisplaced(
+  options: ClientOptions,
+  client: McpClient,
+  file: string,
+  say = true,
+): Promise<string[] | undefined> {
+  const journal = displacedFile(file);
+  const ids = await owedDisplaced(options, client, file);
+  if (!ids) return undefined;
+  if (!ids.length) {
+    // A journal naming nothing is not one to keep.
+    await rm(journal, { force: true }).catch(() => {});
+    return [];
+  }
+  if (!options.database) {
+    options.out(
+      `Could not retry revoking ${ids.length} credential${ids.length > 1 ? "s" : ""} ${mcpClients[client]} was moved off: there is no cab database on this machine.`,
+    );
+    return [];
+  }
+  const kept: string[] = [];
+  let reason = "";
+  for (const id of ids)
+    try {
+      await options.database((db) => new CredentialStore(db).revoke(id));
+    } catch (error) {
+      kept.push(id);
+      reason = error instanceof Error ? error.message : String(error);
+    }
+  try {
+    if (kept.length) await writeAtomic(journal, `${kept.join("\n")}\n`);
+    else await rm(journal, { force: true });
+  } catch (error) {
+    reason = error instanceof Error ? error.message : String(error);
+  }
+  const name = mcpClients[client];
+  if (kept.length || say)
+    options.out(
+      kept.length
+        ? `Could not revoke ${kept.length} credential${kept.length > 1 ? "s" : ""} ${name} was moved off (${reason}); the next connect or disconnect retries.`
+        : `Revoked ${ids.length} credential${ids.length > 1 ? "s" : ""} ${name} was moved off in an earlier rotation.`,
+    );
+  return kept;
+}
+
 /**
  * The credential in a token file: its id when the file holds a token, and its state. With a
  * given token, `active` when the file holds that token, so it is kept.
@@ -342,9 +433,15 @@ export async function connectClient(
     setup();
     return 1;
   }
+  const owed = (await owedDisplaced(options, client, file)) ?? [];
   const held = await heldCredential(options, file);
   const renew = options.rotate || held?.state !== "active";
+  const owedLine = `revoke ${owed.length} credential${owed.length > 1 ? "s" : ""} ${name} was moved off in an earlier rotation`;
   if (options.print) {
+    if (owed.length)
+      out(
+        `Not run (--print): did not ${owedLine}; connect without --print does.`,
+      );
     // The printed setup needs a live token file; nothing else changes.
     if (renew) await issue(options, client, held, file);
     else out(`Kept ${name}'s live credential in ${file}.`);
@@ -365,7 +462,7 @@ export async function connectClient(
   if (current !== undefined && current !== source)
     out(`Left ${skill} alone: it is not the skill cab writes.`);
 
-  const changes: string[] = [];
+  const changes: string[] = owed.length ? [owedLine] : [];
   if (renew)
     changes.push(
       options.token !== undefined
@@ -406,6 +503,7 @@ export async function connectClient(
       return 0;
     }
   }
+  await revokeDisplaced(options, client, file);
   if (renew) await issue(options, client, held, file);
   if (entry !== "same") {
     await it.add(command, entry === "different");
@@ -443,6 +541,11 @@ async function issue(
       );
     return;
   }
+  const displaced = options.rotate && held?.state === "active" ? held.id : "";
+  // Read before issuing: a journal that cannot be read must not leave an unrecorded credential.
+  const journalled = displaced
+    ? [...(await displacedIds(file)), displaced]
+    : [];
   const issued = await database(options)((db) =>
     transaction(db, () => {
       const store = new CredentialStore(db);
@@ -459,20 +562,34 @@ async function issue(
       return { id: credential.id, token };
     }),
   );
+  const journal = displacedFile(file);
   try {
+    // Journal the old credential first: a crash or failed revoke below must not leave it unrecorded.
+    if (displaced) await writeAtomic(journal, `${journalled.join("\n")}\n`);
     // A missing file is never clobbered: one that appears meanwhile is not cab's to replace.
     await writeAtomic(file, `${issued.token}\n`, held !== undefined);
   } catch (error) {
-    // Nobody holds the token, so its credential goes too.
+    // Nobody holds the token, so its credential goes too, and the old one is still held.
     await database(options)((db) => new CredentialStore(db).revoke(issued.id));
+    if (displaced) {
+      const rest = journalled.slice(0, -1);
+      await (rest.length
+        ? writeAtomic(journal, `${rest.join("\n")}\n`)
+        : rm(journal, { force: true })
+      ).catch(() => {});
+    }
     throw error;
   }
   if (held === undefined)
     options.out(`Issued ${name} a read-write credential in ${file}.`);
   else if (held.state === "active" && held.id) {
     const id = held.id;
-    // shortcut: a crash between the write and this revoke leaves the old credential live until it expires; journal its id if that matters.
-    await database(options)((db) => new CredentialStore(db).revoke(id));
+    // An older journalled id that failed is reported, not this rotation's failure.
+    const kept = await revokeDisplaced(options, client, file, false);
+    if (!kept || kept.includes(id))
+      throw new Error(
+        `the new credential is in ${file}, but the old one is not revoked yet`,
+      );
     options.out(
       `Issued ${name} a new credential in ${file} and revoked the old one.`,
     );
@@ -498,6 +615,7 @@ export async function disconnectClient(
 ): Promise<number> {
   const name = mcpClients[client];
   let failed = false;
+  await revokeDisplaced(options, client, tokenFile(options.dataDir, client));
   const step = async (what: string, run: () => Promise<void>) => {
     try {
       await run();
