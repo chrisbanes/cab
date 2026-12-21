@@ -92,7 +92,7 @@ supervisor, or as a `systemd --user` service
    `http://127.0.0.1:PORT` (an installed service's port, else `--port`): the offer, or
    `--connect`, is its confirmation. It gets a `read-write` credential named `Claude Code`,
    `Codex` or `Antigravity` in `<data dir>/tokens/<client>.token` (mode 0600, directory
-   0700), its own `mcp add` command runs, and the cab skill is written to its skills
+   0700), its own `mcp add` command runs, and, for Antigravity, the cab skill is written to its skills
    directory. The token is never printed. A re-run keeps a live credential and replaces an
    expired or revoked one. A client not on `PATH` is reported with the setup to apply by
    hand, and a step that fails is reported; either way the rest of init continues and the

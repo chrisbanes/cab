@@ -59,8 +59,8 @@ other developers, after a two-week own-use pilot
 - **Connect a coding agent
   ([#2250](https://github.com/chrisbanes/cab/issues/2250)).**
   [`cab-assistant connect claude|codex|antigravity`](docs/mcp.md#connecting-a-coding-agent)
-  gives the agent a credential, runs its own `mcp add` for `cab` and installs the cab skill
-  at user level; `disconnect` removes all three. Settings › Connected agents does the same
+  gives the agent a credential, runs its own `mcp add` for `cab` (cab's guidance is the server's
+  instructions) and, for Antigravity, installs the cab skill at user level; `disconnect` removes them. Settings › Connected agents does the same
   on cab's machine after a confirmation, or shows a token and a
   `cab-assistant connect --token-stdin` command for another machine, and shows each
   credential as Connected, Never used, Expired or Revoked

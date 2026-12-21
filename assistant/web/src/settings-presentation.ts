@@ -56,7 +56,11 @@ export function hostConnectionConfirmation(
   return action === "connect"
     ? {
         title: `Connect ${name} on this machine?`,
-        body: `cab runs ${exe} mcp add as the user it runs as, the same as cab-assistant connect ${client}. It changes ${name}'s cab MCP entry, the cab skill in ${name}'s skills folder, and ${name}'s token file in cab's data directory. cab keeps a live credential, and issues a read-write replacement only when it needs one.`,
+        body: `cab runs ${exe} mcp add as the user it runs as, the same as cab-assistant connect ${client}. It changes ${name}'s cab MCP entry, ${
+          client === "antigravity"
+            ? `the cab skill in ${name}'s skills folder, `
+            : `deletes the cab skill an earlier cab wrote in ${name}'s skills folder if there is one, `
+        }and ${name}'s token file in cab's data directory. cab keeps a live credential, and issues a read-write replacement only when it needs one.`,
         confirm: "Connect",
       }
     : {

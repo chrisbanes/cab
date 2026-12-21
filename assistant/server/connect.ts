@@ -66,10 +66,16 @@ export interface ConnectOptions extends ClientOptions {
 }
 
 /** The one cab skill, the same relative path from `dist/` in a checkout and in the package. */
-const skillSource = new URL(
+export const skillSource = new URL(
   "../../../assistant/skills/cab/SKILL.md",
   import.meta.url,
 );
+
+/** Removes a skill file and its folder when that leaves it empty. */
+async function deleteSkill(skill: string): Promise<void> {
+  await rm(skill);
+  await rmdir(dirname(skill)).catch(() => {});
+}
 /** What the client's own CLI reads: its environment and its config directory. */
 function clientEnvironment(client: McpClient, options: ClientOptions) {
   const env: NodeJS.ProcessEnv = { ...process.env };
@@ -401,9 +407,12 @@ async function heldCredential(
 }
 
 /**
- * `cab-assistant connect`: gives `client` a live credential, its `cab` MCP entry through its
- * own CLI and the cab skill, changing only what differs. The credential is issued from the
- * data directory's database, or is `token`, issued elsewhere. Returns the exit code.
+ * `cab-assistant connect`: gives `client` a live credential and its `cab` MCP entry through its
+ * own CLI, changing only what differs. Claude Code and Codex get cab's guidance from the MCP
+ * server's instructions, so for them a skill that is byte-for-byte the one cab wrote is
+ * deleted; Antigravity gets the skill written. Any other skill content is left alone. The
+ * credential is issued from the data directory's database, or is `token`, issued elsewhere.
+ * Returns the exit code.
  */
 export async function connectClient(
   client: McpClient,
@@ -446,7 +455,11 @@ export async function connectClient(
     if (renew) await issue(options, client, held, file);
     else out(`Kept ${name}'s live credential in ${file}.`);
     setup();
-    out("Not run (--print), and the cab skill not written.");
+    out(
+      client === "antigravity"
+        ? "Not run (--print), and the cab skill not written."
+        : "Not run (--print).",
+    );
     return 0;
   }
   const it = new Client(client, options, exe);
@@ -484,8 +497,13 @@ export async function connectClient(
           : ""
       }${shown}${client === "codex" ? ", then set tool_timeout_sec = 120 in its [mcp_servers.cab] table" : ""}`,
     );
-  if (current === undefined) changes.push(`write the cab skill to ${skill}`);
-  else if (current === source) out(`The cab skill in ${skill} is current.`);
+  if (client === "antigravity") {
+    if (current === undefined) changes.push(`write the cab skill to ${skill}`);
+    else if (current === source) out(`The cab skill in ${skill} is current.`);
+  } else if (current === source)
+    changes.push(
+      `delete the cab skill ${skill}: cab's guidance now comes from its MCP server`,
+    );
   if (!changes.length) {
     out(`${name} is connected; nothing changed.`);
     return 0;
@@ -511,10 +529,17 @@ export async function connectClient(
       `${entry === "different" ? "Replaced" : "Added"} cab in ${name}: ${shown}`,
     );
   }
-  if (current === undefined) {
-    await mkdir(dirname(skill), { recursive: true });
-    await writeAtomic(skill, source, false);
-    out(`Wrote the cab skill to ${skill}.`);
+  if (client === "antigravity") {
+    if (current === undefined) {
+      await mkdir(dirname(skill), { recursive: true });
+      await writeAtomic(skill, source, false);
+      out(`Wrote the cab skill to ${skill}.`);
+    }
+  } else if (current === source) {
+    await deleteSkill(skill);
+    out(
+      `Deleted the cab skill ${skill}: cab's guidance now comes from its MCP server.`,
+    );
   }
   return 0;
 }
@@ -660,8 +685,7 @@ export async function disconnectClient(
     else if (current !== (await readFile(skillSource, "utf8")))
       options.out(`Left ${skill} alone: it is not the skill cab writes.`);
     else {
-      await rm(skill);
-      await rmdir(dirname(skill)).catch(() => {});
+      await deleteSkill(skill);
       options.out(`Deleted the cab skill ${skill}.`);
     }
   });

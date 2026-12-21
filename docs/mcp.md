@@ -25,8 +25,9 @@ cab-assistant disconnect claude|codex|antigravity [--data-dir DIR]
 The web app does the same from Settings › Connected agents; see
 [From the web app](#from-the-web-app).
 
-`connect` installs cab in a local coding agent: a credential, the agent's `cab` MCP entry
-and the [cab skill](#the-cab-skill). It changes only what differs, says what it did or
+`connect` installs cab in a local coding agent: a credential and the agent's `cab` MCP entry,
+which carries cab's [guidance](#cab-guidance) as its instructions; Antigravity also gets the
+cab skill. It changes only what differs, says what it did or
 kept, and never prints the token.
 
 1. **Credential.** A `read-write` credential named `Claude Code`, `Codex` or `Antigravity`
@@ -51,12 +52,13 @@ kept, and never prints the token.
    connect stops before changing anything. A `cab` entry that differs, or is disabled, is
    replaced (Claude Code's with `claude mcp remove cab --scope user` first). A Claude Code
    `cab` entry outside user scope is left alone: connect stops and says so.
-3. **Skill.** The cab skill is written to the agent's user skills directory:
-   `~/.claude/skills/cab/SKILL.md` (under `CLAUDE_CONFIG_DIR` when it is set),
-   `~/.codex/skills/cab/SKILL.md` (under `CODEX_HOME` when it is set) or
-   `~/.gemini/config/skills/cab/SKILL.md`. A `cab` skill there with other content is never
-   overwritten; connect reports it. Nothing is installed in a project, and no `AGENTS.md`
-   is edited.
+3. **Skill.** For Antigravity, the cab skill is written to
+   `~/.gemini/config/skills/cab/SKILL.md`. For Claude Code and Codex nothing is written:
+   they read the [instructions](#cab-guidance). A skill an earlier cab wrote there, byte for
+   byte, is deleted as a listed change and reported: `~/.claude/skills/cab/SKILL.md` (under
+   `CLAUDE_CONFIG_DIR` when it is set) or `~/.codex/skills/cab/SKILL.md` (under `CODEX_HOME`
+   when it is set). A `cab` skill there with other content is never overwritten or deleted;
+   connect reports it. Nothing is installed in a project, and no `AGENTS.md` is edited.
 
 The address is `--url`, else `http://127.0.0.1:PORT` with the port of the service installed
 for the data directory, else 8788.
@@ -64,7 +66,7 @@ for the data directory, else 8788.
 `connect` lists the changes and asks before making them. When stdin is not a terminal it
 applies them only with `--yes`; without it, it prints the setup below, changes nothing and
 exits 1. `--print` sets up the credential and prints the setup, even when the agent is already
-connected, without running the agent or writing the skill; it cannot be combined with
+connected, without running the agent or writing the Antigravity skill; it cannot be combined with
 `--rotate`. When the agent's executable is not on `PATH`, connect prints the setup,
 changes nothing and exits 1.
 
@@ -82,7 +84,7 @@ cab's and is left in place.
 `--token-stdin` connects an agent on a machine other than cab's, with a token from
 Settings: it reads the token with a masked prompt, or from stdin when piped, saves it to
 `<data dir>/tokens/<client>.token` (mode 0600) in place of issuing a credential, and then
-adds the MCP entry, pointed at `--url`, and the skill as usual. It needs `--url`, cannot be
+adds the MCP entry, pointed at `--url`, and handles the skill as usual. It needs `--url`, cannot be
 combined with `--rotate`, and never opens or creates a cab database. Piped, it changes
 nothing without `--yes`, unless `--print` is given: `--print` saves the token and prints the
 setup, as it sets up the credential without `--token-stdin`. When the agent's executable is
@@ -101,7 +103,8 @@ Settings › Connected agents › **Connect agent** takes Claude Code, Codex or 
 and where it runs:
 
 - **This machine**, where cab runs. A confirmation names the agent's command and what it
-  changes: its `cab` MCP entry, the cab skill and its token file. On confirm, the service
+  changes: its `cab` MCP entry, its token file, and its cab skill (written for Antigravity,
+  deleted for Claude Code and Codex when an earlier cab wrote it). On confirm, the service
   runs connect's steps above as the user it runs as, with no further prompt, and shows
   each step done or skipped. The entry points at the service's own loopback address,
   `http://127.0.0.1:PORT`. A live credential is kept; a replacement is issued only when one
@@ -135,14 +138,21 @@ session may use them; the confirmation is the only other gate. If the session en
 one runs, the work it started finishes and the page is signed out: sign in again and check
 the list before trying again.
 
-### The cab skill
+### cab guidance
 
-The skill tells an agent when and how to use the tools, from one source in the package,
-[`assistant/skills/cab/SKILL.md`](../assistant/skills/cab/SKILL.md): ask only when waiting
+The guidance tells an agent when and how to use the tools, from one source in the package,
+[`assistant/skills/cab/SKILL.md`](../assistant/skills/cab/SKILL.md). `cab-assistant mcp`
+serves it to every client as the MCP server's `instructions`: line 1 is the skill's
+description, a single-line trigger of at most 250 characters (all Codex shows before it loads
+the tools), then a blank line and the skill's body; the whole text stays under 4096
+characters, where Claude Code cuts it. Claude Code and Codex use it without anything
+installed. Antigravity is expected to read the instructions only on demand, so it also gets
+the cab skill, written by `connect` and removed by `disconnect` (which removes a cab-written
+skill for every client, so older installs are cleaned up). It says: ask only when waiting
 costs you more than the question does, name the app it asks from as `source`, word each
 option as the action it takes, and end its turn after `cab_ask`. A credential names no
 source app until you allow one ([the source](ask.md#the-source)), so until then the
-skill's asks fall back to asking without a source.
+guidance's asks fall back to asking without a source.
 
 ## Credential and address
 
@@ -152,7 +162,7 @@ shows its token once, with a suggested token file and, for `read-write`, the Cla
 Codex setup below for it; save the token to that file, readable only by you. Settings also
 lists credentials with their state and revokes them. From the command line,
 [`cab-assistant connect`](#connecting-a-coding-agent) sets up the credential, the entry and
-the skill; `init --connect` does the same. The credential expires after 90 days, like any
+the Antigravity skill; `init --connect` does the same. The credential expires after 90 days, like any
 `credential issue`; run connect again to replace an expired or revoked one. To do it by
 hand, issue a `read-write` credential for the
 agent straight into a file only you can read, so the token is never shown; `set -C` keeps
@@ -324,7 +334,7 @@ otherwise cab does not deliver it. A resumed agent may call `cab_wait` once with
 
 `cab_wait` is for scripts and for answers expected within the call. A script waits in steps:
 call `cab_wait` with a timeout below the client's tool-call timeout, and call it again while
-`timedOut` is true. The [cab skill](#the-cab-skill) tells an agent to end its turn. To tell
+`timedOut` is true. The [cab guidance](#cab-guidance) tells an agent to end its turn. To tell
 it yourself, put it in its instructions, for example: "Ask with
 cab_ask, then end your turn. When you are resumed, call cab_wait once with the decision id to
 read the answer." For a script that must have the answer first: "Ask with cab_ask, then call

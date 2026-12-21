@@ -63,7 +63,7 @@ test("Connect agent sets up an agent on this machine only after confirming, and 
     .waitFor();
   await agents
     .getByRole("list", { name: "Steps" })
-    .getByText(/^Wrote the cab skill to /)
+    .getByText(/^Added cab in Codex: /)
     .waitFor();
   assert.match(await calls(), /"mcp","add","cab"/);
   await agents.getByRole("button", { name: "Done" }).click();
