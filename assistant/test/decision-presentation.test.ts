@@ -3,6 +3,7 @@ import { test } from "node:test";
 import type { AssistantDecision } from "../server/contracts.js";
 import {
   closureNote,
+  collapsedFacts,
   decisionChip,
   decisionCount,
   lineageNote,
@@ -22,7 +23,7 @@ import {
   webLink,
   withdrawalNote,
 } from "../web/src/decision-presentation.js";
-import type { QuestionForm } from "../server/questions.js";
+import type { Evidence, QuestionForm } from "../server/questions.js";
 import { choiceForm } from "./fixtures.js";
 
 const decision = (
@@ -445,6 +446,39 @@ test("a fact's status is worded in text, and only http and https sources link", 
     undefined,
   ])
     assert.equal(webLink(url), null, String(url));
+});
+
+test("a card's main element is its first four facts in the order sent, with every other item after", () => {
+  const fact = (n: number) =>
+    ({ kind: "fact", label: `Fact ${n}`, value: `${n}` }) as const;
+  const source = (n: number) =>
+    ({ kind: "source", label: `Source ${n}` }) as const;
+  assert.deepEqual(collapsedFacts([]), { facts: [], rest: [] });
+  assert.deepEqual(collapsedFacts([source(1)]), {
+    facts: [],
+    rest: [source(1)],
+  });
+  const four = [1, 2, 3, 4].map(fact);
+  assert.deepEqual(collapsedFacts(four), { facts: four, rest: [] });
+  const six = [1, 2, 3, 4, 5, 6].map(fact);
+  assert.deepEqual(collapsedFacts(six), {
+    facts: six.slice(0, 4),
+    rest: six.slice(4),
+  });
+  const mixed: Evidence = [
+    source(1),
+    fact(1),
+    fact(2),
+    source(2),
+    fact(3),
+    fact(4),
+    fact(5),
+    source(3),
+  ];
+  assert.deepEqual(collapsedFacts(mixed), {
+    facts: [1, 2, 3, 4].map(fact),
+    rest: [source(1), source(2), fact(5), source(3)],
+  });
 });
 
 test("a decision count is singular for one and plural otherwise", () => {

@@ -1284,27 +1284,31 @@ test("a decision shows what the agent checked above its options, as text, with l
   const [decision] = await askedThree(f, page, [hotel]);
   await page.getByRole("link", { name: "Today" }).click();
   const card = page.locator(`#decision-${decision}`);
-  const evidence = card.getByRole("list", { name: "Evidence" });
-  await evidence.waitFor();
-  const facts = evidence.locator("li");
-  assert.equal(await facts.count(), 5);
+  // The facts lead as a table; the sources follow in the Evidence list.
+  const table = card.getByRole("table", { name: "Facts" });
+  await table.waitFor();
+  const facts = table.getByRole("row");
+  assert.equal(await facts.count(), 3);
   // The label's markup is text, never parsed.
-  await evidence.getByText("Rooms <b>x</b>").waitFor();
-  assert.equal(await evidence.locator("b").count(), 0);
-  assert.match((await facts.nth(0).innerText()) ?? "", /OK/);
+  await table.getByText("Rooms <b>x</b>").waitFor();
+  assert.equal(await card.locator("b").count(), 0);
+  assert.match(await facts.nth(0).innerText(), /OK/);
   assert.match(await facts.nth(0).innerText(), /checked/);
   assert.match(await facts.nth(1).innerText(), /Warning/);
   assert.match(await facts.nth(2).innerText(), /Failed/);
+  const evidence = card.getByRole("list", { name: "Evidence" });
+  assert.equal(await evidence.locator("li").count(), 2);
   await evidence.getByText("Non-refundable.").waitFor();
   const link = evidence.getByRole("link", { name: "Booking terms" });
   assert.equal(await link.getAttribute("href"), "https://example.com/terms");
   assert.equal(await link.getAttribute("target"), "_blank");
   assert.equal(await link.getAttribute("rel"), "noopener noreferrer");
   assert.equal(await evidence.getByRole("link").count(), 1);
-  // Evidence comes before the options it informs.
+  // Evidence comes after the facts and before the options it informs.
+  const top = await table.boundingBox();
   const before = await evidence.boundingBox();
   const option = await card.getByLabel("Station Hotel").boundingBox();
-  assert.ok(before && option && before.y < option.y);
+  assert.ok(top && before && option && top.y < before.y && before.y < option.y);
 });
 
 test("a stored link that is not http or https never becomes an anchor", async (t, browser) => {

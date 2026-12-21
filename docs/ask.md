@@ -67,7 +67,8 @@ the request.
   cannot contain `=`; the text after says what choosing it causes. A missing `=` or an empty
   label or consequence is a usage error. `--recommended LABEL` marks one option as recommended.
 - Evidence is what you checked before asking, shown with the decision (at most 8 items; display
-  text only, cab fetches nothing). `--fact "LABEL=VALUE"` adds a fact and
+  text only, cab fetches nothing). The first four facts, in order, are what Today shows
+  collapsed. `--fact "LABEL=VALUE"` adds a fact and
   `--source "LABEL=URL"` a source with an http(s) link; both split at the first `=`, so a value
   or link may contain `=`. For a fact's `status` (`ok`, `warn`, `fail`) or `checkedAt`, or a
   source's `quote`, use `--evidence JSON`: one evidence item, or an array of them, such as

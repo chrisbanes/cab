@@ -331,15 +331,33 @@ export function keyedOptions(form: QuestionForm | null): {
   };
 }
 
+type Fact = Extract<Evidence[number], { kind: "fact" }>;
+
 /** The text a fact's status shows; the colour only repeats it. */
 export const evidenceStatusLabels = {
   ok: "OK",
   warn: "Warning",
   fail: "Failed",
-} as const satisfies Record<
-  NonNullable<Extract<Evidence[number], { kind: "fact" }>["status"]>,
-  string
->;
+} as const satisfies Record<NonNullable<Fact["status"]>, string>;
+
+/**
+ * What Today shows as a card's main element until agents can name one: the first four facts, in
+ * the order sent. `rest` holds every other item, sources included, in its original order.
+ */
+export function collapsedFacts(evidence: Evidence): {
+  facts: Fact[];
+  rest: Evidence;
+} {
+  const facts = evidence
+    .filter((item): item is Fact => item.kind === "fact")
+    .slice(0, 4);
+  return {
+    facts,
+    rest: evidence.filter(
+      (item) => item.kind !== "fact" || !facts.includes(item),
+    ),
+  };
+}
 
 /** A source's link, only when it is an http: or https: URL; anything else is shown as plain text. */
 export function webLink(url: string | undefined): string | null {
