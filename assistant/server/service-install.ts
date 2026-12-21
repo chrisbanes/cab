@@ -17,6 +17,7 @@ import {
   stat,
   writeFile,
 } from "node:fs/promises";
+import { request } from "node:http";
 import { createServer } from "node:net";
 import { homedir } from "node:os";
 import { basename, dirname, join, sep } from "node:path";
@@ -63,6 +64,8 @@ export interface ServiceCommandOptions {
   /** The longest any one launchctl or systemctl call may take; a slower one counts as unknown. */
   launchctlTimeoutMs?: number;
   print?: (line: string) => void;
+  /** The IPv6 loopback address serve also listens on; `::1` unless a test needs another. */
+  ipv6Loopback?: string;
 }
 
 /** What the data directory's plist or unit says the job runs. */
@@ -537,8 +540,13 @@ class ServiceCommand {
       throw new Error(
         `Could not check ${join(this.options.dataDir, "service.lock")}: ${lock.message}`,
       );
-    if (!(await portFree(port)))
+    if (!(await portFree(port, "127.0.0.1")) || (await this.ipv6Held(port)))
       throw new Error(`Port ${port} is in use: stop what listens on it first`);
+  }
+
+  /** Whether something holds the IPv6 loopback on `port`; never on a host without one. */
+  async ipv6Held(port: number): Promise<boolean> {
+    return !(await portFree(port, this.options.ipv6Loopback ?? "::1"));
   }
 
   /** Starts the job and waits for it to serve; returns a diagnostic when it does not. */
@@ -722,6 +730,14 @@ class ServiceCommand {
         `${(error as Error).message}. The installed service keeps running unchanged; to upgrade, run cab-assistant service uninstall, then service install again without that origin`,
       );
     }
+    // The running job holds 127.0.0.1, so only it can also hold [::1] as cab-assistant: earlier
+    // versions never bind [::1], and a later one could not start alongside it on this port.
+    // shortcut: a foreign server answering 200 JSON at /api/session on [::1] passes and is caught
+    // only after the stop, by assertFree; compare the [::1] holder's pid once that is portable.
+    if ((await this.ipv6Held(old.port)) && !(await this.answersOnIpv6(old)))
+      throw new Error(
+        `Port ${old.port} is in use: stop what listens on it first`,
+      );
     // Staging happens while the old version still runs, so a failed copy changes nothing.
     const version = await this.stage();
     const job = this.job(version, old);
@@ -773,6 +789,34 @@ class ServiceCommand {
     await this.lingerHint();
   }
 
+  /** Whether the job runs and something answers its session API on the IPv6 loopback. */
+  async answersOnIpv6(job: LaunchJob): Promise<boolean> {
+    if ((await this.manager.inspect(job.label)).pid === undefined) return false;
+    // serve refuses Host [::1], so ask over the [::1] socket as localhost, which it accepts.
+    return new Promise((done) => {
+      const asked = request(
+        {
+          host: this.options.ipv6Loopback ?? "::1",
+          port: job.port,
+          path: "/api/session",
+          headers: { host: `localhost:${job.port}` },
+          agent: false,
+          timeout: 2000,
+        },
+        (response) => {
+          response.resume();
+          done(
+            response.statusCode === 200 &&
+              !!response.headers["content-type"]?.includes("application/json"),
+          );
+        },
+      );
+      asked.on("timeout", () => asked.destroy());
+      asked.on("error", () => done(false));
+      asked.end();
+    });
+  }
+
   /** Says how to keep a systemd user service running without a login, when it would not. */
   async lingerHint(): Promise<void> {
     if ((await this.manager.linger?.()) === false)
@@ -815,11 +859,16 @@ async function writeAtomic(file: string, text: string): Promise<void> {
   }
 }
 
-async function portFree(port: number): Promise<boolean> {
+/** Errors binding the IPv6 loopback that mean the host has none, so nothing can hold it. */
+const NO_IPV6 = new Set(["EADDRNOTAVAIL", "EAFNOSUPPORT"]);
+
+async function portFree(port: number, host: string): Promise<boolean> {
   const server = createServer();
   return new Promise((done) => {
-    server.once("error", () => done(false));
-    server.listen(port, "127.0.0.1", () => server.close(() => done(true)));
+    server.once("error", (error: NodeJS.ErrnoException) =>
+      done(host !== "127.0.0.1" && NO_IPV6.has(error.code ?? "")),
+    );
+    server.listen(port, host, () => server.close(() => done(true)));
   });
 }
 

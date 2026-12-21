@@ -3,6 +3,7 @@ import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { closeSync, openSync } from "node:fs";
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:net";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { promisify } from "node:util";
@@ -20,6 +21,7 @@ import {
 import {
   exists,
   freePort,
+  hasIpv6Loopback,
   servicePackage,
   spawnIdle,
   writeBuild,
@@ -574,6 +576,57 @@ test("an unconfirmed systemd stop starts nothing on upgrade and deletes nothing 
     "upgrade started a second version",
   );
   assert.equal(await s.serving(), "1.0.0");
+});
+
+test("Linux install and upgrade refuse, changing nothing, while another process holds [::1] on the port", async (t) => {
+  if (!(await hasIpv6Loopback())) return t.skip("no IPv6 loopback");
+  const s = await setup(t);
+  const other = createServer().listen(s.port, "::1");
+  await new Promise((done) => other.once("listening", done));
+  t.after(() => other.close());
+  await assert.rejects(s.install(), /Port \d+ is in use/);
+  assert.ok(!(await exists(s.unitFile)));
+  assert.ok(!(await exists(s.versionsDir)));
+  // A host without IPv6 loopback has no [::1] to hold, so the port counts as free.
+  assert.equal(
+    await s.run("install", {
+      label,
+      port: s.port,
+      ipv6Loopback: "2001:db8::1",
+    }),
+    0,
+  );
+
+  const pid = s.fake.units.get(unit)!.child!.pid;
+  const versions = await readdir(s.versionsDir);
+  const files = [s.activation, s.unitFile];
+  const before = await Promise.all(files.map((file) => readFile(file, "utf8")));
+  const calls = s.fake.calls.length;
+  await writeBuild(s.packageRoot, "2.0.0");
+  await assert.rejects(s.run("upgrade"), /Port \d+ is in use/);
+  assert.deepEqual(await readdir(s.versionsDir), versions);
+  assert.equal(s.fake.units.get(unit)!.child!.pid, pid);
+  assert.deepEqual(
+    s.fake.calls
+      .slice(calls)
+      .filter((call) => call.includes("stop") || call.includes("disable")),
+    [],
+  );
+  assert.equal(await s.serving(), "1.0.0");
+  assert.deepEqual(
+    await Promise.all(files.map((file) => readFile(file, "utf8"))),
+    before,
+  );
+});
+
+test("a Linux upgrade proceeds while the running job itself holds [::1] on the port", async (t) => {
+  if (!(await hasIpv6Loopback())) return t.skip("no IPv6 loopback");
+  const s = await setup(t);
+  await writeBuild(s.packageRoot, "1.0.0", "ipv6");
+  assert.equal(await s.install(), 0);
+  await writeBuild(s.packageRoot, "2.0.0", "ipv6");
+  assert.equal(await s.run("upgrade"), 0);
+  assert.equal(await s.serving(), "2.0.0");
 });
 
 test("Linux commands leave alone a unit file another job wrote and a unit run from elsewhere", async (t) => {
