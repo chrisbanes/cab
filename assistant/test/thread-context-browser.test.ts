@@ -40,13 +40,21 @@ test("a thread added as context lasts for this request by default, and Remove ta
     false,
   );
   // Every reread of the thread fails: the addition and the removal still show, from their own
-  // answers, and the failed reread says so with a way to try again.
+  // answers, and the failed reread says so with a way to try again. Later the rereads wait at a
+  // gate instead, so no background read can settle and clear the alert before Try again is clicked.
   const threadPath = `**/api/assistant/v1/threads/${trip}`;
-  await page.route(threadPath, (route) =>
-    route.request().method() === "GET"
-      ? route.fulfill(unavailable)
-      : route.fallback(),
-  );
+  let mode: "fail" | "hold" | "pass" = "fail";
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(threadPath, async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    if (mode === "fail") return route.fulfill(unavailable);
+    if (mode === "hold") await gate;
+    // The page aborts a held read when Try again supersedes it, and the route is gone by then.
+    await route.fallback().catch(() => {});
+  });
   await context.getByRole("button", { name: "Add" }).click();
   const linked = context.getByRole("list", { name: "Linked threads" });
   await linked.getByRole("link", { name: "Household budget" }).waitFor();
@@ -67,9 +75,20 @@ test("a thread added as context lasts for this request by default, and Remove ta
     await page.getByRole("list", { name: "Linked threads" }).count(),
     0,
   );
-  await page.unroute(threadPath);
+  mode = "hold";
   await failed.getByRole("button", { name: "Try again" }).click();
   await failed.waitFor({ state: "detached" });
+  // The thread shows no status while a retry is pending, so the retried read's 200 proves it landed.
+  const retried = page.waitForResponse(
+    (r) =>
+      r.request().method() === "GET" &&
+      r.url().endsWith(`/threads/${trip}`) &&
+      r.status() === 200,
+  );
+  mode = "pass";
+  release();
+  await retried;
+  await page.unroute(threadPath);
   assert.equal(
     await page.getByRole("list", { name: "Linked threads" }).count(),
     0,

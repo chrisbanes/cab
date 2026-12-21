@@ -304,7 +304,7 @@ test("a decision stays locked until Today refreshes after a snooze, and unlocks 
   const card = page.locator(`#decision-${train}`);
   await card.getByLabel("Answer").fill("The 9:15");
 
-  // Reads of Today wait at the gate, polls included; only those after the snooze count.
+  // Reads of Today wait at the gate, polls included; only those after the snooze is sent count.
   let release!: () => void;
   const gate = new Promise<void>((resolve) => {
     release = resolve;
@@ -316,11 +316,13 @@ test("a decision stays locked until Today refreshes after a snooze, and unlocks 
     await gate;
     await route.fallback();
   });
-  const response = snoozeResponse(train);
+  // Flagged when the snooze is sent: the app's reread can reach the gate before its response does.
+  page.on("request", (r) => {
+    if (r.method() === "POST" && r.url().endsWith(`/${train}/snooze`))
+      snoozed = true;
+  });
   await card.locator('summary[aria-label="Snooze decision"]').click();
   await card.getByRole("button", { name: "For 1 hour" }).click();
-  await response;
-  snoozed = true;
   await until(() => held > 0);
   assert.equal(await card.getByLabel("Answer").inputValue(), "The 9:15");
   assert.ok(
