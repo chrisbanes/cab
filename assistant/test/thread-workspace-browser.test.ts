@@ -316,15 +316,17 @@ async function placeKept(
     await heading(page, name).waitFor();
     reading_ = true;
   };
-  // The position saved for `threadId` once scrolling settles: after two frames, so a scroll
-  // the caret causes is included.
-  const saved = async (threadId: string) => {
-    await page.evaluate(
+  // Two frames, so a scroll the caret causes has happened.
+  const settled = () =>
+    page.evaluate(
       () =>
         new Promise((resolve) =>
           requestAnimationFrame(() => requestAnimationFrame(resolve)),
         ),
     );
+  // The position saved for `threadId` once scrolling settles.
+  const saved = async (threadId: string) => {
+    await settled();
     const top = await scrolled();
     await until(
       async () =>
@@ -364,15 +366,21 @@ async function placeKept(
   assert.deepEqual(await caret(), [4, 4]);
   assert.ok((await scrolled()) >= 599);
 
-  // The reading position comes back with the thread.
-  await scroll(900);
-  await near(900);
+  // The reading position comes back with the thread. It leaves the composer's foot at the fold,
+  // so typing there grows the composer past it.
+  const foot = await composer(page).boundingBox();
+  assert.ok(foot);
+  const place = Math.round(
+    (await scrolled()) + foot.y + foot.height - viewport.height + 8,
+  );
+  await scroll(place);
+  await near(place);
   // The position is saved as the page scrolls.
   await saved(a);
   await open("Book the dentist");
   assert.equal(await composer(page).inputValue(), "Any Tuesday");
   await open("Plan the move");
-  await near(900);
+  await near(place);
 
   // Signing in again after the session ended keeps the selection, the draft with its caret
   // and focus, and the place in the thread.
@@ -383,6 +391,15 @@ async function placeKept(
   const before = await saved(a);
   await endSession(page);
   await page.getByText("Your session ended.").waitFor({ timeout: 15_000 });
+  // The nav's alerts row fills in above the thread only after the place is restored.
+  let showAlerts = () => {};
+  const alertsHeld = new Promise<void>((resolve) => {
+    showAlerts = resolve;
+  });
+  await page.route("**/api/assistant/v1/push/key", async (r) => {
+    await alertsHeld;
+    await r.continue();
+  });
   await page.getByLabel("Password").fill(web.password);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await heading(page, "Plan the move").waitFor();
@@ -391,6 +408,22 @@ async function placeKept(
   await until(() => focused(composer(page)));
   assert.deepEqual(await caret(), [4, 7]);
   await near(before);
+  showAlerts();
+  await page.locator(".notifications").waitFor();
+  await near(before);
+  // On a narrow screen, typing after the place is restored keeps the growing composer in view,
+  // its caret line by line.
+  if (isNarrow) {
+    // Filled to its least height, so each new line grows it.
+    await composer(page).fill(`Pack the books first${"\n".repeat(4)}`);
+    for (let i = 0; i < 12; i++) {
+      await page.keyboard.press("Enter");
+      await settled();
+      const box = await composer(page).boundingBox();
+      assert.ok(box && box.y + box.height <= viewport.height);
+    }
+    await composer(page).fill("Pack the books first");
+  }
 
   // A send from A answered after switching to B lands in A only and leaves B open.
   let release = () => {};
