@@ -168,7 +168,7 @@ fixed application dimensions.
   top bar. This shell breakpoint does not qualify task-row, Inbox or reading
   layouts by itself. Phone controls accommodate touch, keyboard and safe-area space
   without covering content: the viewport is `viewport-fit=cover`, and the shell nav, the
-  shell's sides, the page's end, the action bar and the peek sheet honour
+  shell's sides, the page's end, the action row and the peek sheet honour
   `env(safe-area-inset-*)`.
 - **Settings navigation:** global Settings uses a stable nine-link section
   navigation. Desktop content keeps the 176px local column within the existing
@@ -219,18 +219,16 @@ fixed application dimensions.
   request heading takes focus with a visible `--focus` ring and its row scrolls into
   view. A click keeps focus where it was, except that a request with an unfinished
   answer returns focus to the field last used in it. Phones have no keys.
-- **Today keys:** in Today and the thread view, an open decision has one action bar,
-  under its heading and above its evidence and options on wide screens, that stays pinned to
-  the top of its scroll area (`position: sticky`) while the card is in view. At 720px and
-  below it sits at the card's end (CSS `order`; the DOM and tab order stay) and sticks to
-  the viewport's bottom in thumb reach, with a hairline above it and safe-area padding
-  below, and the page scrolls fields clear of it. The bar holds the
+- **Today keys:** in Today and the thread view, an open decision's action row is
+  the card's last part (see Today cards). On a phone, while an expanded card is in view, it
+  sticks to the viewport's bottom in thumb reach, with a hairline above it and safe-area
+  padding below, and the page scrolls fields clear of it. The row holds the
   primary button, Dismiss, Snooze (or End snooze), "Answer in your own words" when a
   choice question allows custom text, and the Undo notice. A single-choice decision with
   exactly one recommended option starts on it (not an answer until sent) and its primary
   button reads that option's label (`aria-label` "Answer with …"); once another option or
   custom text is chosen it reads "Answer" and sends at once. Enter on the focused card, on
-  one of its options, or the labelled button starts a 5-second "Answering … Undo" window
+  one of its options, or the labelled button starts the card's 5-second Undo window
   (`useUndoWindow`, `UndoNotice`: a polite `role="status"` region that stays in the
   accessibility tree, hidden visually while empty; nothing is stored or sent meanwhile).
   On a decision that is exactly one single-choice question, keys 1 to 9 choose the
@@ -240,7 +238,10 @@ fixed application dimensions.
   does any digit while the question has custom text, shown or not. During the window the
   card's controls are disabled and focus stays on it; Enter or a digit again does nothing,
   and Undo (reachable by Tab) or Escape cancels, returns focus to the card and leaves the
-  chosen option selected. Leaving the page or the card remounting sends nothing.
+  chosen option selected. Leaving the page or the card remounting sends nothing. On the
+  Today card, Snooze and Dismiss start the same window, and Enter on a collapsed card
+  answers with its recommended option, as on an expanded one; a decision that needs input
+  opens instead.
   Decisions without exactly one recommendation, with several questions, free text or
   multiple choice are not answered by Enter, and Enter on their options does not submit;
   the same holds once the choice on a recommended decision has changed, when only the
@@ -270,6 +271,49 @@ fixed application dimensions.
   thread's title in semibold, a muted decision count and an Open thread link), set off by a
   2px line at the inline start. A thread with one decision shows its card alone. A group
   that drops to one decision unwraps without moving focus or remounting the card.
+- **Today cards:** the card Today is being built to; until it ships, the web app's current
+  decision card differs. Each Today decision is one card, at most 352px wide
+  (`--today-card-width`) and narrower when less space is available, on the phone, in a
+  menu-bar popover and in Today on desktop, which shows a single column of cards. The card
+  has 8px radius, a 1px `--line` border on `--surface`, 12px block and 14px inline padding,
+  and 8px gaps. Every card has the same four parts in every state:
+  - **Frame (cab's):** one 20px row with the asker's 20px avatar (`AgentChip` hues, from the
+    credential name), the credential name, which links to the source with a trailing ↗ or
+    reads "no link here" when nothing opens on this device, the time asked (or "Updated" and
+    the time of its latest update) in Geist Mono 11 `--fg-3`, and one state chip at the
+    row's end.
+  - **Body (the agent's):** the title, 14/500, clamped to two lines while collapsed; one main
+    element; and one context line, 13 `--fg-2`, cut with an ellipsis while collapsed. The main
+    element is a figure with its change, a countdown, one image, or a table of at most four
+    rows. Until agents can name one, it is the decision's first four `fact` evidence items as
+    a label and value table on `--raised` (6px radius, hairline rows). A decision with no
+    facts has no main element. cab draws nothing in the body that the agent did not send.
+  - **Action row (cab's):** after a hairline. The primary button reads the recommended
+    option's label, or "Answer…" and opens the card when the decision needs input first; then
+    Snooze and Dismiss. Each starts the 5-second Undo window ("Answering Team set…",
+    "Snoozing until 13:00…", "Dismissing…" with Undo), which replaces the row's buttons at the
+    same height, so the card never moves. Nothing is stored or sent during the window. The row
+    is 32px controls with a pointer and 44px on touch.
+  - **Expanded:** activating the title (a disclosure with `aria-expanded`) opens the card in
+    place, closing any other open card. It shows the whole title and context, every evidence
+    item, the options with their key badges, "Answer in your own words", and "Continue in
+    ‹source› ↗" when the source can be opened. An expanded card is at most about one phone
+    screen (640px); longer content opens in the source when it can be opened, and otherwise
+    scrolls within the card. The action row stays at the card's end; on a phone it sticks to
+    the viewport's bottom while the card is in view.
+
+  State chips are badges (symbol and word, the state's soft fill and border):
+
+  | State | Chip | Body | Action row |
+  | --- | --- | --- | --- |
+  | Open | "Due Sat 11:00", or "Next check-in 12:30" without a deadline (`--idle`); none when neither is set | Agent's | Recommended option or Answer…, Snooze, Dismiss |
+  | At risk | "▲ At risk · 26h left" (`--attn`) | Agent's | As open |
+  | Snoozed | "◷ Snoozed · until 13:00" (`--idle`); an at-risk snoozed card shows At risk instead and stays in the main list | Title only | End snooze |
+  | Reply not delivered | "✕ Reply not delivered" (`--risk`) | The recorded answer; the failure as the context line | Copy reply, Done |
+  | Asks nothing | "Expires 18:00" (`--idle`) | Agent's | Dismiss |
+
+  At risk is attention, not failure: rose is kept for a reply that failed. A source with no
+  link on this device changes only the credential name, which stays plain text.
 
 ## Shared components
 
