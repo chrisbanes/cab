@@ -144,11 +144,13 @@ export function ThreadWorkspace({
       heading.current?.focus({ preventScroll: true });
   }, [threadId, narrow, placed]);
   // A narrow page's position is held while content above or in the thread settles (the nav's
-  // alerts row, late thread layout), until the page scrolls with its height unchanged: Chromium
-  // scroll anchoring would otherwise carry the reader past the restored place.
+  // alerts row, late thread layout): Chromium scroll anchoring would otherwise carry the reader
+  // past the restored place. The reader's first input ends the hold, as does a scroll at an
+  // unchanged height (find in page, a scroll by code).
   const release = useRef(() => {});
+  // In layout, so a change committed with `shown` ends the previous hold, never the new one.
   // biome-ignore lint/correctness/useExhaustiveDependencies: a thread change, sign-out, width change or placement ends the hold
-  useEffect(
+  useLayoutEffect(
     () => () => release.current(),
     [threadId, signedIn, narrow, placed],
   );
@@ -163,21 +165,30 @@ export function ThreadWorkspace({
       release.current();
       if (narrow) {
         let height = element.scrollHeight;
-        let at = element.scrollTop;
-        const follow = () => {
+        let applied = element.scrollTop;
+        const keep = () => {
           if (element.scrollHeight !== height) {
             height = element.scrollHeight;
             element.scrollTop = top;
-            at = element.scrollTop;
-          } else if (element.scrollTop !== at) release.current();
+            applied = element.scrollTop;
+          } else if (element.scrollTop !== applied) release.current();
         };
         // Its callback runs after layout and before paint, so an anchored position isn't seen.
-        const hold = new ResizeObserver(follow);
-        hold.observe(document.body);
-        window.addEventListener("scroll", follow, { passive: true });
+        const resized = new ResizeObserver(keep);
+        resized.observe(document.body);
+        const inputs = ["keydown", "pointerdown", "wheel", "touchstart"];
+        const stop = () => release.current();
+        window.addEventListener("scroll", keep, { passive: true });
+        for (const input of inputs)
+          window.addEventListener(input, stop, {
+            capture: true,
+            passive: true,
+          });
         release.current = () => {
-          hold.disconnect();
-          window.removeEventListener("scroll", follow);
+          resized.disconnect();
+          window.removeEventListener("scroll", keep);
+          for (const input of inputs)
+            window.removeEventListener(input, stop, { capture: true });
           release.current = () => {};
         };
       }
