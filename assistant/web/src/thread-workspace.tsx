@@ -143,15 +143,47 @@ export function ThreadWorkspace({
     if (!(active instanceof HTMLElement) || !active.checkVisibility())
       heading.current?.focus({ preventScroll: true });
   }, [threadId, narrow, placed]);
+  // A narrow page's position is held while content above or in the thread settles (the nav's
+  // alerts row, late thread layout), until the page scrolls with its height unchanged: Chromium
+  // scroll anchoring would otherwise carry the reader past the restored place.
+  const release = useRef(() => {});
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a thread change, sign-out, width change or placement ends the hold
+  useEffect(
+    () => () => release.current(),
+    [threadId, signedIn, narrow, placed],
+  );
   const shown = useCallback(() => {
     if (!threadId) return;
     const element = scroller();
-    if (element && !placed)
-      element.scrollTop = Number(
+    if (element && !placed) {
+      const top = Number(
         stored(() => sessionStorage, readingKey(threadId)) ?? 0,
       );
+      element.scrollTop = top;
+      release.current();
+      if (narrow) {
+        let height = element.scrollHeight;
+        let at = element.scrollTop;
+        const follow = () => {
+          if (element.scrollHeight !== height) {
+            height = element.scrollHeight;
+            element.scrollTop = top;
+            at = element.scrollTop;
+          } else if (element.scrollTop !== at) release.current();
+        };
+        // Its callback runs after layout and before paint, so an anchored position isn't seen.
+        const hold = new ResizeObserver(follow);
+        hold.observe(document.body);
+        window.addEventListener("scroll", follow, { passive: true });
+        release.current = () => {
+          hold.disconnect();
+          window.removeEventListener("scroll", follow);
+          release.current = () => {};
+        };
+      }
+    }
     restored.current = threadId;
-  }, [threadId, placed, scroller]);
+  }, [threadId, placed, scroller, narrow]);
 
   return (
     <main

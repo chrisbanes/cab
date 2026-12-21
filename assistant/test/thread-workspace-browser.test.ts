@@ -383,6 +383,15 @@ async function placeKept(
   const before = await saved(a);
   await endSession(page);
   await page.getByText("Your session ended.").waitFor({ timeout: 15_000 });
+  // The nav's alerts row fills in above the thread only after the place is restored.
+  let showAlerts = () => {};
+  const alertsHeld = new Promise<void>((resolve) => {
+    showAlerts = resolve;
+  });
+  await page.route("**/api/assistant/v1/push/key", async (r) => {
+    await alertsHeld;
+    await r.continue();
+  });
   await page.getByLabel("Password").fill(web.password);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await heading(page, "Plan the move").waitFor();
@@ -390,6 +399,9 @@ async function placeKept(
   assert.equal(await composer(page).inputValue(), "Pack the books first");
   await until(() => focused(composer(page)));
   assert.deepEqual(await caret(), [4, 7]);
+  await near(before);
+  showAlerts();
+  await page.locator(".notifications").waitFor();
   await near(before);
 
   // A send from A answered after switching to B lands in A only and leaves B open.
