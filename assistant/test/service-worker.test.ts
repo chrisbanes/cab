@@ -4,8 +4,7 @@ import vm from "node:vm";
 import { readFileSync } from "node:fs";
 
 const origin = "https://cab.example";
-const decision =
-  "/threads/" + "a".repeat(8) + "-aaaa-aaaa-aaaa-" + "a".repeat(12);
+const decision = `/threads/${"a".repeat(8)}-aaaa-aaaa-aaaa-${"a".repeat(12)}`;
 const link = `${decision}?decision=${"b".repeat(8)}-bbbb-bbbb-bbbb-${"b".repeat(12)}`;
 
 type FakeClient = {
