@@ -272,10 +272,11 @@ fixed application dimensions.
   2px line at the inline start. A thread with one decision shows its card alone. A group
   that drops to one decision unwraps without moving focus or remounting the card.
 - **Today cards:** the card Today is being built to; until it ships, the web app's current
-  decision card differs. Each Today decision is one card, 352px wide (`--today-card-width`)
-  on the phone, in a menu-bar popover and in Today on desktop, which shows a single column
-  of cards. The card has 8px radius, a 1px `--line` border on `--surface`, 12px block and
-  14px inline padding, and 8px gaps. Every card has the same four parts in every state:
+  decision card differs. Each Today decision is one card, at most 352px wide
+  (`--today-card-width`) and narrower when less space is available, on the phone, in a
+  menu-bar popover and in Today on desktop, which shows a single column of cards. The card
+  has 8px radius, a 1px `--line` border on `--surface`, 12px block and 14px inline padding,
+  and 8px gaps. Every card has the same four parts in every state:
   - **Frame (cab's):** one 20px row with the asker's 20px avatar (`AgentChip` hues, from the
     credential name), the credential name, which links to the source with a trailing ↗ or
     reads "no link here" when nothing opens on this device, the time asked (or "Updated" and
@@ -297,14 +298,15 @@ fixed application dimensions.
     place, closing any other open card. It shows the whole title and context, every evidence
     item, the options with their key badges, "Answer in your own words", and "Continue in
     ‹source› ↗" when the source can be opened. An expanded card is at most about one phone
-    screen (640px); longer content opens in the source. The action row stays at the card's
-    end; on a phone it sticks to the viewport's bottom while the card is in view.
+    screen (640px); longer content opens in the source when it can be opened, and otherwise
+    scrolls within the card. The action row stays at the card's end; on a phone it sticks to
+    the viewport's bottom while the card is in view.
 
   State chips are badges (symbol and word, the state's soft fill and border):
 
   | State | Chip | Body | Action row |
   | --- | --- | --- | --- |
-  | Open | "Due Sat 11:00", or "Next check-in 12:30" without a deadline (`--idle`) | Agent's | Recommended option or Answer…, Snooze, Dismiss |
+  | Open | "Due Sat 11:00", or "Next check-in 12:30" without a deadline (`--idle`); none when neither is set | Agent's | Recommended option or Answer…, Snooze, Dismiss |
   | At risk | "▲ At risk · 26h left" (`--attn`) | Agent's | As open |
   | Snoozed | "◷ Snoozed · until 13:00" (`--idle`); an at-risk snoozed card shows At risk instead and stays in the main list | Title only | End snooze |
   | Reply not delivered | "✕ Reply not delivered" (`--risk`) | The recorded answer; the failure as the context line | Copy reply, Done |
