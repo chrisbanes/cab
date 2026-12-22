@@ -72,6 +72,22 @@ supervisor, or as a `systemd --user` service
    With a service already installed for the data directory, init prints that service's
    first `https` address (or its first, when none is `https`) instead of Tailscale or proxy guidance.
    Open the URL on your phone, add Today to the Home Screen, and enable notifications there.
+
+   **On the Mac**, Today can run as a Dock app. In Safari (macOS Sonoma or later), open the
+   URL and choose File › Add to Dock. In Chrome, choose the install icon in the address bar,
+   or the menu's Cast, save and share › Install page as app. Open cab from the Dock, go to
+   Settings › Notifications, choose Turn on alerts and allow notifications when asked. The
+   address must be `https`, `http://127.0.0.1:PORT` or `http://localhost:PORT`; elsewhere
+   Settings says alerts aren't available. Without `attention.vapidSubject`, Settings says
+   to set it in `config.json`.
+
+   The manifest names the app cab and opens it at `/today` in its own window
+   (`display: standalone`). The service worker only shows alerts and handles a click on
+   one: it caches nothing, so the app always loads from the service. A click opens the
+   decision in a cab window already open on that address, or opens a new one. Not yet
+   tried on a real install: that Safari and Chrome offer these install entries, that cab
+   then opens in its own window with a Dock icon, and that alerts arrive with no cab window
+   open.
 6. **Service.** On macOS and Linux, offers to install the background service
    ([macOS](operations/assistant-service-macos.md) and
    [Linux](operations/assistant-service-linux.md) guides); `--install-service` does it
