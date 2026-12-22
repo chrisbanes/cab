@@ -110,7 +110,8 @@ other developers, after a two-week own-use pilot
   per newly at-risk decision, deep-linking straight to that decision, once
   `attention.vapidSubject` in `config.json` names a `mailto:` or `https:` contact for push
   services; until then nothing alerts and Settings says what to set. Qualified on the
-  host browser; iPhone delivery is pending qualification
+  host browser and, in a live check on 2026-12-22 of `638885b`, on an iPhone over a
+  private Tailscale HTTPS route
   ([#1150](https://github.com/chrisbanes/cab/issues/1150)).
 - **Delivery policy per credential.** Each credential is Time-Sensitive allowed (the
   default), Scheduled Summary (its asks wait in Today for the check-in and never alert) or
@@ -175,10 +176,7 @@ evidence of something only a cab-run agent can do.
 
 ### Planned
 
-- **iPhone qualification and first-release polish
-  ([#1150](https://github.com/chrisbanes/cab/issues/1150),
-  [#1981](https://github.com/chrisbanes/cab/issues/1981)).** Private iPhone access, Web
-  Push and decision deep links qualified on a phone.
+- **First-release polish ([#1981](https://github.com/chrisbanes/cab/issues/1981)).**
 - **npm release
   ([#1267](https://github.com/chrisbanes/cab/issues/1267),
   [#1328](https://github.com/chrisbanes/cab/issues/1328)).** A published
