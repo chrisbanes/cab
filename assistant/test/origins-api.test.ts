@@ -556,7 +556,55 @@ test("an X-Forwarded-Host that does not name one listed origin leaves Host picki
         { password: s.fixture.password },
       );
       assert.equal(refused.status, 403, `${host} ${String(forwarded)}`);
+      const other = proxyHosts(s.port).find((name) => name !== host);
+      if (forwarded !== other) continue;
+      const own = await call(
+        s.port,
+        host,
+        "POST",
+        "/api/login",
+        {
+          ...headers,
+          cookie: session.cookie ?? "",
+          origin: `http://${host}`,
+          "x-csrf-token": (JSON.parse(session.body) as { csrfToken: string })
+            .csrfToken,
+          "content-type": "application/json",
+        },
+        { password: s.fixture.password },
+      );
+      assert.equal(own.status, 200, `${host} ${forwarded}`);
     }
+});
+
+test("a listed Host is not overridden by an X-Forwarded-Host naming another", async (t) => {
+  const s = await started(t, [a, b]);
+  const headers = { "x-forwarded-host": new URL(b).host };
+  const session = await call(
+    s.port,
+    new URL(a).host,
+    "GET",
+    "/api/session",
+    headers,
+  );
+  const signIn = (origin: string) =>
+    call(
+      s.port,
+      new URL(a).host,
+      "POST",
+      "/api/login",
+      {
+        ...headers,
+        cookie: session.cookie ?? "",
+        origin,
+        "x-csrf-token": (JSON.parse(session.body) as { csrfToken: string })
+          .csrfToken,
+        "content-type": "application/json",
+      },
+      { password: s.fixture.password },
+    );
+  assert.equal((await signIn(b)).status, 403);
+  assert.equal((await signIn(a)).status, 200);
 });
 
 test("X-Forwarded-Host rescues no unknown Host and does nothing without a listed origin", async (t) => {
