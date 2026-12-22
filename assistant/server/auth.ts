@@ -5,7 +5,7 @@ import {
   timingSafeEqual,
 } from "node:crypto";
 import { constants } from "node:fs";
-import { link, lstat, open, unlink } from "node:fs/promises";
+import { link, lstat, open, rename, unlink } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join } from "node:path";
 
 const FORMAT = "cab-operator-auth";
@@ -211,6 +211,7 @@ async function writePasswordRecord(
   authFile: string,
   record: PasswordRecord,
   randomBytes: RandomBytes,
+  replace: boolean,
 ): Promise<void> {
   if (!isAbsolute(authFile)) throw invalidAuthConfiguration();
   const directory = dirname(authFile);
@@ -218,7 +219,8 @@ async function writePasswordRecord(
   let temporaryFile: string | undefined;
   let handle: Awaited<ReturnType<typeof open>> | undefined;
   try {
-    // link() creates the final name without replacing a file created by a racing init.
+    // link() creates the final name without replacing a file created by a racing setup;
+    // rename() replaces an existing record atomically.
     for (let attempt = 0; attempt < 5; attempt += 1) {
       temporaryFile = join(
         directory,
@@ -237,8 +239,11 @@ async function writePasswordRecord(
     await handle.sync();
     await handle.close();
     handle = undefined;
-    await link(temporaryFile, authFile);
-    await unlink(temporaryFile);
+    if (replace) await rename(temporaryFile, authFile);
+    else {
+      await link(temporaryFile, authFile);
+      await unlink(temporaryFile);
+    }
     temporaryFile = undefined;
   } catch {
     throw new Error("Could not initialize assistant authentication");
@@ -301,7 +306,10 @@ export class PasswordAuth {
   static async initialize(
     authFile: string,
     password: string,
-    randomBytes: RandomBytes = nodeRandomBytes,
+    {
+      replace = false,
+      randomBytes = nodeRandomBytes,
+    }: { replace?: boolean; randomBytes?: RandomBytes } = {},
   ): Promise<void> {
     try {
       if (!isAbsolute(authFile) || typeof password !== "string" || !password)
@@ -321,6 +329,7 @@ export class PasswordAuth {
           verifier: verifier.toString("base64url"),
         },
         randomBytes,
+        replace,
       );
     } catch {
       throw new Error("Could not initialize assistant authentication");

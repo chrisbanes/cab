@@ -24,7 +24,7 @@ path to the same directory (a symbolic link, or the real path behind one), a com
 refuse the job or act on it under the other path, so don't rely on either.
 
 ```sh
-cab-assistant password                 # set the sign-in password, read from stdin
+cab-assistant password                 # set or change the sign-in password, read from stdin
 cab-assistant service install          # http://127.0.0.1:8788, label local.cab.assistant
 cab-assistant service status
 cab-assistant service upgrade          # after npm i -g of the new tarball
