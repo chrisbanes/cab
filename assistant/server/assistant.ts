@@ -1796,6 +1796,16 @@ export class Assistant {
     const request = parsed.data;
     const question = outsideQuestion(request);
     if (!question) throw new ApiError(400, "invalid-input");
+    if (
+      question.notice &&
+      request.source?.app === "web" &&
+      request.source.replyWebhook !== undefined
+    )
+      throw new ApiError(
+        400,
+        "invalid-input",
+        "A Notice sends no reply, so its source takes no replyWebhook.",
+      );
     // Exclusions are the installation's: the decision has no task yet to name.
     const excluded = await access.exclusions(request.commandId);
     const { applied, result } = receipted(

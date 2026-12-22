@@ -48,7 +48,7 @@ export function settledAnnouncement(
 }
 
 /** What a card is called: a Notice asks nothing, so it is never called a decision. */
-const cardNoun = (decision: Pick<AssistantDecision, "kind">) =>
+export const cardNoun = (decision: Pick<AssistantDecision, "kind">) =>
   decision.kind === "notice" ? "Notice" : "Decision";
 
 /** A card's title: its question or headline, or that it is withheld. */
@@ -57,6 +57,10 @@ export const cardTitle = (
 ) =>
   decision.question ??
   `${decision.kind === "notice" ? "Notice" : "Question"} withheld: cab can't show it safely.`;
+
+/** What Today announces when a focused card leaves for no reason this page knows, as when it expires. */
+export const closedAnnouncement = (decision: Pick<AssistantDecision, "kind">) =>
+  `That ${decision.kind === "notice" ? "Notice" : "decision"} is no longer open.`;
 
 /** Why a card's Undo window ended by itself: the decision it acted on changed, or is now settled. */
 export function undoCancelledNote(

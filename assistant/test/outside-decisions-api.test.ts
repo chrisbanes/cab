@@ -2035,7 +2035,7 @@ test("a Notice shows in Today at once, asks nothing, and takes only a dismissal"
 });
 
 test("a Notice refuses a question's fields, a bad headline and a secret, and stores nothing", async (t) => {
-  const { fixture, clock, outside } = await clocked(t);
+  const { fixture, web, clock, outside } = await clocked(t);
   await fixture.secret("hunter2-private");
   const notice = "Backup finished";
   const deadline = iso(clock.now + hour);
@@ -2060,6 +2060,20 @@ test("a Notice refuses a question's fields, a bad headline and a secret, and sto
       400,
       JSON.stringify(extra),
     );
+  // Nothing would ever call a Notice's webhook, even from an app its credential allows.
+  const site = agent(fixture, web.origin, "Site", "read-write", ["web"]);
+  const hooked = await errorOf(
+    await post(site, {
+      notice,
+      source: {
+        app: "web",
+        url: "https://example.com/run",
+        replyWebhook: "https://hooks.example.com/reply",
+      },
+    }),
+  );
+  assert.equal(hooked.status, 400);
+  assert.match(JSON.stringify(hooked.body), /takes no replyWebhook/);
   assert.equal(
     (
       await post(outside, {

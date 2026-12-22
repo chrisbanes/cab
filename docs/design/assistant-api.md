@@ -422,7 +422,8 @@ It shares the outside decision's routes, storage, outside task, `commandId` repl
 and asker-only access, so everything above holds for it except what follows.
 
 - `question`, `form`, `deadline`, `preparationMinutes` or any other field is `400 invalid-input`, as
-  is an `expiresAt` that is past or more than 7 days ahead. Nothing is stored.
+  is an `expiresAt` that is past or more than 7 days ahead, or a `source` with a `replyWebhook`,
+  which nothing would call. Nothing is stored.
 - Reads show it with `kind: "notice"`, its headline in `question`, its detail in `context`, and
   `form`, `answers` and `deadline` null. `GET /decisions` lists it with the credential's decisions.
 - It shows in Today's `decisions` at once, whatever its credential's delivery policy, and never
@@ -430,9 +431,8 @@ and asker-only access, so everything above holds for it except what follows.
 - It is no decision: its thread's `openDecisions` leaves it out, and its outside task reads `done`.
 - The operator can only dismiss it. Answering or snoozing it is `400 invalid-input`. A snooze of
   its thread hides it as it does the thread's decisions.
-- Dismissing it, or letting it expire, records no reply, whatever its `source`; a `replyWebhook`
-  is stored and never called. The asker reads it back as `dismissed`, or once expired as
-  `withdrawn` with `disposedAt` equal to `expiresAt`.
+- Dismissing it, or letting it expire, records no reply, whatever its `source`. The asker reads
+  it back as `dismissed`, or once expired as `withdrawn` with `disposedAt` equal to `expiresAt`.
 - `POST /decisions/{decisionId}/update` takes `{commandId, notice, context?, evidence?, expiresAt?}`
   for it and replaces all of it, so an omitted `expiresAt` is 24 hours from the update. A `notice`
   for a decision, or a `question` or `form` for a Notice, is `400 invalid-input`.

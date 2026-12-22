@@ -29,6 +29,7 @@ import {
   cardCount,
   cardFrame,
   cardTitle,
+  closedAnnouncement,
   closureNote,
   contextLine,
   decisionChip,
@@ -1605,7 +1606,7 @@ export function Today({
   const heading = useRef<HTMLHeadingElement>(null);
   // The decision holding focus, and the order shown, so a departure knows where focus goes.
   const focused = useRef<string | null>(null);
-  const shown = useRef<string[]>([]);
+  const shown = useRef<AssistantDecision[]>([]);
   // What this page recorded for one decision, announced only if that decision leaves.
   const settledNote = useRef<{ id: string; text: string | null } | null>(null);
   // Snoozes and reply acknowledgements by decision id, above the lists: a poll that moves a decision keeps its Retry.
@@ -1684,12 +1685,17 @@ export function Today({
   );
   useEffect(() => {
     if (!listed || !groups) return;
-    const before = shown.current,
-      after = groups.flatMap((g) => g.decisions.map((d) => d.id));
-    shown.current = after;
+    const before = shown.current;
+    shown.current = groups.flatMap((g) => g.decisions);
+    const after = shown.current.map((d) => d.id);
     const left = focused.current;
-    if (!left || after.includes(left) || !before.includes(left)) return;
-    const next = focusAfterLeaving(before, after, left);
+    const gone = before.find((d) => d.id === left);
+    if (!left || after.includes(left) || !gone) return;
+    const next = focusAfterLeaving(
+      before.map((d) => d.id),
+      after,
+      left,
+    );
     focused.current = next;
     (next
       ? document.getElementById(`decision-${next}`)
@@ -1699,7 +1705,7 @@ export function Today({
     const note = settledNote.current;
     const why = listed.snoozed.some(({ decision }) => decision.id === left)
       ? "Decision snoozed."
-      : (note?.id === left && note.text) || "That decision is no longer open.";
+      : (note?.id === left && note.text) || closedAnnouncement(gone);
     setAnnouncement(
       `${why} ${next ? "Moved to the next decision." : "No decisions left."}`,
     );

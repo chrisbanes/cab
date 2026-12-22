@@ -274,7 +274,7 @@ only once.
 | `evidence`   | Optional: as `cab_ask` takes it.                                           |
 | `expiresAt`  | Optional: ISO 8601 time with a UTC offset, later than now and at most 7 days ahead; 24 hours from now by default. From then it leaves Today. |
 | `decisionId` | Optional: `decision.id` of an open Notice this credential posted, to replace its content in place. |
-| `subject`, `threadId`, `source` | Optional: as `cab_ask` takes them. An update keeps them, so they are refused with `decisionId`. |
+| `subject`, `threadId`, `source` | Optional: as `cab_ask` takes them, except that `source` takes no `replyWebhook`. An update keeps them, so they are refused with `decisionId`. |
 | `commandId`  | A UUID keying the request. Without it, the server makes one.               |
 
 It posts a Notice, a card that asks nothing, and returns `{"apiVersion":1,"decision":{…}}` as JSON

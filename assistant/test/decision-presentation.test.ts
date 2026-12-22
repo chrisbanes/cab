@@ -4,7 +4,9 @@ import type { AssistantDecision } from "../server/contracts.js";
 import {
   cardCount,
   cardFrame,
+  cardNoun,
   cardTitle,
+  closedAnnouncement,
   closureNote,
   contextLine,
   collapsedFacts,
@@ -673,6 +675,8 @@ test("a Notice's card says what it is: its context, when it expires, who posted 
       name: "Backup bot",
     },
   });
+  assert.equal(cardNoun(notice), "Notice");
+  assert.equal(cardNoun({ kind: "form" }), "Decision");
   assert.equal(cardTitle(notice), "Nightly backup finished");
   assert.equal(contextLine(notice), "412 GB copied.");
   assert.deepEqual(decisionChip(notice, now, null, "en-GB"), {
@@ -683,6 +687,11 @@ test("a Notice's card says what it is: its context, when it expires, who posted 
   assert.equal(
     settledAnnouncement({ ...notice, status: "dismissed" }),
     "Notice dismissed.",
+  );
+  assert.equal(closedAnnouncement(notice), "That Notice is no longer open.");
+  assert.equal(
+    closedAnnouncement({ kind: "form" }),
+    "That decision is no longer open.",
   );
   assert.equal(
     undoCancelledNote(notice),

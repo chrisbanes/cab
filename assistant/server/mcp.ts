@@ -204,6 +204,9 @@ export async function serveMcp(
             "decision.id of an open Notice you posted, to replace its content in place. What you leave out is cleared; its thread, subject and source stay, so leave those out",
           ),
         ...placeFields,
+        source: placeFields.source.describe(
+          "Where you are posting from, as cab_ask takes it, but without replyWebhook: a Notice sends no reply",
+        ),
       }),
     },
     async ({ decisionId, ...args }, { signal }) => {
