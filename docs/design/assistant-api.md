@@ -1588,8 +1588,9 @@ Every operation accepts one of two:
   A sign-in lasts 30 days without use and 90 days in all, and the cookie carries a matching
   `Max-Age` of 90 days; the service's own expiry decides. Every request counts as use; an open
   change stream alone does not keep a sign-in. Sessions are held in memory, so restarting the
-  service ends every sign-in: that is how to cut off a lost device. A changed password
-  applies from the next restart. At most 256 sessions are held; a new one evicts the oldest
+  service ends every sign-in and signs a lost device out; it does not revoke bearer
+  credentials, which [Settings](#settings) revokes, or stop alerts to a device already
+  subscribed. A changed password applies from the next restart. At most 256 sessions are held; a new one evicts the oldest
   anonymous session, or, when all are signed in, the least recently used sign-in.
 - **Bearer credential.** `Authorization: Bearer` with a credential from
   `cab-assistant credential issue`: `GET` needs `read` scope and `POST` needs
