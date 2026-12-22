@@ -198,7 +198,9 @@ export function ThreadContext({
 
   return (
     <section className="thread-context" aria-labelledby="thread-context">
-      <h2 id="thread-context">Context</h2>
+      <h2 id="thread-context" className="section-heading">
+        Context
+      </h2>
       <p className="body muted">
         {links.length
           ? "The agent uses this thread and the threads below."

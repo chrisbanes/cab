@@ -30,6 +30,8 @@ self.addEventListener("push", (event) => {
   event.waitUntil(
     self.registration.showNotification(TITLE, {
       body: BODY,
+      // The roof sign, so no browser substitutes its own.
+      icon: "/icon-192.png",
       tag: url,
       data: { url },
     }),

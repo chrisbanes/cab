@@ -134,16 +134,6 @@
   margin-bottom: 0;
 }
 
-.context-add select {
-  min-height: 36px;
-  padding: 0 var(--space-12);
-  border: 1px solid var(--input);
-  border-radius: var(--radius-md);
-  background: var(--background);
-  color: var(--foreground);
-  font: inherit;
-}
-
 .decision-list,
 .decision-thread-list,
 .snoozed-list,
@@ -256,6 +246,15 @@
   align-items: center;
   gap: var(--space-8);
   margin: 0;
+}
+
+/* Thread titles are not underlined at rest; hover underlines them, and focus keeps its outline. */
+.thread-row-title {
+  text-decoration-line: none;
+}
+
+.thread-row-title:hover {
+  text-decoration-line: underline;
 }
 
 .decision-source {
@@ -666,7 +665,7 @@
 }
 
 .thread-search {
-  min-height: 36px;
+  min-height: 32px;
   padding: 0 var(--space-12);
   border: 1px solid var(--input);
   border-radius: var(--radius-md);
@@ -871,8 +870,16 @@
 
 @media (max-width: 676px) {
   .settings .control,
-  .settings input,
+  .settings input:not([type="checkbox"], [type="radio"]),
   .settings select {
+    min-height: 44px;
+  }
+
+  /* A checkbox's whole label is its 44px target. */
+  .settings label:has(> input[type="checkbox"]) {
+    display: flex;
+    align-items: center;
+    gap: var(--space-8);
     min-height: 44px;
   }
 

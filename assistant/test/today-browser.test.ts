@@ -206,8 +206,14 @@ test("when a decision leaves Today, focus moves to the next, then the previous, 
 
   // The thread keeps each question with its disposition.
   await page.getByRole("link", { name: "Threads" }).click();
-  await page.getByText("0 decisions").waitFor();
-  await page.getByRole("link", { name: "Plan the trip" }).click();
+  // A thread with no open decisions shows no count.
+  const trip = page.getByRole("link", { name: "Plan the trip" });
+  const tripRow = page.locator(".thread-row", { has: trip });
+  await trip.waitFor();
+  await until(
+    async () => (await tripRow.getByText(/\bdecisions?$/).count()) === 0,
+  );
+  await trip.click();
   const history = page.locator(".thread-decisions .decision");
   await until(async () => (await history.count()) === 3);
   assert.deepEqual(

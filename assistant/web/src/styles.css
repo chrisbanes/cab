@@ -9,6 +9,11 @@
   box-sizing: border-box;
 }
 
+html {
+  /* Checked radio buttons and checkboxes are ink, not amber or the browser's blue. */
+  accent-color: var(--fg);
+}
+
 body {
   margin: 0;
   background: var(--background);
@@ -87,11 +92,24 @@ p {
   color: var(--muted-foreground);
 }
 
-.wordmark {
-  color: var(--foreground);
-  font-size: var(--type-md);
-  font-weight: var(--weight-medium);
-  line-height: var(--leading-1-25);
+/* Times and counts line up in columns. */
+.metadata,
+[data-slot="badge"] {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Back links lead with a Lucide chevron, not a text arrow. */
+.back-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+/* The full "cab" roof sign: the only place the app writes its name. */
+.brand-sign {
+  display: block;
+  width: 92px;
+  height: auto;
 }
 
 .field {
@@ -119,6 +137,10 @@ p {
 .login-content h1,
 .login-content p {
   margin: 0;
+}
+
+.login-content .brand-sign {
+  margin-bottom: var(--space-8);
 }
 
 .login-heading {
@@ -165,8 +187,12 @@ p {
   flex-direction: column;
   gap: var(--space-16);
   padding: var(--space-20) var(--space-12);
-  border-right: 1px solid var(--border);
-  background: var(--sidebar);
+  /* Ink in both themes; the dark class gives its controls light text. */
+  background: var(--ink);
+}
+
+.shell-nav > .brand-sign {
+  margin: 0 0 var(--space-4) var(--space-8);
 }
 
 .shell-nav ul {
@@ -196,10 +222,18 @@ p {
   text-decoration: none;
 }
 
-.nav-link:hover,
+.nav-link:hover {
+  background: var(--raised);
+  color: var(--fg);
+}
+
 .nav-link[aria-current] {
-  background: var(--sidebar-accent);
-  color: var(--sidebar-accent-foreground);
+  color: var(--fg);
+  font-weight: var(--weight-semibold);
+}
+
+.nav-link[aria-current] svg {
+  color: var(--accent-fill);
 }
 
 .page {
@@ -212,14 +246,23 @@ p {
   margin-bottom: var(--space-20);
 }
 
-.field input {
-  min-height: 36px;
+/* Text fields and dropdowns share one border, height and padding. */
+.field input,
+select {
+  min-height: 32px;
   padding: 0 var(--space-12);
   border: 1px solid var(--input);
   border-radius: var(--radius-md);
   background: var(--background);
   color: var(--foreground);
   font: inherit;
+}
+
+@media (max-width: 676px) {
+  .field input,
+  select {
+    min-height: 44px;
+  }
 }
 
 @media (max-width: 720px) {
@@ -238,8 +281,11 @@ p {
     flex-direction: row;
     flex-wrap: wrap;
     align-items: center;
-    border-right: 0;
-    border-bottom: 1px solid var(--border);
+  }
+
+  .shell-nav > .brand-sign {
+    width: 62px;
+    margin: 0;
   }
 
   .shell-nav ul {

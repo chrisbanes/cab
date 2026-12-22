@@ -168,7 +168,9 @@ const healthRows: [
 function WatchHealth({ health }: { health: AssistantWatch["health"] }) {
   return (
     <section className="watch-runs" aria-labelledby="watch-health">
-      <h2 id="watch-health">Recent activity</h2>
+      <h2 id="watch-health" className="section-heading">
+        Recent activity
+      </h2>
       <table className="watch-health metadata">
         <thead>
           <tr>
@@ -344,7 +346,9 @@ function WatchImport({
     preview && "watchFile" in preview ? preview.missingDomains : [];
   return (
     <section className="watch-form" aria-labelledby="import-heading">
-      <h2 id="import-heading">Import a watch</h2>
+      <h2 id="import-heading" className="section-heading">
+        Import a watch
+      </h2>
       <p className="metadata muted">
         Start from a bundled watch, a file or pasted text. You choose whether it
         runs before it is made.
@@ -527,7 +531,9 @@ function StandingInstructionList({
   const listed = state.data?.standingInstructions;
   return (
     <section className="watch-runs" aria-labelledby="standing-heading">
-      <h2 id="standing-heading">Standing instructions</h2>
+      <h2 id="standing-heading" className="section-heading">
+        Standing instructions
+      </h2>
       <p className="body muted">
         cab records these; it doesn't enforce them. Agents check them before
         acting.
@@ -610,7 +616,9 @@ function LookCounts({
   const { state, refresh } = useResource(`${session.csrfToken}:looks`, loader);
   return (
     <section className="watch-runs" aria-labelledby="looks-heading">
-      <h2 id="looks-heading">Looks at Today</h2>
+      <h2 id="looks-heading" className="section-heading">
+        Looks at Today
+      </h2>
       {!state.data ? (
         <ResourceStatus
           state={state}
@@ -1208,7 +1216,9 @@ export function WatchDetail({
       </section>
       {!removed && (
         <section className="watch-controls" aria-labelledby="watch-edit">
-          <h2 id="watch-edit">Edit</h2>
+          <h2 id="watch-edit" className="section-heading">
+            Edit
+          </h2>
           <WatchEdit
             key={saves}
             watch={watch}
@@ -1264,7 +1274,9 @@ export function WatchDetail({
             aria-describedby="watch-confirm-body"
             onClose={() => removeButton.current?.focus()}
           >
-            <h2 id="watch-confirm-title">Remove this watch?</h2>
+            <h2 id="watch-confirm-title" className="section-heading">
+              Remove this watch?
+            </h2>
             <p id="watch-confirm-body" className="body">
               It will never run again, and a pending run is cancelled. A run
               already handed to the agent can still finish and add its reply to
@@ -1491,7 +1503,9 @@ function WatchRuns({
 }) {
   return (
     <section className="watch-runs" aria-labelledby="watch-runs">
-      <h2 id="watch-runs">Runs</h2>
+      <h2 id="watch-runs" className="section-heading">
+        Runs
+      </h2>
       {watch.occurrences.length === 0 ? (
         <p className="body muted">No runs yet.</p>
       ) : (
@@ -1620,7 +1634,9 @@ function WatchContext({
   );
   return (
     <section className="thread-context" aria-labelledby="watch-context">
-      <h2 id="watch-context">Context</h2>
+      <h2 id="watch-context" className="section-heading">
+        Context
+      </h2>
       <p className="body muted">
         {shared
           ? "Each run uses its home thread and the threads below."

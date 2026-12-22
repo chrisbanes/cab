@@ -97,3 +97,30 @@ test("tapping an alert navigates and focuses an open app window, else opens one"
   assert.deepEqual(other.calls, ["navigate /today", "focus"]);
   assert.deepEqual(await click(source, [], {}), ["/today"]);
 });
+
+test("an alert shows the roof-sign icon, so no browser substitutes its own", async () => {
+  const source = readFileSync(
+    new URL("../public/service-worker.js", import.meta.url),
+    "utf8",
+  );
+  const handlers = new Map<string, (event: unknown) => void>();
+  const shown: { title: string; options: { icon?: string } }[] = [];
+  const self = {
+    location: { origin },
+    addEventListener: (type: string, handler: (event: unknown) => void) =>
+      handlers.set(type, handler),
+    registration: {
+      showNotification: async (title: string, options: { icon?: string }) =>
+        void shown.push({ title, options }),
+    },
+  };
+  vm.runInNewContext(source, { self, URL });
+  let done: Promise<unknown> = Promise.resolve();
+  handlers.get("push")!({
+    data: { json: () => ({ url: link }) },
+    waitUntil: (p: Promise<unknown>) => (done = p),
+  });
+  await done;
+  assert.equal(shown.length, 1);
+  assert.equal(shown[0]?.options.icon, "/icon-192.png");
+});

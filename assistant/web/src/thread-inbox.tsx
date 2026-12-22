@@ -1,8 +1,9 @@
+import { ChevronLeft } from "lucide-react";
 import { type ReactNode, useCallback, useEffect } from "react";
 import type { AssistantInboxResponse } from "../../server/contracts.js";
 import type { Session } from "../../server/contracts.js";
 import type { AssistantClient } from "./assistant-api.js";
-import { ResourceStatus, StatusBadge } from "./components.js";
+import { ResourceStatus, StatusBadge, When } from "./components.js";
 import { decisionCount } from "./decision-presentation.js";
 import { useResource } from "./resource.js";
 import { useChanges } from "./changes.js";
@@ -38,7 +39,12 @@ export function ThreadInbox({
   useChanges(poll);
   const other = (
     <p className="body thread-views">
-      {view !== "inbox" && <a href="/threads">Back to threads</a>}
+      {view !== "inbox" && (
+        <a className="back-link" href="/threads">
+          <ChevronLeft aria-hidden="true" size={14} />
+          Back to threads
+        </a>
+      )}
       {view !== "snoozed" && <a href="/threads/snoozed">Snoozed threads</a>}
       {view !== "archived" && <a href="/threads/archived">Archived threads</a>}
     </p>
@@ -106,23 +112,24 @@ export function InboxRow({
     <li className="thread-row">
       {before}
       <a
-        className="body"
+        className="body thread-row-title"
         href={`/threads/${row.threadId}`}
         data-thread-row={row.threadId}
         aria-current={current ? "page" : undefined}
       >
         {row.title}
       </a>
-      <StatusBadge tone={row.openDecisions > 0 ? "warning" : "neutral"}>
-        {decisionCount(row.openDecisions)}
-      </StatusBadge>
+      {/* Neutral: amber is for a decision at risk, which the inbox rows do not report. */}
+      {row.openDecisions > 0 && (
+        <StatusBadge>{decisionCount(row.openDecisions)}</StatusBadge>
+      )}
       {row.watchGap && (
         <a href={`/automations/${row.watchGap.watchId}`}>
           <StatusBadge tone="error">Watch not succeeding</StatusBadge>
         </a>
       )}
       <span className="metadata muted">
-        {new Date(row.updatedAt).toLocaleString()}
+        <When at={row.updatedAt} />
       </span>
       {children}
     </li>

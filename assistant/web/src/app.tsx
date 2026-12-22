@@ -27,6 +27,7 @@ import { ThreadInbox } from "./thread-inbox.js";
 import { ThreadWorkspace } from "./thread-workspace.js";
 import { Today } from "./today.js";
 import { Alert } from "./ui/alert.js";
+import cabSign from "./assets/cab-sign.svg";
 
 const threadPath = /^\/threads\/([0-9a-f-]{36})$/;
 const watchPath = /^\/automations\/([0-9a-f-]{36})$/;
@@ -180,6 +181,7 @@ function SignIn({
     <main className="login">
       <DocumentTitle title="Sign in" />
       <div className="login-content">
+        <img className="brand-sign" src={cabSign} alt="cab" />
         <h1 className="page-heading">Sign in</h1>
         <p className="introduction muted">Your assistant.</p>
         {expired && (
@@ -437,8 +439,8 @@ export function App() {
         )}
         {/* Signed out, only the thread workspace stays, at the same place in the tree. */}
         {!gate && (
-          <nav className="shell-nav" aria-label="Main">
-            <span className="wordmark">cab</span>
+          <nav className="shell-nav dark" aria-label="Main">
+            <img className="brand-sign" src={cabSign} alt="cab" />
             <ul>
               {nav.map(({ href, label, Icon }) => (
                 <li key={href}>

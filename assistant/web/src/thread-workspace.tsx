@@ -1,4 +1,4 @@
-import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { ChevronLeft, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import {
   useCallback,
   useEffect,
@@ -227,7 +227,8 @@ export function ThreadWorkspace({
             </Button>
           )}
           {narrow && threadId && (
-            <a className="body" href="/threads">
+            <a className="body back-link" href="/threads">
+              <ChevronLeft aria-hidden="true" size={14} />
               Back to threads
             </a>
           )}
