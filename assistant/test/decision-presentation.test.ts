@@ -355,8 +355,9 @@ test("a source opens by its app link off iOS and its web address on iOS, or says
 });
 
 test("a card's frame names its asker, links to the source it opens, or says no link reaches it", () => {
-  const now = Date.parse("2026-12-15T10:00:00Z");
-  const createdAt = Date.parse("2026-12-15T09:05:00Z");
+  // Local times, as the frame shows them.
+  const now = new Date(2026, 11, 15, 10, 0).getTime();
+  const createdAt = new Date(2026, 11, 15, 9, 5).getTime();
   const outside = {
     outside: { credentialId: "c", name: "release-bot" },
     createdAt,

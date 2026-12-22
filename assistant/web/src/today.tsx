@@ -494,6 +494,8 @@ export function DecisionCard({
     setAnswers(fresh);
     setOwnWords(customQuestions.some(({ q }) => fresh[q.id]?.text));
     setCleared(null);
+    // An unconfirmed answer's Retry notice goes with it; a conflict's notice still applies.
+    if (unconfirmed) setNotice(null);
     setUnconfirmed(null);
   }
   // An update ends an answer's undo window, as a remount did: nothing is sent meanwhile.

@@ -978,6 +978,8 @@
   padding-bottom: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
+  /* A focused control scrolls clear of the row, even wrapped to two rows. */
+  scroll-padding-bottom: calc(7rem + env(safe-area-inset-bottom));
 }
 
 .decision[data-expanded] > .decision-actions {
