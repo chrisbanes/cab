@@ -9,8 +9,8 @@
   },
   "packageRules": [
     {
-      "description": "Auto-merge non-major updates once required checks pass",
-      "matchUpdateTypes": ["minor", "patch", "digest"],
+      "description": "Auto-merge patch updates once required checks pass",
+      "matchUpdateTypes": ["patch"],
       "automerge": true
     }
   ]
