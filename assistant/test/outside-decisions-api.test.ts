@@ -1586,6 +1586,45 @@ test("an update follows the ask's rules, takes no thread, subject or source, and
       JSON.stringify(body),
     );
   assert.deepEqual(stored(fixture, decision.id), row);
+
+  // A form over the 64 KiB other commands may take is accepted, as the ask accepts it.
+  const form = {
+    version: 1,
+    questions: Array.from({ length: 10 }, (_, n) => ({
+      id: `q${n}`,
+      kind: "free-text",
+      label: `Question ${n}?`,
+      required: false,
+      description: "x".repeat(9_000),
+    })),
+  };
+  assert.ok(JSON.stringify(form).length > 64 * 1024);
+  await asked(outside, { form });
+  assert.equal((await update(outside, decision.id, { form })).status, 200);
+});
+
+test("an update is refused once its credential may no longer name the decision's source app, and changes nothing", async (t) => {
+  const { fixture, web } = await started(t);
+  const bot = agent(fixture, web.origin, "Bot", "read-write", ["github"]);
+  const decision = await asked(bot, {
+    question: "Approve the PR?",
+    source: { app: "github", url: "https://github.com/o/r/pull/1" },
+  });
+  const row = stored(fixture, decision.id);
+  fixture.service.credentials.setApps(bot.id, ["web"]);
+  assert.deepEqual(await errorOf(await update(bot, decision.id)), {
+    status: 403,
+    body: {
+      error: {
+        code: "source-not-allowed",
+        message:
+          "This credential may not name github as a source. Let it name github in cab's Settings › Connected agents.",
+      },
+    },
+  });
+  assert.deepEqual(stored(fixture, decision.id), row);
+  fixture.service.credentials.setApps(bot.id, ["github"]);
+  assert.equal((await update(bot, decision.id)).status, 200);
 });
 
 test("only the asking read-write credential updates, checked as it writes; every other decision is the same not-found", async (t) => {

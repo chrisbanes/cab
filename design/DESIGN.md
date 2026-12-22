@@ -243,8 +243,9 @@ fixed application dimensions.
   are disabled and focus stays on it; Enter or a digit again does nothing, and Undo
   (reachable by Tab) or Escape cancels, returns focus to the card and leaves the chosen
   option selected. Leaving the page, the card remounting or a new revision sends nothing. When a
-  new revision ends the window, an alert on the card says that the decision was updated and
-  nothing was sent, until the next choice.
+  new revision ends the window, or clears an answer typed or chosen but not sent, a neutral
+  alert on the card says that the decision was updated and nothing was sent, until the next
+  choice.
   On the Today card, Enter on a collapsed card
   answers with its recommended option, as on an expanded one; a decision that needs input
   opens instead.

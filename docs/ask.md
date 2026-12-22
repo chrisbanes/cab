@@ -175,7 +175,10 @@ what it asks has changed, and prints it. Its card in Today shows the new content
 - **It stays the same decision.** Its id, thread, subject, source and any snooze are kept, so
   `--subject`, `--thread`, `--from` and `--reply-webhook` are usage errors, as is `--wait`.
 - **An answer to the old content is refused.** If you were answering, snoozing or dismissing it in
-  Today, the Undo window ends, nothing is sent, and the card says why.
+  Today, the Undo window ends, nothing is sent, and the card says why. An answer typed or chosen
+  there but not sent is cleared, and the card says that too.
+- **Its source must still be allowed.** If the credential may no longer name the decision's app,
+  the update is refused with `source-not-allowed`, as [an ask](#the-source) is.
 - **It alerts again only for a new risk:** a deadline or preparation time not alerted before that
   you would otherwise miss. No [reply](#replies) is sent.
 - **Only an open decision can be updated.** One already answered, dismissed, withdrawn or expired

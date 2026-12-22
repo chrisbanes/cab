@@ -1501,7 +1501,7 @@ test("only a Time-Sensitive credential's at-risk asks alert; switching one back 
   assert.deepEqual(s.alerted(), [urgent.decisionId, summary.decisionId]);
 });
 
-test("an update alerts only when it puts the decision newly at risk, and never for an unchanged risk", async (t) => {
+test("an update alerts once for each new risk, and never for an unchanged one", async (t) => {
   const s = await setup(t);
   await s.subscribe();
   const { credential } = s.f.service.credentials.issue({
@@ -1542,8 +1542,12 @@ test("an update alerts only when it puts the decision newly at risk, and never f
   await update("Ship 4.3 to everyone?", iso(start + hour));
   await s.evaluate();
   assert.deepEqual(s.alerted(), [id]);
+  // Still at risk, but its deadline moved: a new risk, alerted once.
+  await update("Ship 4.3 to everyone?", iso(start + hour / 2));
+  await s.evaluate();
+  assert.deepEqual(s.alerted(), [id, id]);
   // Its deadline is gone, and so is its risk.
   await update("Ship 4.4?");
-  assert.deepEqual(s.alerted(), [id]);
+  assert.deepEqual(s.alerted(), [id, id]);
   assert.equal((await s.today()).decisions[0]?.atRisk, false);
 });

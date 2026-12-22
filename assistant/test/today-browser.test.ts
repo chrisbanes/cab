@@ -2169,7 +2169,7 @@ test("an update during a dismissal's Undo window ends it and sends nothing", asy
   assert.equal(dismissedAt(f, train), null);
 });
 
-test("an outside agent's update changes its open card in place, and ends the Undo window running on it, saying why", async (t, browser) => {
+test("an outside agent's update changes its open card in place, and ends the Undo window running on it or clears its unsent answer, saying why", async (t, browser) => {
   const { f, page } = await signedInPage(t, browser);
   const { credential } = f.service.credentials.issue({
     name: "Fantasy football league captain bot",
@@ -2251,6 +2251,25 @@ test("an outside agent's update changes its open card in place, and ends the Und
   await card.getByRole("button", { name: "Dismiss" }).click();
   await undoing.waitFor();
   assert.equal(await card.getByRole("alert").count(), 0);
+  await card.getByRole("button", { name: "Undo" }).click();
+
+  // An answer typed but not sent goes with the content it answered, and the card says so.
+  const field = card.locator(".decision-form textarea");
+  await field.fill("After the freeze");
+  await assistant.updateFromOutside(
+    id,
+    credential.id,
+    { commandId: randomUUID(), question: "Ship 4.4?" },
+    f.service.access(),
+    () => {},
+  );
+  await page.clock.runFor(5000);
+  await card
+    .getByRole("alert")
+    .getByText("This decision was updated, so what you entered was cleared")
+    .waitFor();
+  assert.equal(await field.inputValue(), "");
+  assert.deepEqual(posted, []);
 });
 
 test("Retry dismiss after an unconfirmed dismissal resends the same command at once, with no new Undo window", async (t, browser) => {

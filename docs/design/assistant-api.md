@@ -359,7 +359,8 @@ dismissal sent at an earlier `expectedRevision` is `409 conflict`. It answers `2
 `{apiVersion: 1, decision}` and owes no reply. Attention is evaluated at once under the usual
 rule: a deadline and preparation time already alerted for this decision never alert again. A
 decision already answered, dismissed, withdrawn or expired is `409 conflict`, its message naming
-which, and is unchanged: the agent asks a new one. Another update is the way back from an update.
+which, and is unchanged: the agent asks a new one. One whose kept `source` names an app the
+credential no longer lists is `403 source-not-allowed`, as an ask is, and is unchanged. Another update is the way back from an update.
 Any decision the credential did not ask is the same `404 not-found` as a read, checked again,
 with the credential, inside the write transaction. `commandId` keys the request as it does for a
 withdrawal: a replay answers with the decision as it now stands.
@@ -1635,7 +1636,7 @@ Errors use the body `{error: {code, message, fieldPaths?}}`.
 | 403 | `forbidden` | A wrong `Origin` or CSRF token |
 | 403 | `forbidden` | Answering a decision whose question cannot be shown safely; choosing a next step whose label or prompt cannot be shown safely |
 | 403 | `insufficient-scope` | A `read` credential sending any `POST` |
-| 403 | `source-not-allowed` | An outside decision whose `source` names an app its credential does not list; the message names the app and where to allow it |
+| 403 | `source-not-allowed` | Asking or updating an outside decision whose `source` names an app its credential does not list; the message names the app and where to allow it |
 | 403 | `forbidden` | A bearer credential on a push or Settings route; a browser session on `POST /decisions` or `GET /decisions/{decisionId}` |
 | 404 | `not-found` | An unknown thread, decision, watch, occurrence, link or credential, a next step not in the thread it is chosen in, a task not in the thread it is moved from, or a context link or watch to an unknown thread; a watch thread-link command naming no kept link of its home thread |
 | 405 | `method-not-allowed` | Another method on a known path |

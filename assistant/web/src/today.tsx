@@ -32,6 +32,7 @@ import {
   decisionChip,
   decisionCount,
   collapsedFacts,
+  draftClearedNote,
   evidenceStatusLabels,
   type Fact,
   groupDecisions,
@@ -472,7 +473,10 @@ export function DecisionCard({
   // What the undo window will do: "Answering Hold off…", "Snoozing until …" or "Dismissing…".
   const [undoing, setUndoing] = useState("");
   const [sending, setSending] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{
+    text: string;
+    variant: "default" | "warning" | "destructive";
+  } | null>(null);
   // A failed answer's alert comes into view, even from the top of a tall open card.
   const noticeRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -490,14 +494,30 @@ export function DecisionCard({
   } | null>(null);
   // Kept across an update, so an open card stays open; a new revision starts from its own form.
   const [revision, setRevision] = useState(decision.revision);
+  const [initial, setInitial] = useState(answers);
   if (revision !== decision.revision) {
     const fresh = decision.form ? initialAnswers(decision.form) : {};
+    const entered =
+      cleared !== null ||
+      Object.entries(answers).some(
+        ([id, { optionIds, text }]) =>
+          text !== initial[id]?.text ||
+          optionIds.join() !== initial[id]?.optionIds.join(),
+      );
     setRevision(decision.revision);
     setAnswers(fresh);
+    setInitial(fresh);
     setOwnWords(customQuestions.some(({ q }) => fresh[q.id]?.text));
     setCleared(null);
-    // An unconfirmed answer's Retry notice goes with it; a conflict's notice still applies.
-    if (undo.pending) setNotice(undoCancelledNote(decision.status));
+    if (undo.pending)
+      setNotice({
+        text: undoCancelledNote(decision.status),
+        variant: "default",
+      });
+    // Only an update leaves a decision open at a new revision; settling it is no lost draft.
+    else if (entered && decision.status === "open")
+      setNotice({ text: draftClearedNote, variant: "default" });
+    // An unconfirmed command's Retry notice goes with it; a conflict's notice still applies.
     else if (unconfirmed) setNotice(null);
     setUnconfirmed(null);
   }
@@ -547,12 +567,16 @@ export function DecisionCard({
         error instanceof ClientError ? error.code : "command-outcome-unknown";
       if (code === "command-outcome-unknown") {
         setUnconfirmed(command);
-        setNotice(
-          "We couldn't confirm this was recorded. Retry sends the same choice and never records it twice.",
-        );
+        setNotice({
+          text: "We couldn't confirm this was recorded. Retry sends the same choice and never records it twice.",
+          variant: "warning",
+        });
       } else if (code !== "unauthenticated") {
         setUnconfirmed(null);
-        setNotice(refusalCopy[code] ?? "Not recorded. Try again.");
+        setNotice({
+          text: refusalCopy[code] ?? "Not recorded. Try again.",
+          variant: "destructive",
+        });
         if (code === "conflict") onSettled(decision, "conflict");
       }
     } finally {
@@ -831,12 +855,8 @@ export function DecisionCard({
   const notices = (
     <>
       {notice && (
-        <Alert
-          ref={noticeRef}
-          variant={unconfirmed ? "warning" : "destructive"}
-          role="alert"
-        >
-          {notice}
+        <Alert ref={noticeRef} variant={notice.variant} role="alert">
+          {notice.text}
         </Alert>
       )}
       {snooze.notice}

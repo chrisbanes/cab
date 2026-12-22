@@ -295,7 +295,8 @@ passes, and returns `{"apiVersion":1,"decision":{…},"timedOut":false|true}` as
 It replaces the content of an open decision this credential asked, so its card in Today changes
 in place instead of a second card appearing, and returns `{"apiVersion":1,"decision":{…}}` as
 JSON text. The thread, subject and source stay. A decision already answered, dismissed, withdrawn
-or expired is a `conflict` error result saying which: ask a new one with `cab_ask`. To undo an
+or expired is a `conflict` error result saying which: ask a new one with `cab_ask`. One whose
+source app the credential may no longer name is `source-not-allowed`. To undo an
 update, send another with the earlier content. A decision this credential did not ask is a
 `not-found` error result. When the outcome is unknown, the error ends `retry with commandId ID`,
 as for `cab_ask`. See [updating](ask.md#updating) for alerts and answers in progress.

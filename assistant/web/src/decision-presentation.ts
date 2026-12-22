@@ -54,6 +54,10 @@ export function undoCancelledNote(status: AssistantDecision["status"]): string {
     : "This decision is no longer open, so your choice was cancelled and nothing was sent.";
 }
 
+/** Why an open card's typed or chosen answer went with no Undo window running. */
+export const draftClearedNote =
+  "This decision was updated, so what you entered was cleared and nothing was recorded. Check it and answer again.";
+
 /** How many decisions are open: "1 decision", "4 decisions". */
 export function decisionCount(count: number): string {
   return count === 1 ? "1 decision" : `${count} decisions`;

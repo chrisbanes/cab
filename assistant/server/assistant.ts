@@ -1789,16 +1789,7 @@ export class Assistant {
       () => {
         if (!excluded) throw new ApiError(503, "unavailable");
         // Read after a replay returns, so apps narrowed since never refuse a recorded ask's replay.
-        const app = request.source?.app;
-        if (
-          app &&
-          !new CredentialStore(this.db).apps(credentialId).includes(app)
-        )
-          throw new ApiError(
-            403,
-            "source-not-allowed",
-            `This credential may not name ${app} as a source. Let it name ${app} in cab's Settings › Connected agents.`,
-          );
+        this.assertSourceAllowed(credentialId, request.source);
         if (
           !intact(
             [
@@ -1989,6 +1980,22 @@ export class Assistant {
     return this.disposed(decisionId, access);
   }
 
+  /** Refuses a source whose app credential `credentialId` may not name, saying how to allow it. */
+  private assertSourceAllowed(
+    credentialId: string,
+    source: OutsideSource | undefined,
+  ): void {
+    if (
+      source &&
+      !new CredentialStore(this.db).apps(credentialId).includes(source.app)
+    )
+      throw new ApiError(
+        403,
+        "source-not-allowed",
+        `This credential may not name ${source.app} as a source. Let it name ${source.app} in cab's Settings › Connected agents.`,
+      );
+  }
+
   /**
    * The credential `credentialId` replaces the content of an open decision it asked from outside
    * cab, under the ask's own rules and secret check. The decision keeps its id, thread, subject,
@@ -2029,6 +2036,8 @@ export class Assistant {
             `This decision ${status === "withdrawn" && row.cancelledAt === null && lapsed(row, now) ? "has expired" : `was ${status}`}, so it can't be updated. Ask a new decision instead.`,
           );
         if (!excluded) throw new ApiError(503, "unavailable");
+        // The card keeps its source, so its app must still be one the credential may name.
+        this.assertSourceAllowed(credentialId, storedSource(row));
         const { deadline, preparationMinutes, expiresAt } = request;
         if (
           !intact(question.strings, excluded) ||
@@ -2351,13 +2360,8 @@ export class Assistant {
     row: QuestionRow,
     excluded: readonly string[] | undefined,
   ): AssistantDecision["source"] {
-    if (row.outsideSource === null) return undefined;
-    let source: OutsideSource;
-    try {
-      source = outsideSourceSchema.parse(JSON.parse(row.outsideSource));
-    } catch {
-      return undefined;
-    }
+    const source = storedSource(row);
+    if (!source) return undefined;
     const shown = shownSource(source, this.options.t3WebUrl?.());
     // The links too: the T3 one holds the configured origin.
     return intact(
@@ -2369,6 +2373,16 @@ export class Assistant {
     )
       ? shown
       : undefined;
+  }
+}
+
+/** The source an outside asker named; undefined without one, or when it is unreadable. */
+function storedSource(row: QuestionRow): OutsideSource | undefined {
+  if (row.outsideSource === null) return undefined;
+  try {
+    return outsideSourceSchema.parse(JSON.parse(row.outsideSource));
+  } catch {
+    return undefined;
   }
 }
 

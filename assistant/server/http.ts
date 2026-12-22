@@ -1023,7 +1023,7 @@ export class AssistantHttp {
     return DECISION.exec(path)?.[2] === "answer"
       ? ANSWER_JSON_BYTES
       : // A form may take the whole question payload limit.
-        path === DECISIONS
+        path === DECISIONS || OUTSIDE_UPDATE.test(path)
         ? questionPayloadLimit + MAX_JSON_BYTES
         : MAX_JSON_BYTES;
   }
