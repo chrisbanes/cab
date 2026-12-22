@@ -152,9 +152,12 @@ cookie. It always accepts `http://127.0.0.1:PORT` and
 `http://localhost:PORT`; `--origin`, given once per address, adds an address browsers use
 when it is reached through a proxy, as an `https:` origin with no path. A request's `Host`
 picks its origin, so two origins with the same host, such as `https://localhost:8788`
-beside the loopback one, are refused at start. Each origin has its own sign-in session: a
-session cookie from one works through no other. A `Host` or `Origin` that is neither loopback nor listed is
-refused.
+beside the loopback one, are refused at start. A proxy that sends cab a loopback `Host`
+(`127.0.0.1:PORT` or `localhost:PORT`) can name the public one in `X-Forwarded-Host`: with
+exactly one value equal to the host of a listed origin, the request is served as that
+origin. Otherwise the header has no effect, and no other forwarding header is read. Each
+origin has its own sign-in session: a session cookie from one works through no other. A
+`Host` or `Origin` that is neither loopback nor listed is refused.
 
 Live evidence runs, and only those, set `agent.model` to `claude-haiku-5-5` unless the
 evidence is about model behaviour, and start `serve` with
