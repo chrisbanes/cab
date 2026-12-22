@@ -60,6 +60,8 @@ supervisor, or as a `systemd --user` service
 4. **Password.** A masked prompt, entered twice. When stdin is not a terminal, init reads
    the password from stdin, as `password` does; empty stdin keeps an existing password and
    fails when there is none. A password change takes effect when a running service restarts.
+   When no password was set as init started and another setup sets one before init writes
+   its own, init exits 1, leaving `config.json` and that password unchanged.
 5. **Phone access.** Web Push on a phone needs HTTPS. `--origin` may be given more than
    once; init passes every one to `serve` and the service, and shows the first `https`
    one as the phone address. `http://127.0.0.1:PORT` and `http://localhost:PORT` are always

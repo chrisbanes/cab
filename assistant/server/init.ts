@@ -409,6 +409,11 @@ async function init(
   const authFile = join(dataDir, "auth.json");
   const platform = options.platform ?? process.platform;
   let failed = false;
+  // Checked first, so a setup that sets a first password meanwhile makes this one fail.
+  const hasAuth = await stat(authFile).then(
+    () => true,
+    () => false,
+  );
 
   // Decide everything that can stop init before writing anything.
   const current = await readConfig(configFile);
@@ -535,10 +540,6 @@ async function init(
   };
   configSchema.parse(withChanges(current.config));
 
-  const hasAuth = await stat(authFile).then(
-    () => true,
-    () => false,
-  );
   let password: string | undefined;
   if (prompter) {
     if (
@@ -561,6 +562,16 @@ async function init(
     return fail(
       `${fresh.problem}\nFix it, then run init again; it was not changed.`,
     );
+  if (password) {
+    // A first password is created exclusively, so a racing setup's password survives, and
+    // the password goes first so losing that race changes nothing.
+    await PasswordAuth.initialize(authFile, password, { replace: hasAuth });
+    out(
+      hasAuth
+        ? "Changed the sign-in password; restart a running service to apply it."
+        : "Set the sign-in password.",
+    );
+  } else out("Kept the existing sign-in password.");
   const config = withChanges(fresh.config);
   const writtenZone = configSchema.parse(config).attention?.checkIns?.timeZone;
   if (JSON.stringify(config) === JSON.stringify(fresh.config) && fresh.exists)
@@ -577,15 +588,6 @@ async function init(
     );
   else if (weekdays === null && existingCheckIns)
     out("Removed check-ins; cab uses the check interval.");
-  if (password) {
-    // A first password is created exclusively, so a racing setup's password survives.
-    await PasswordAuth.initialize(authFile, password, { replace: hasAuth });
-    out(
-      hasAuth
-        ? "Changed the sign-in password; restart a running service to apply it."
-        : "Set the sign-in password.",
-    );
-  } else out("Kept the existing sign-in password.");
 
   // The job `cab-assistant service install` wrote; install refuses to run over it. An
   // unreadable one leaves the sign-in address unknown.

@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import {
   chmod,
+  copyFile,
   mkdir,
   mkdtemp,
   readdir,
@@ -273,6 +274,10 @@ async function readingStdin(t: TestContext, args: string[], path = "") {
     async finish(input: string) {
       child.stdin.end(input);
       const [code] = (await once(child, "close")) as [number];
+      assert.ok(
+        !`${stdout}${stderr}`.includes(input),
+        "the password is output",
+      );
       return { code, stdout, stderr };
     },
   };
@@ -303,14 +308,32 @@ test("password sets a first password, then changes it in place", async (t) => {
   assert.deepEqual(await authFiles(dir), ["auth.json"]);
 });
 
-test("a first password fails, leaving the other's, when another setup sets one meanwhile", async (t) => {
-  const path = await fakes(t, { claude: "in" });
-  for (const args of [["password"], ["init"]]) {
-    const dir = await temp(t);
-    const command = await readingStdin(t, [...args, "--data-dir", dir], path);
-    await PasswordAuth.initialize(join(dir, "auth.json"), "other setup's");
-    const result = await command.finish(password);
-    assert.notEqual(result.code, 0, `${args[0]}: ${result.stdout}`);
+test("a first password fails and changes nothing when another setup sets one meanwhile", async (t) => {
+  const other = join(await temp(t), "auth.json");
+  await PasswordAuth.initialize(other, "other setup's");
+  const passwordDir = await temp(t);
+  const command = await readingStdin(t, [
+    "password",
+    "--data-dir",
+    passwordDir,
+  ]);
+  await copyFile(other, join(passwordDir, "auth.json"));
+  const set = await command.finish(password);
+  assert.notEqual(set.code, 0, set.stdout);
+
+  // init checks before its sign-in probes: the other password appears during one.
+  const initDir = await temp(t);
+  const bin = await temp(t, "cab-init-bin-");
+  await writeFile(
+    join(bin, "claude"),
+    `#!/bin/sh\n/bin/cp ${JSON.stringify(other)} ${JSON.stringify(join(initDir, "auth.json"))}\necho '{"loggedIn": true}'\n`,
+  );
+  await chmod(join(bin, "claude"), 0o755);
+  const initialized = await init(t, { path: bin, dataDir: initDir });
+  assert.notEqual(initialized.code, 0, initialized.stdout);
+  assert.ok(!(await exists(join(initDir, "config.json"))));
+
+  for (const dir of [passwordDir, initDir]) {
     assert.ok(await accepts(dir, "other setup's"));
     assert.ok(!(await accepts(dir, password)));
     assert.deepEqual(await authFiles(dir), ["auth.json"]);
