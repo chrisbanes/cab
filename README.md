@@ -82,9 +82,10 @@ other developers, after a two-week own-use pilot
 - **Auto-clear.** The asking credential can withdraw an open decision, and a decision
   with `expiresAt` is withdrawn unanswered at that time. Either way it leaves Today, and
   open pages update from the service's change stream.
-- **Today and quick actions.** Each decision is answered, dismissed, or snoozed on its
-  own, with its deadline and any evidence the agent attached. An open decision keeps its
-  actions in a bar pinned while you scroll its evidence. A decision with one recommended
+- **Today and quick actions.** Each decision is a compact card, answered, dismissed, or
+  snoozed on its own: who asked, its deadline and up to four facts show collapsed, and
+  the card opens in place, one at a time, for the rest of the evidence and its options.
+  An open card keeps its actions at its end while you scroll its evidence. A decision with one recommended
   option is answered with it by one key (Enter, or its labelled button), and a
   single-choice decision by key 1 to 9 for that option, each after a 5-second Undo; custom
   text sits behind "Answer in your own words". Decisions from one thread group under its

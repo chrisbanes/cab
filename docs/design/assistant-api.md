@@ -205,8 +205,8 @@ run gave, newest first, each entry carrying that reply's live `nextSteps` when i
 every thread a listed or snoozed decision belongs to onto its title as that thread's own read
 shows it, redacted the same way, or null when it cannot be shown.
 Reading creates no decision. All derive from the same stored threads and questions as
-`GET /threads/{threadId}`. The web app's Today offers Peek thread on each decision card, and
-`P` on a focused card (never while typing in a field): it reads that thread with
+`GET /threads/{threadId}`. The web app's Today offers Peek thread in each opened decision card, and
+`P` on a focused card, open or not (never while typing in a field): it reads that thread with
 `GET /threads/{threadId}` only when opened and shows its latest 20 messages and decisions,
 read only, with a link to the full thread, in a side drawer on screens wider than 720px and
 under the card on narrower ones. Escape first cancels an answer's undo window, then closes the

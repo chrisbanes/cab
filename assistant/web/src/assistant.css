@@ -950,3 +950,153 @@
   }
 }
 /* End Settings. */
+
+/* Today cards (design/DESIGN.md "Today cards"): one column of cards at most 352px wide, each with cab's frame row, the agent's body and the action row, collapsed until opened. */
+.today {
+  --today-card-width: 352px;
+}
+
+.decision[data-today] {
+  max-width: var(--today-card-width);
+  gap: var(--space-8);
+  padding: var(--space-12) 14px;
+}
+
+/* An open card is about one phone screen at most, and never taller than the viewport; longer content scrolls within it. */
+.decision[data-expanded] {
+  max-height: min(640px, 100dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* The action row is the card's last part, after a hairline, and stays at its end while it scrolls. */
+.decision[data-today] > .decision-actions {
+  top: auto;
+  bottom: 0;
+  order: 0;
+  border-top: 1px solid var(--line);
+}
+
+.decision-frame {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  min-height: 20px;
+  margin: 0;
+  white-space: nowrap;
+}
+
+.decision-asker {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.decision-asked {
+  color: var(--fg-3);
+  font: 11px / 20px var(--font-mono);
+}
+
+.decision-chip {
+  margin-inline-start: auto;
+}
+
+/* The asker's avatar: initials on one of nine hues from its name, legible in both themes. */
+.decision-avatar {
+  --avatar-hue: 0;
+  --avatar-chroma: 0.1;
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: light-dark(
+    oklch(0.92 calc(var(--avatar-chroma) * 0.5) var(--avatar-hue)),
+    oklch(0.36 calc(var(--avatar-chroma) * 0.7) var(--avatar-hue))
+  );
+  color: light-dark(
+    oklch(0.4 var(--avatar-chroma) var(--avatar-hue)),
+    oklch(0.93 calc(var(--avatar-chroma) * 0.4) var(--avatar-hue))
+  );
+  font-size: 9px;
+  font-weight: var(--weight-semibold);
+  line-height: 1;
+}
+
+/* Gray, red, orange, amber, green, teal, blue, violet, pink. */
+.decision-avatar[data-hue="0"] {
+  --avatar-chroma: 0;
+}
+.decision-avatar[data-hue="1"] {
+  --avatar-hue: 25;
+}
+.decision-avatar[data-hue="2"] {
+  --avatar-hue: 55;
+}
+.decision-avatar[data-hue="3"] {
+  --avatar-hue: 85;
+}
+.decision-avatar[data-hue="4"] {
+  --avatar-hue: 145;
+}
+.decision-avatar[data-hue="5"] {
+  --avatar-hue: 190;
+}
+.decision-avatar[data-hue="6"] {
+  --avatar-hue: 250;
+}
+.decision-avatar[data-hue="7"] {
+  --avatar-hue: 295;
+}
+.decision-avatar[data-hue="8"] {
+  --avatar-hue: 350;
+}
+
+/* The title is the card's disclosure: 14/500, two lines while collapsed. */
+.decision-title {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+  font-weight: var(--weight-medium);
+  line-height: var(--leading-1-25);
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.decision-title:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.decision-title[aria-expanded="false"] {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+}
+
+.decision-context {
+  margin: 0;
+  color: var(--fg-2);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.decision[data-today]:not([data-expanded]) .decision-context {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.decision-details:not([hidden]) {
+  display: grid;
+  gap: var(--space-8);
+}

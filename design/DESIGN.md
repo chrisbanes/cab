@@ -271,8 +271,7 @@ fixed application dimensions.
   thread's title in semibold, a muted decision count and an Open thread link), set off by a
   2px line at the inline start. A thread with one decision shows its card alone. A group
   that drops to one decision unwraps without moving focus or remounting the card.
-- **Today cards:** the card Today is being built to; until it ships, the web app's current
-  decision card differs. Each Today decision is one card, at most 352px wide
+- **Today cards:** Each Today decision is one card, at most 352px wide
   (`--today-card-width`) and narrower when less space is available, on the phone, in a
   menu-bar popover and in Today on desktop, which shows a single column of cards. The card
   has 8px radius, a 1px `--line` border on `--surface`, 12px block and 14px inline padding,
