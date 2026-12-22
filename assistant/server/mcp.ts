@@ -11,6 +11,7 @@ import {
   type OutsideConnection,
   outsideAsk,
   readNextCheckIn,
+  updateDecision,
   waitForDecision,
   withdrawDecision,
 } from "./outside-client.js";
@@ -24,6 +25,54 @@ const text = (value: string, isError = false) => ({
   content: [{ type: "text" as const, text: value }],
   ...(isError ? { isError } : {}),
 });
+
+/** What a decision asks, as `cab_ask` and `cab_update` take it. */
+const contentFields = {
+  question: z
+    .string()
+    .describe("The headline: one line, at most 120 characters, no identifiers"),
+  context: z
+    .string()
+    .optional()
+    .describe("The detail the operator needs to decide"),
+  options: z
+    .array(
+      z.object({
+        label: z.string().describe("A short label, at most 80 characters"),
+        effect: z.string().describe("What choosing this option causes"),
+      }),
+    )
+    .optional()
+    .describe("Choices; without them the operator answers in free text"),
+  recommended: z
+    .string()
+    .optional()
+    .describe("The label of the option you recommend"),
+  deadline: z
+    .string()
+    .optional()
+    .describe("When the decision is due: ISO 8601 with a UTC offset"),
+  preparationMinutes: z
+    .number()
+    .int()
+    .optional()
+    .describe(
+      "How long before the deadline the operator needs to act (0 to 10080)",
+    ),
+  expiresAt: z
+    .string()
+    .optional()
+    .describe(
+      "When the decision stops mattering: ISO 8601 with a UTC offset, later than now and no earlier than deadline. From then it reads withdrawn",
+    ),
+  evidence: evidenceSchema
+    .optional()
+    .describe(
+      "What you checked before asking, at most 8 items shown with the decision: " +
+        '{kind:"fact",label,value,status?:ok|warn|fail,checkedAt?} or {kind:"source",label,url?,quote?}. ' +
+        "Display text only; cab fetches nothing. Never put secrets in it.",
+    ),
+};
 
 /**
  * What the server tells every client about using cab, from the cab skill: its description is
@@ -41,9 +90,9 @@ export async function mcpInstructions(): Promise<string> {
 }
 
 /**
- * `cab-assistant mcp`: serves `cab_ask`, `cab_wait`, `cab_withdraw`, `cab_list_open` and `cab_next_check_in` over stdio until stdin closes. Only
- * the protocol goes to stdout. Tool results carry `OutsideClientError` messages, which never
- * quote the credential.
+ * `cab-assistant mcp`: serves `cab_ask`, `cab_wait`, `cab_update`, `cab_withdraw`, `cab_list_open` and
+ * `cab_next_check_in` over stdio until stdin closes. Only the protocol goes to stdout. Tool
+ * results carry `OutsideClientError` messages, which never quote the credential.
  */
 export async function serveMcp(
   connection: OutsideConnection,
@@ -73,47 +122,7 @@ export async function serveMcp(
         "The question is the headline: one line of at most 120 characters, with no identifiers " +
         "such as UUIDs or SHAs. Put the detail in context.",
       inputSchema: {
-        question: z
-          .string()
-          .describe(
-            "The headline: one line, at most 120 characters, no identifiers",
-          ),
-        context: z
-          .string()
-          .optional()
-          .describe("The detail the operator needs to decide"),
-        options: z
-          .array(
-            z.object({
-              label: z
-                .string()
-                .describe("A short label, at most 80 characters"),
-              effect: z.string().describe("What choosing this option causes"),
-            }),
-          )
-          .optional()
-          .describe("Choices; without them the operator answers in free text"),
-        recommended: z
-          .string()
-          .optional()
-          .describe("The label of the option you recommend"),
-        deadline: z
-          .string()
-          .optional()
-          .describe("When the decision is due: ISO 8601 with a UTC offset"),
-        preparationMinutes: z
-          .number()
-          .int()
-          .optional()
-          .describe(
-            "How long before the deadline the operator needs to act (0 to 10080)",
-          ),
-        expiresAt: z
-          .string()
-          .optional()
-          .describe(
-            "When the decision stops mattering: ISO 8601 with a UTC offset, later than now and no earlier than deadline. From then it reads withdrawn",
-          ),
+        ...contentFields,
         subject: z
           .string()
           .optional()
@@ -129,13 +138,6 @@ export async function serveMcp(
           .optional()
           .describe(
             "A UUID keying the request; resend the same one, with the same fields, to retry it",
-          ),
-        evidence: evidenceSchema
-          .optional()
-          .describe(
-            "What you checked before asking, at most 8 items shown with the decision: " +
-              '{kind:"fact",label,value,status?:ok|warn|fail,checkedAt?} or {kind:"source",label,url?,quote?}. ' +
-              "Display text only; cab fetches nothing. Never put secrets in it.",
           ),
         source: outsideSourceAsSentSchema
           .optional()
@@ -216,6 +218,51 @@ export async function serveMcp(
   );
 
   server.registerTool(
+    "cab_update",
+    {
+      description:
+        "Update a decision cab_ask asked that is still open, when what you asked has changed: its card in the " +
+        "operator's Today shows the new content in place, instead of a second card. Send the whole question again: " +
+        "these fields replace the old ones, and one you leave out is cleared, deadline and expiresAt included. The " +
+        "thread, subject and source stay. Returns {apiVersion, decision} as JSON. A decision already answered, " +
+        "dismissed, withdrawn or expired is refused: ask a new one with cab_ask.",
+      inputSchema: {
+        decisionId: z.string().describe("decision.id from cab_ask"),
+        ...contentFields,
+        commandId: z
+          .string()
+          .optional()
+          .describe(
+            "A UUID keying the request; resend the same one, with the same fields, to retry it",
+          ),
+      },
+    },
+    async ({ decisionId, ...args }, { signal }) => {
+      const request = outsideAsk(args);
+      if (typeof request === "string") return text(request, true);
+      try {
+        const decision = await updateDecision(
+          outside(signal),
+          decisionId,
+          request,
+        );
+        return text(
+          JSON.stringify({ apiVersion: assistantApiVersion, decision }),
+        );
+      } catch (error) {
+        if (!(error instanceof OutsideClientError)) throw error;
+        const unknown = error.status === undefined || error.status >= 500;
+        return text(
+          unknown
+            ? `${error.message}; retry with commandId ${request.commandId}`
+            : error.message,
+          true,
+        );
+      }
+    },
+  );
+
+  server.registerTool(
     "cab_withdraw",
     {
       description:
@@ -265,7 +312,7 @@ export async function serveMcp(
     {
       description:
         "List the decisions this server's credential asked that are still open (snoozed ones included), " +
-        "newest first, for example after a restart to find ones to wait on or withdraw. Returns " +
+        "newest first, for example after a restart to find ones to wait on, update or withdraw. Returns " +
         "{apiVersion, decisions, hasMore} as JSON; hasMore is true when more matched than limit.",
       inputSchema: {
         subject: z

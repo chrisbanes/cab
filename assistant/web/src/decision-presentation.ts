@@ -47,6 +47,13 @@ export function settledAnnouncement(
       : null;
 }
 
+/** Why a card's Undo window ended by itself: the decision it acted on changed, or is now settled. */
+export function undoCancelledNote(status: AssistantDecision["status"]): string {
+  return status === "open"
+    ? "This decision was updated, so your choice was cancelled and nothing was sent. Check it and choose again."
+    : "This decision is no longer open, so your choice was cancelled and nothing was sent.";
+}
+
 /** How many decisions are open: "1 decision", "4 decisions". */
 export function decisionCount(count: number): string {
   return count === 1 ? "1 decision" : `${count} decisions`;
@@ -178,10 +185,13 @@ export function sourceLink(
  * The frame row of a Today card: who asked (the credential, or cab for its own), the avatar's
  * initials and hue (0 to 8, from the name), the link to the source, or
  * "no link here" when an outside decision has nothing to open on this device, and when it was
- * asked, as `closureNote` words times.
+ * asked, or "Updated" and when its asker last updated it, as `closureNote` words times.
  */
 export function cardFrame(
-  decision: Pick<AssistantDecision, "outside" | "source" | "createdAt">,
+  decision: Pick<
+    AssistantDecision,
+    "outside" | "source" | "createdAt" | "updatedAt"
+  >,
   ios: boolean,
   now: number,
   locales?: Intl.LocalesArgument,
@@ -207,7 +217,10 @@ export function cardFrame(
     hue: [...name].reduce((sum, c) => sum + c.codePointAt(0)!, 0) % 9,
     link: source?.href ? { href: source.href, newTab: source.newTab } : null,
     note: decision.outside && !source?.href ? "no link here" : null,
-    asked: shortTime(decision.createdAt, now, locales),
+    asked:
+      decision.updatedAt === undefined
+        ? shortTime(decision.createdAt, now, locales)
+        : `Updated ${shortTime(decision.updatedAt, now, locales)}`,
   };
 }
 

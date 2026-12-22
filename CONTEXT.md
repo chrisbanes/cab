@@ -69,7 +69,9 @@ _Frozen_: removed by default after [#1982](https://github.com/chrisbanes/cab/iss
 **Outside decision**:
 A **Decision** an agent cab does not run asked with a bearer credential
 ([ADR-1044](docs/adr/1044-outside-decisions.md)). The agent reads it back by id until it
-is settled. The asker can withdraw it, and it leaves **Today** when it expires. Once it is
+is settled. While it is open the asker can update it in place, by its id, or withdraw it, and
+it leaves **Today** when it expires. An update replaces what it asks and keeps its **Thread** and
+**Source**; a settled one is never updated, so the asker asks a new one. Once it is
 answered, dismissed or expires, cab delivers the outcome back through the **Source**'s reply
 route from a durable queue, as a **Reply**.
 
@@ -82,7 +84,7 @@ machine, or a web source with a webhook, can be sent a **Reply**; GitHub is open
 The outcome of an **Outside decision** that cab sends back to its **Source**: answered,
 dismissed or expired, in cab's fixed frame quoting the headline, the chosen options and the
 operator's text. Owed in the same commit as the settlement, retried for a day, and returned
-to **Today** when it fails. Never sent on a snooze or the asker's own withdrawal.
+to **Today** when it fails. Never sent on a snooze or the asker's own update or withdrawal.
 _Avoid_: Callback, notification
 
 **Delivery policy**:

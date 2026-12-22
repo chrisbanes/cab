@@ -48,6 +48,7 @@ import {
   snoozeChoices,
   statusLabel,
   statusLabels,
+  undoCancelledNote,
   watchNote,
   webLink,
 } from "./decision-presentation.js";
@@ -496,12 +497,13 @@ export function DecisionCard({
     setOwnWords(customQuestions.some(({ q }) => fresh[q.id]?.text));
     setCleared(null);
     // An unconfirmed answer's Retry notice goes with it; a conflict's notice still applies.
-    if (unconfirmed) setNotice(null);
+    if (undo.pending) setNotice(undoCancelledNote(decision.status));
+    else if (unconfirmed) setNotice(null);
     setUnconfirmed(null);
   }
-  // An update ends the undo window, as a remount did: nothing is sent meanwhile.
+  // An update ends the undo window, before its timer can run again: nothing is sent meanwhile.
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs for each new revision.
-  useEffect(() => undo.cancel, [decision.revision, undo.cancel]);
+  useLayoutEffect(() => undo.cancel, [decision.revision, undo.cancel]);
   const headingId = `decision-${decision.id}-question`;
   const formId = `decision-${decision.id}-form`;
   const open = decision.status === "open";
@@ -579,6 +581,7 @@ export function DecisionCard({
   const within = (text: string, commit: () => void) => {
     // The row's buttons give way to the notice; keep focus on the card rather than lose it.
     card.current?.focus();
+    setNotice(null);
     setUndoing(text);
     undo.start(commit);
   };
@@ -1123,7 +1126,7 @@ export function DecisionCard({
 
 /**
  * Today's frame row: the asker's avatar and name, linked to the source or "no link here", when
- * it was asked, and the one state chip.
+ * it was asked or last updated, and the one state chip.
  */
 function CardFrame({
   decision,
@@ -1157,7 +1160,9 @@ function CardFrame({
       )}
       <time
         className="decision-asked"
-        dateTime={new Date(decision.createdAt).toISOString()}
+        dateTime={new Date(
+          decision.updatedAt ?? decision.createdAt,
+        ).toISOString()}
       >
         {frame.asked}
       </time>

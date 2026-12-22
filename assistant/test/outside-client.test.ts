@@ -10,6 +10,7 @@ import {
   listDecisions,
   OutsideClientError,
   readDecision,
+  updateDecision,
   waitForDecision,
   withdrawDecision,
 } from "../server/outside-client.js";
@@ -138,35 +139,50 @@ test("a reply that is not JSON is not retried", async (t) => {
   assert.equal(failed.retryable, false);
 });
 
+/** A stand-in that answers every request with `decision`, and the last request it saw. */
+async function recording(t: TestContext, decision: unknown) {
+  const seen: { last?: { method?: string; url?: string; body: string } } = {};
+  const connection = await stub(t, (request, response) => {
+    let body = "";
+    request.on("data", (chunk) => (body += chunk));
+    request.on("end", () => {
+      seen.last = { method: request.method!, url: request.url!, body };
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ apiVersion: 1, decision }));
+    });
+  });
+  return { connection, seen };
+}
+
+test("updating posts the whole question to the decision's update route", async (t) => {
+  const updated = { ...answered, updatedAt: Date.now() };
+  const { connection, seen } = await recording(t, updated);
+  const body = { commandId: randomUUID(), question: "Ship it now?" };
+  assert.deepEqual(
+    await updateDecision(connection, answered.id, body),
+    updated,
+  );
+  assert.deepEqual(seen.last, {
+    method: "POST",
+    url: `/api/assistant/v1/decisions/${answered.id}/update`,
+    body: JSON.stringify(body),
+  });
+});
+
 test("withdrawing posts the command id and reason to the decision's withdraw route", async (t) => {
   const withdrawn = {
     ...answered,
     status: "withdrawn",
     withdrawReason: "Done",
   };
-  let seen: {
-    method?: string | undefined;
-    url?: string | undefined;
-    body: string;
-  } = {
-    body: "",
-  };
-  const connection = await stub(t, (request, response) => {
-    let body = "";
-    request.on("data", (chunk) => (body += chunk));
-    request.on("end", () => {
-      seen = { method: request.method, url: request.url, body };
-      response.writeHead(200, { "content-type": "application/json" });
-      response.end(JSON.stringify({ apiVersion: 1, decision: withdrawn }));
-    });
-  });
+  const { connection, seen } = await recording(t, withdrawn);
   const commandId = randomUUID();
   const decision = await withdrawDecision(connection, answered.id, {
     commandId,
     reason: "Done",
   });
   assert.deepEqual(decision, withdrawn);
-  assert.deepEqual(seen, {
+  assert.deepEqual(seen.last, {
     method: "POST",
     url: `/api/assistant/v1/decisions/${answered.id}/withdraw`,
     body: JSON.stringify({ commandId, reason: "Done" }),

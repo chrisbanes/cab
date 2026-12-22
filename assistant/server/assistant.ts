@@ -22,6 +22,7 @@ import {
   assistantDecisionResponseSchema,
   assistantInboxResponseSchema,
   assistantOutsideDecisionCreateSchema,
+  assistantOutsideDecisionUpdateSchema,
   assistantOutsideDecisionWithdrawSchema,
   assistantPinResponseSchema,
   assistantPinSchema,
@@ -65,6 +66,7 @@ import { enqueueReply, storedReply } from "./replies.js";
 import { createdByRun } from "./origins.js";
 import {
   insertOutsideDecision,
+  updateOutsideDecision,
   outsideQuestion,
   outsideThread,
   shownSource,
@@ -144,6 +146,8 @@ interface QuestionRow {
   answers: string | null;
   revision: number;
   createdAt: number;
+  /** When its outside asker last updated it in place; null until it does. */
+  updatedAt: number | null;
   answeredAt: number | null;
   dismissedAt: number | null;
   cancelledAt: number | null;
@@ -171,7 +175,7 @@ interface QuestionRow {
 }
 
 const questionSelect = `SELECT q.id, t.threadId, q.taskId, t.state AS taskState, q.kind, q.prompt,
-    q.form, q.request, q.withheld, q.status, q.answers, q.revision, q.createdAt, q.answeredAt,
+    q.form, q.request, q.withheld, q.status, q.answers, q.revision, q.createdAt, q.updatedAt, q.answeredAt,
     q.dismissedAt, q.cancelledAt, q.snoozedUntil, th.snoozedUntil AS threadSnoozedUntil,
     q.deadline, q.preparationMs, q.expiresAt, ts.stoppedAt, q.withdrawReason, q.evidence, ot.credentialId AS outsideCredentialId, cr.name AS outsideName, ot.source AS outsideSource,
     rp.outcome AS replyOutcome, rp.status AS replyStatus, rp.failure AS replyFailure
@@ -1865,6 +1869,12 @@ export class Assistant {
     credentialId: string,
     access: AssistantAccess,
   ): Promise<AssistantDecisionResponse> {
+    this.assertAskedBy(decisionId, credentialId);
+    return this.shownDecision(decisionId, access);
+  }
+
+  /** Any decision the credential did not ask from outside cab, or none, is the same not-found. */
+  private assertAskedBy(decisionId: string, credentialId: string): void {
     if (
       !this.db
         .prepare(
@@ -1873,7 +1883,6 @@ export class Assistant {
         .get(decisionId, credentialId)
     )
       throw new ApiError(404, "not-found");
-    return this.shownDecision(decisionId, access);
   }
 
   /**
@@ -1941,13 +1950,7 @@ export class Assistant {
     authorized: () => void,
   ): Promise<AssistantDecisionResponse> {
     const request = assistantOutsideDecisionWithdrawSchema.parse(input);
-    const owned = () =>
-      this.db
-        .prepare(
-          "SELECT 1 FROM questions q JOIN outside_tasks o ON o.taskId = q.taskId WHERE q.id = ? AND o.credentialId = ?",
-        )
-        .get(decisionId, credentialId);
-    if (!owned()) throw new ApiError(404, "not-found");
+    this.assertAskedBy(decisionId, credentialId);
     const excluded =
       request.reason === undefined
         ? undefined
@@ -1959,7 +1962,7 @@ export class Assistant {
       { action: "outside-withdraw", credentialId, decisionId, request },
       authorized,
       () => {
-        if (!owned()) throw new ApiError(404, "not-found");
+        this.assertAskedBy(decisionId, credentialId);
         if (request.reason !== undefined) {
           if (!excluded) throw new ApiError(503, "unavailable");
           if (!intact([request.reason], excluded))
@@ -1979,6 +1982,71 @@ export class Assistant {
             "UPDATE tasks SET state = 'done' WHERE id = ? AND state = 'open'",
           )
           .run(row.taskId);
+        return {};
+      },
+    );
+    if (applied) this.options.attentionChanged?.();
+    return this.disposed(decisionId, access);
+  }
+
+  /**
+   * The credential `credentialId` replaces the content of an open decision it asked from outside
+   * cab, under the ask's own rules and secret check. The decision keeps its id, thread, subject,
+   * source and snooze; a new revision refuses an answer to the old content, and no reply is owed.
+   * A settled or expired one is refused. Keyed by `commandId` like the outside ask; any decision
+   * the credential did not ask, or none, is the same not-found.
+   */
+  async updateFromOutside(
+    decisionId: string,
+    credentialId: string,
+    input: unknown,
+    access: AssistantAccess,
+    authorized: () => void,
+  ): Promise<AssistantDecisionResponse> {
+    const parsed = assistantOutsideDecisionUpdateSchema.safeParse(input);
+    if (!parsed.success)
+      throw new z.ZodError(refusalIssues(parsed.error.issues));
+    const request = parsed.data;
+    const question = outsideQuestion(request);
+    if (!question) throw new ApiError(400, "invalid-input");
+    this.assertAskedBy(decisionId, credentialId);
+    const excluded = await access.exclusions(this.located(decisionId).taskId);
+    const { applied } = receipted(
+      this.db,
+      this.now,
+      request.commandId,
+      { action: "outside-update", credentialId, decisionId, request },
+      authorized,
+      () => {
+        this.assertAskedBy(decisionId, credentialId);
+        const row = this.located(decisionId),
+          now = this.now(),
+          status = this.status(row, now);
+        if (status !== "open")
+          throw new ApiError(
+            409,
+            "conflict",
+            `This decision ${status === "withdrawn" && row.cancelledAt === null && lapsed(row, now) ? "has expired" : `was ${status}`}, so it can't be updated. Ask a new decision instead.`,
+          );
+        if (!excluded) throw new ApiError(503, "unavailable");
+        const { deadline, preparationMinutes, expiresAt } = request;
+        if (
+          !intact(question.strings, excluded) ||
+          expiryRefusal(
+            deadline === undefined ? null : Date.parse(deadline),
+            expiresAt === undefined ? null : Date.parse(expiresAt),
+            now,
+          )
+        )
+          throw new ApiError(400, "invalid-input");
+        updateOutsideDecision(this.db, {
+          decisionId,
+          question,
+          deadline,
+          preparationMinutes,
+          expiresAt,
+          now,
+        });
         return {};
       },
     );
@@ -2329,6 +2397,7 @@ function decision(
     answers: shown.form && shown.answers,
     evidence: shown.evidence,
     createdAt: row.createdAt,
+    ...(row.updatedAt === null ? {} : { updatedAt: row.updatedAt }),
     disposedAt:
       status === "answered"
         ? row.answeredAt

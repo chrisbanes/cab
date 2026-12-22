@@ -39,6 +39,40 @@ test("an outside decision's thread names who asked and offers no move", async (t
     .waitFor();
 });
 
+test("an update in the thread view ends the Undo window running on its decision, saying why", async (t, browser) => {
+  const { f, web, page } = await signedInPage(t, browser);
+  const { credential } = f.service.credentials.issue({
+    name: "Build bot",
+    scope: "read-write",
+  });
+  const { assistant } = f.service;
+  const { response } = await assistant.askFromOutside(
+    credential.id,
+    { commandId: randomUUID(), question: "Ship 4.2?" },
+    f.service.access(),
+    () => {},
+  );
+  const { id, threadId } = response.decision;
+  await page.goto(`${web.origin}/threads/${threadId}`);
+  const card = page.locator(`#decision-${id}`);
+  await card.getByRole("button", { name: "Dismiss" }).click();
+  const undoing = card.getByText("Dismissing…");
+  await undoing.waitFor();
+  await assistant.updateFromOutside(
+    id,
+    credential.id,
+    { commandId: randomUUID(), question: "Ship 4.3?" },
+    f.service.access(),
+    () => {},
+  );
+  await card
+    .getByRole("alert")
+    .getByText(/^This decision was updated, so your choice was cancelled/)
+    .waitFor();
+  await undoing.waitFor({ state: "detached" });
+  await card.getByRole("heading", { name: "Ship 4.3?" }).waitFor();
+});
+
 test("an outside decision's Today card names its asker, linked to the source it was asked from, or says there is no link", async (t, browser) => {
   const { f, web, page } = await signedInPage(t, browser);
   // A long name, so on a phone the frame must give way to its time and chip.

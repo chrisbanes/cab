@@ -74,6 +74,9 @@ const OUTSIDE_DECISION = new RegExp(
 const OUTSIDE_WITHDRAW = new RegExp(
   `^${assistantApiPrefix}/decisions/([^/]+)/withdraw$`,
 );
+const OUTSIDE_UPDATE = new RegExp(
+  `^${assistantApiPrefix}/decisions/([^/]+)/update$`,
+);
 const THREAD_COMMAND = new RegExp(
   `^${assistantApiPrefix}/threads/([^/]+)/(archive|restore|snooze)$`,
 );
@@ -576,7 +579,7 @@ export class AssistantHttp {
         : { method: "GET", kind: "read", path, bearerOnly: true };
     if (OUTSIDE_DECISION.test(path))
       return { method: "GET", kind: "read", path, bearerOnly: true };
-    if (OUTSIDE_WITHDRAW.test(path))
+    if (OUTSIDE_WITHDRAW.test(path) || OUTSIDE_UPDATE.test(path))
       return { method: "POST", kind: "command", path, bearerOnly: true };
     if (path === "/api/session")
       return { method: "GET", kind: "session", path };
@@ -721,7 +724,7 @@ export class AssistantHttp {
    * watch or cancels its occurrence; or makes a push endpoint active,
    * revokes it or reports whether it is active; or records a look; or acknowledges a failed reply;
    * or connects or disconnects a coding agent on this host;
-   * or asks or withdraws an outside decision for `credentialId`. `authorized` runs inside its write transaction. Returns the
+   * or asks, updates or withdraws an outside decision for `credentialId`. `authorized` runs inside its write transaction. Returns the
    * status and body.
    */
   private async command(
@@ -811,6 +814,18 @@ export class AssistantHttp {
         status: 200,
         body: await assistant.withdrawFromOutside(
           segment(outsideWithdraw[1]),
+          bearerId(credentialId),
+          body,
+          access,
+          authorized,
+        ),
+      };
+    const outsideUpdate = OUTSIDE_UPDATE.exec(path);
+    if (outsideUpdate)
+      return {
+        status: 200,
+        body: await assistant.updateFromOutside(
+          segment(outsideUpdate[1]),
           bearerId(credentialId),
           body,
           access,

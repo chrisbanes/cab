@@ -988,7 +988,7 @@
   scroll-margin-block: calc(7rem + env(safe-area-inset-bottom));
 }
 
-/* Within the card: the name and "no link here" give way, with an ellipsis, to the time and the chip. */
+/* Within the card: the name and "no link here" give way, with an ellipsis, to the time and the chip; then the time does. */
 .decision-frame {
   display: flex;
   align-items: center;
@@ -999,15 +999,20 @@
   white-space: nowrap;
 }
 
-.decision-asked,
 .decision-chip {
   flex: none;
 }
 
 .decision-asker,
-.decision-asker-note {
+.decision-asker-note,
+.decision-asked {
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.decision-asker,
+.decision-asker-note {
+  flex-shrink: 1000;
 }
 
 .decision-asked {

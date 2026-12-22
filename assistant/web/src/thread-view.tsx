@@ -790,7 +790,7 @@ export function ThreadView({
           <h2 id="thread-decisions">Decisions</h2>
           <ul className="decision-list">
             {thread.decisions.map((d) => (
-              <li key={`${d.id}:${d.revision}`} className="thread-decision">
+              <li key={d.id} className="thread-decision">
                 <p className="metadata muted">{taskLink(d.taskId)}</p>
                 <DecisionCard
                   decision={d}

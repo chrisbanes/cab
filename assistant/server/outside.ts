@@ -166,6 +166,38 @@ export function insertOutsideDecision(
   return decisionId;
 }
 
+/**
+ * Replaces an open outside decision's question, deadline and expiry in place, inside the caller's
+ * transaction. The new revision refuses an answer or dismissal of the old content.
+ */
+export function updateOutsideDecision(
+  db: Database,
+  input: {
+    decisionId: string;
+    question: OutsideQuestion;
+    deadline: string | undefined;
+    preparationMinutes: number | undefined;
+    expiresAt: string | undefined;
+    now: number;
+  },
+): void {
+  const { question } = input;
+  db.prepare(
+    `UPDATE questions SET kind = ?, prompt = ?, form = ?, evidence = ?, deadline = ?,
+      preparationMs = ?, expiresAt = ?, updatedAt = ?, revision = revision + 1 WHERE id = ?`,
+  ).run(
+    question.kind,
+    question.prompt,
+    question.form && JSON.stringify(question.form),
+    question.evidence.length ? JSON.stringify(question.evidence) : null,
+    input.deadline === undefined ? null : Date.parse(input.deadline),
+    (input.preparationMinutes ?? 0) * 60_000,
+    input.expiresAt === undefined ? null : Date.parse(input.expiresAt),
+    input.now,
+    input.decisionId,
+  );
+}
+
 /** A source's own strings, which the secret check covers like the question's. */
 export function sourceStrings(source: OutsideSource | undefined): string[] {
   if (!source) return [];

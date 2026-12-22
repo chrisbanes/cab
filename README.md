@@ -49,7 +49,7 @@ other developers, after a two-week own-use pilot
   decision with a `read-write` bearer credential. The decision shows in Today named by its
   credential. Scripts use [`cab-assistant ask`](docs/ask.md); Claude Code, Codex and other
   MCP clients use the [`cab-assistant mcp`](docs/mcp.md) server's `cab_ask`, `cab_wait`,
-  `cab_withdraw`, `cab_list_open` and `cab_next_check_in` tools; both call the
+  `cab_update`, `cab_withdraw`, `cab_list_open` and `cab_next_check_in` tools; both call the
   `/api/assistant/v1/decisions` routes and can attach evidence.
 - **End the turn after asking
   ([#2229](https://github.com/chrisbanes/cab/issues/2229)).** `cab_ask` and the
@@ -79,6 +79,11 @@ other developers, after a two-week own-use pilot
   fixed frame quoting the headline, your choice and your text. A reply still failing after a
   day of retries, or refused outright, returns to Today with *Copy reply*
   ([replies](docs/ask.md#replies)).
+- **Cards that update in place
+  ([#2230](https://github.com/chrisbanes/cab/issues/2230)).** The asking credential can
+  replace what an open decision asks: its card shows the new content and "Updated" with the
+  time, and an open card stays open. It alerts again only for a new risk
+  ([updating](docs/ask.md#updating)).
 - **Auto-clear.** The asking credential can withdraw an open decision, and a decision
   with `expiresAt` is withdrawn unanswered at that time. Either way it leaves Today, and
   open pages update from the service's change stream.
@@ -171,8 +176,7 @@ evidence of something only a cab-run agent can do.
   ([#1267](https://github.com/chrisbanes/cab/issues/1267),
   [#1328](https://github.com/chrisbanes/cab/issues/1328)).** A published
   `npm install -g`, qualified in a VM.
-- **After the pilot.** Cards that update in place
-  ([#2230](https://github.com/chrisbanes/cab/issues/2230)), cards that ask nothing going
+- **After the pilot.** Cards that ask nothing going
   to the Scheduled Summary ([#2231](https://github.com/chrisbanes/cab/issues/2231)),
   removing the frozen execution with Today as home
   ([#2232](https://github.com/chrisbanes/cab/issues/2232)), a menu-bar Today overlay

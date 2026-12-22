@@ -1,10 +1,10 @@
 # Asking from an MCP client
 
 `cab-assistant mcp` is an MCP server on stdio. It gives an agent that cab does not run, such
-as Claude Code, Codex or Antigravity, five tools: `cab_ask` asks you a decision, which shows in Today
-named by the credential that asked it, `cab_wait` waits for your answer, `cab_withdraw`
-takes back a decision that no longer matters, `cab_list_open` lists the decisions it has
-asked, and `cab_next_check_in` says when you next check in. An agent ends its turn after
+as Claude Code, Codex or Antigravity, six tools: `cab_ask` asks you a decision, which shows in Today
+named by the credential that asked it, `cab_wait` waits for your answer, `cab_update`
+changes a decision in place, `cab_withdraw` takes back a decision that no longer matters,
+`cab_list_open` lists the decisions it has asked, and `cab_next_check_in` says when you next check in. An agent ends its turn after
 `cab_ask` rather than waiting; see [Waiting](#waiting). It is a client
 of the [outside decision routes](design/assistant-api.md#outside-decisions), like
 [`cab-assistant ask`](ask.md), and follows the same rules.
@@ -284,6 +284,22 @@ passes, and returns `{"apiVersion":1,"decision":{…},"timedOut":false|true}` as
   or its reply is cut off mid-read, so a wait survives a restart. Any other failure, such as
   a revoked credential, is an error result.
 
+### `cab_update`
+
+| Field        | Meaning                                                                    |
+| ------------ | -------------------------------------------------------------------------- |
+| `decisionId` | `decision.id` from `cab_ask`.                                              |
+| `question`, `context`, `options`, `recommended`, `deadline`, `preparationMinutes`, `expiresAt`, `evidence` | The whole question again, as `cab_ask` takes it. One left out is cleared. |
+| `commandId`  | A UUID keying the request. Without it, the server makes one.               |
+
+It replaces the content of an open decision this credential asked, so its card in Today changes
+in place instead of a second card appearing, and returns `{"apiVersion":1,"decision":{…}}` as
+JSON text. The thread, subject and source stay. A decision already answered, dismissed, withdrawn
+or expired is a `conflict` error result saying which: ask a new one with `cab_ask`. To undo an
+update, send another with the earlier content. A decision this credential did not ask is a
+`not-found` error result. When the outcome is unknown, the error ends `retry with commandId ID`,
+as for `cab_ask`. See [updating](ask.md#updating) for alerts and answers in progress.
+
 ### `cab_withdraw`
 
 | Field        | Meaning                                                                    |
@@ -312,7 +328,7 @@ It lists the decisions this credential asked, newest first, and returns
 `{"apiVersion":1,"decisions":[…],"hasMore":B}` as JSON text; `hasMore` is true when more
 match than `limit`. Without `includeSettled`, only decisions still open (snoozed ones
 included) are listed, so after a restart or a lost context an agent can find what it is
-still waiting on, and wait on or withdraw each. Decisions other credentials or cab tasks asked are never listed. A
+still waiting on, and wait on, update or withdraw each. Decisions other credentials or cab tasks asked are never listed. A
 `read` credential may list too. A bad field, such as a `threadId` that is not a UUID, is an
 `invalid-input` error result.
 
