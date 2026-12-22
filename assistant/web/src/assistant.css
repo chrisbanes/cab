@@ -394,6 +394,17 @@
   margin: 0;
 }
 
+/* During a decision's undo window its notice takes the place of the row's buttons, which stay laid out (hidden) so the row keeps its height. */
+.decision-actions[data-undo] > :not(.undo-notice) {
+  visibility: hidden;
+}
+
+.decision-actions[data-undo] > .undo-notice {
+  position: absolute;
+  inset: 0;
+  padding: inherit;
+}
+
 .undo-notice:empty {
   position: absolute;
   width: 1px;
@@ -948,7 +959,8 @@
 
 /* The action row is the card's last part, after a hairline, in place on a collapsed card. */
 .decision[data-today] > .decision-actions {
-  position: static;
+  /* Relative, not static: it holds the undo notice laid over its buttons. */
+  position: relative;
   order: 0;
   padding-bottom: var(--space-8);
   border-top: 1px solid var(--line);

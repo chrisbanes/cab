@@ -233,14 +233,17 @@ fixed application dimensions.
   (`useUndoWindow`, `UndoNotice`: a polite `role="status"` region that stays in the
   accessibility tree, hidden visually while empty; nothing is stored or sent meanwhile).
   On a decision that is exactly one single-choice question, keys 1 to 9 choose the
-  matching option and start the same window with it ("Answering Hold off…"); each option
+  matching option and start the same window with it ("Answering Hold off…"); Snooze and
+  Dismiss start it too ("Snoozing until …", "Dismissing…"), while End snooze and a Retry
+  dismiss after an unconfirmed outcome send at once. Each option
   shows its key as a small badge hidden from assistive technology, and the card's
   `aria-keyshortcuts` lists the digits. A digit past the last option does nothing, and so
   does any digit while the question has custom text, shown or not. During the window the
-  card's controls are disabled and focus stays on it; Enter or a digit again does nothing,
-  and Undo (reachable by Tab) or Escape cancels, returns focus to the card and leaves the
-  chosen option selected. Leaving the page or the card remounting sends nothing. On the
-  Today card, Snooze and Dismiss start the same window, and Enter on a collapsed card
+  notice takes the place of the row's buttons at the same height, the card's other controls
+  are disabled and focus stays on it; Enter or a digit again does nothing, and Undo
+  (reachable by Tab) or Escape cancels, returns focus to the card and leaves the chosen
+  option selected. Leaving the page, the card remounting or a new revision sends nothing.
+  On the Today card, Enter on a collapsed card
   answers with its recommended option, as on an expanded one; a decision that needs input
   opens instead.
   Decisions without exactly one recommendation, with several questions, free text or
@@ -272,8 +275,7 @@ fixed application dimensions.
   thread's title in semibold, a muted decision count and an Open thread link), set off by a
   2px line at the inline start. A thread with one decision shows its card alone. A group
   that drops to one decision unwraps without moving focus or remounting the card.
-- **Today cards:** not yet built: Snooze and Dismiss starting the Undo window (#2281) and
-  the "Updated" time (#2230). Snoozed cards and replies not delivered sit in their own
+- **Today cards:** not yet built: the "Updated" time (#2230). Snoozed cards and replies not delivered sit in their own
   sections under the Decisions list. Each Today decision is one card,
   at most 352px wide (`--today-card-width`) and narrower when less space is available, on
   the phone, in a menu-bar popover and in Today on desktop, which shows a single column of
