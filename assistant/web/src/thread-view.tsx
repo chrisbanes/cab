@@ -13,7 +13,7 @@ import type {
 import type { Session } from "../../server/contracts.js";
 import type { AssistantClient } from "./assistant-api.js";
 import { Button, ResourceStatus, StatusBadge } from "./components.js";
-import { outsideNote } from "./decision-presentation.js";
+import { cardNoun, outsideNote } from "./decision-presentation.js";
 import { useResource } from "./resource.js";
 import { ThreadComposer } from "./thread-composer.js";
 import { newerContext } from "./context-presentation.js";
@@ -401,7 +401,7 @@ export function ThreadView({
       {discuss && (
         <p id="thread-discuss-cue" className="metadata muted">
           {discussed?.question
-            ? `Discussing: ${discussed.question} Sending starts a follow-up; the decision stays open.`
+            ? `Discussing: ${discussed.question} Sending starts a follow-up; the ${cardNoun(discussed, "decision")} stays open.`
             : "Sending starts a follow-up; no decision is answered."}
         </p>
       )}

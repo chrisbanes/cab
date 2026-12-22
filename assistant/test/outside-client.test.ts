@@ -9,6 +9,7 @@ import {
   insecureOriginError,
   listDecisions,
   OutsideClientError,
+  outsideNotice,
   readDecision,
   updateDecision,
   waitForDecision,
@@ -236,4 +237,23 @@ test("listing sends only the filters given and reports a refusal without the cre
     `/api/assistant/v1/decisions?status=all&subject=Release+4.2&threadId=${threadId}&limit=5`,
     "/api/assistant/v1/decisions?limit=0",
   ]);
+});
+
+test("a Notice's body holds its headline in notice and only the fields given", () => {
+  const commandId = randomUUID();
+  assert.deepEqual(outsideNotice({ notice: "Backup finished", commandId }), {
+    commandId,
+    notice: "Backup finished",
+  });
+  const full = {
+    commandId,
+    notice: "Backup finished",
+    context: "No files were skipped.",
+    expiresAt: "2026-12-16T18:00:00Z",
+    subject: "Backups",
+    threadId: randomUUID(),
+    evidence: [{ kind: "fact" as const, label: "Size", value: "412 GB" }],
+    source: { app: "github" as const, url: "https://github.com/o/r" },
+  };
+  assert.deepEqual(outsideNotice(full), full);
 });

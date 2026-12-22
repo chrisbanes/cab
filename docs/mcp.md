@@ -1,10 +1,10 @@
 # Asking from an MCP client
 
 `cab-assistant mcp` is an MCP server on stdio. It gives an agent that cab does not run, such
-as Claude Code, Codex or Antigravity, six tools: `cab_ask` asks you a decision, which shows in Today
-named by the credential that asked it, `cab_wait` waits for your answer, `cab_update`
+as Claude Code, Codex or Antigravity, seven tools: `cab_ask` asks you a decision, which shows in Today
+named by the credential that asked it, `cab_notify` posts a Notice, which asks nothing, `cab_wait` waits for your answer, `cab_update`
 changes a decision in place, `cab_withdraw` takes back a decision that no longer matters,
-`cab_list_open` lists the decisions it has asked, and `cab_next_check_in` says when you next check in. An agent ends its turn after
+`cab_list_open` lists what it has asked and posted, and `cab_next_check_in` says when you next check in. An agent ends its turn after
 `cab_ask` rather than waiting; see [Waiting](#waiting). It is a client
 of the [outside decision routes](design/assistant-api.md#outside-decisions), like
 [`cab-assistant ask`](ask.md), and follows the same rules.
@@ -150,7 +150,8 @@ installed. Antigravity is expected to read the instructions only on demand, so i
 the cab skill, written by `connect` and removed by `disconnect` (which removes a cab-written
 skill for every client, so older installs are cleaned up). It says: ask only when waiting
 costs you more than the question does, name the app it asks from as `source`, word each
-option as the action it takes, and end its turn after `cab_ask`. A credential names no
+option as the action it takes, end its turn after `cab_ask`, and post a Notice with `cab_notify`
+only for a status or result worth seeing that needs no answer. A credential names no
 source app until you allow one ([the source](ask.md#the-source)), so until then the
 guidance's asks fall back to asking without a source.
 
@@ -264,6 +265,28 @@ assistant could not be reached, or failed), the error ends `retry with commandId
 calling `cab_ask` again with that `commandId` and the same fields records the decision
 only once.
 
+### `cab_notify`
+
+| Field        | Meaning                                                                    |
+| ------------ | -------------------------------------------------------------------------- |
+| `notice`     | The headline, under `cab_ask`'s rules for `question`.                      |
+| `context`    | Optional: the detail.                                                      |
+| `evidence`   | Optional: as `cab_ask` takes it.                                           |
+| `expiresAt`  | Optional: ISO 8601 time with a UTC offset, later than now and at most 7 days ahead; 24 hours from now by default. From then it leaves Today. |
+| `decisionId` | Optional: `decision.id` of an open Notice this credential posted, to replace its content in place. |
+| `subject`, `threadId`, `source` | Optional: as `cab_ask` takes them, except that `source` takes no `replyWebhook`. An update keeps them, so they are refused with `decisionId`. |
+| `commandId`  | A UUID keying the request. Without it, the server makes one.               |
+
+It posts a Notice, a card that asks nothing, and returns `{"apiVersion":1,"decision":{…}}` as JSON
+text, with `kind` `notice`. The Notice shows in Today at once, never alerts you and takes only a
+dismissal; nothing is sent back to the agent when you dismiss it or it expires, so there is nothing
+to wait for. `question`, `options`, `recommended`, `deadline` and `preparationMinutes` are refused.
+With `decisionId` it replaces the whole Notice, so a field left out is cleared and `expiresAt`
+starts again at 24 hours; a decision, or a Notice already dismissed, withdrawn or expired, is an
+error result saying so. `cab_withdraw` takes a Notice back, and `cab_list_open` lists it. When the
+outcome is unknown, the error ends `retry with commandId ID`, as for `cab_ask`. See
+[notices](ask.md#notices).
+
 ### `cab_wait`
 
 | Field            | Meaning                                                            |
@@ -298,14 +321,14 @@ JSON text. The thread, subject and source stay. A decision already answered, dis
 or expired is a `conflict` error result saying which: ask a new one with `cab_ask`. One whose
 source app the credential may no longer name is `source-not-allowed`. To undo an
 update, send another with the earlier content. A decision this credential did not ask is a
-`not-found` error result. When the outcome is unknown, the error ends `retry with commandId ID`,
-as for `cab_ask`. See [updating](ask.md#updating) for alerts and answers in progress.
+`not-found` error result, and a Notice is refused: update it with `cab_notify`. When the outcome is
+unknown, the error ends `retry with commandId ID`, as for `cab_ask`. See [updating](ask.md#updating) for alerts and answers in progress.
 
 ### `cab_withdraw`
 
 | Field        | Meaning                                                                    |
 | ------------ | -------------------------------------------------------------------------- |
-| `decisionId` | `decision.id` from `cab_ask`.                                              |
+| `decisionId` | `decision.id` from `cab_ask` or `cab_notify`.                              |
 | `reason`     | Optional: why, one line of at most 200 characters, shown to you with the decision. A secret in it is refused. |
 | `commandId`  | A UUID keying the request. Without it, the server makes one.               |
 
@@ -325,7 +348,7 @@ result. When the outcome is unknown, the error ends `retry with commandId ID`, a
 | `limit`          | Optional: at most this many, 1 to 100; default 50.                     |
 | `includeSettled` | Optional: also list answered, dismissed and withdrawn decisions; default false. |
 
-It lists the decisions this credential asked, newest first, and returns
+It lists the decisions this credential asked and the Notices it posted, newest first, and returns
 `{"apiVersion":1,"decisions":[…],"hasMore":B}` as JSON text; `hasMore` is true when more
 match than `limit`. Without `includeSettled`, only decisions still open (snoozed ones
 included) are listed, so after a restart or a lost context an agent can find what it is

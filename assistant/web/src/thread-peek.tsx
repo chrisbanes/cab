@@ -2,7 +2,12 @@ import { useCallback } from "react";
 import type { AssistantThreadResponse } from "../../server/contracts.js";
 import type { AssistantClient } from "./assistant-api.js";
 import { Button, ResourceStatus } from "./components.js";
-import { statusLabel, threadEntries } from "./decision-presentation.js";
+import {
+  cardNoun,
+  cardTitle,
+  statusLabel,
+  threadEntries,
+} from "./decision-presentation.js";
 import { answerSummary } from "./question-response-state.js";
 import { useResource } from "./resource.js";
 
@@ -97,12 +102,9 @@ export function ThreadPeek({
                 ) : (
                   <li key={entry.decision.id} className="thread-peek-entry">
                     <p className="metadata muted">
-                      Decision · {statusLabel(entry.decision)}
+                      {cardNoun(entry.decision)} · {statusLabel(entry.decision)}
                     </p>
-                    <p className="body">
-                      {entry.decision.question ??
-                        "Question withheld: cab can't show it safely."}
-                    </p>
+                    <p className="body">{cardTitle(entry.decision)}</p>
                     {entry.decision.form && entry.decision.answers && (
                       <p className="metadata thread-message-text">
                         Recorded answer:{" "}

@@ -1,6 +1,6 @@
 ---
 name: cab
-description: Ask the operator a decision through cab (the cab_ask tool) when you cannot go on without them. Use before calling cab_ask, cab_wait, cab_update, cab_withdraw or cab_list_open.
+description: Ask the operator a decision through cab (the cab_ask tool) when you cannot go on without them, or post a Notice (cab_notify). Use before calling cab_ask, cab_notify, cab_wait, cab_update, cab_withdraw or cab_list_open.
 ---
 
 # Asking through cab
@@ -36,6 +36,13 @@ one cannot be updated; ask a new one. Withdraw one that no longer matters with `
   operator needs time before it to act. `expiresAt`: when the choice stops mattering,
   after which it is withdrawn unanswered.
 - `evidence`: list what you checked, so the operator can decide without opening anything.
+
+## Telling without asking
+
+To tell the operator something they would want to see but need not act on, such as a result they
+are waiting for, post a Notice with `cab_notify`. It never alerts them, expires within a day
+unless you set `expiresAt`, and sends nothing back, so do not wait on it. Post few: not each
+step, and never a question. If it changes, call `cab_notify` again with its `decisionId`.
 
 ## After asking
 

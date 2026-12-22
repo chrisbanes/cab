@@ -26,6 +26,8 @@ look ([ADR-1045](docs/adr/1045-notification-centre-for-agents.md)).
   if later) sends one content-free alert.
 - **Quick actions.** Answer, snooze or dismiss each ask on its own; a one-tap answer gives
   you a few seconds to undo.
+- **Notices.** An agent can also tell you something without asking: a card that never alerts
+  and expires on its own.
 - **Auto-clear.** An ask handled elsewhere leaves Today: the agent withdraws it, or it
   expires.
 - **Back to the source.** Conversation, review and rich artifacts stay in the tool that
@@ -48,7 +50,7 @@ other developers, after a two-week own-use pilot
   ([#1994](https://github.com/chrisbanes/cab/issues/1994)).** A script or agent asks you a
   decision with a `read-write` bearer credential. The decision shows in Today named by its
   credential. Scripts use [`cab-assistant ask`](docs/ask.md); Claude Code, Codex and other
-  MCP clients use the [`cab-assistant mcp`](docs/mcp.md) server's `cab_ask`, `cab_wait`,
+  MCP clients use the [`cab-assistant mcp`](docs/mcp.md) server's `cab_ask`, `cab_notify`, `cab_wait`,
   `cab_update`, `cab_withdraw`, `cab_list_open` and `cab_next_check_in` tools; both call the
   `/api/assistant/v1/decisions` routes and can attach evidence.
 - **End the turn after asking
@@ -84,6 +86,11 @@ other developers, after a two-week own-use pilot
   replace what an open decision asks: its card shows the new content and "Updated" with the
   time, and an open card stays open. It alerts again only for a new risk
   ([updating](docs/ask.md#updating)).
+- **Notices ([#2231](https://github.com/chrisbanes/cab/issues/2231)).** An agent posts a
+  status or result that asks nothing, with `cab_notify`, `cab-assistant notify` or the API. It
+  shows in Today at once with when it expires (24 hours by default, 7 days at most) and
+  Dismiss alone. It never alerts, whatever the credential's delivery policy, and sends no reply
+  ([notices](docs/ask.md#notices)).
 - **Auto-clear.** The asking credential can withdraw an open decision, and a decision
   with `expiresAt` is withdrawn unanswered at that time. Either way it leaves Today, and
   open pages update from the service's change stream.
@@ -176,9 +183,7 @@ evidence of something only a cab-run agent can do.
   ([#1267](https://github.com/chrisbanes/cab/issues/1267),
   [#1328](https://github.com/chrisbanes/cab/issues/1328)).** A published
   `npm install -g`, qualified in a VM.
-- **After the pilot.** Cards that ask nothing going
-  to the Scheduled Summary ([#2231](https://github.com/chrisbanes/cab/issues/2231)),
-  removing the frozen execution with Today as home
+- **After the pilot.** Removing the frozen execution with Today as home
   ([#2232](https://github.com/chrisbanes/cab/issues/2232)), a menu-bar Today overlay
   ([#2112](https://github.com/chrisbanes/cab/issues/2112)), card-sized visual decision
   surfaces ([#2164](https://github.com/chrisbanes/cab/issues/2164)), optimistic consent

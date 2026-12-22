@@ -96,6 +96,7 @@ test("mcp lists its tools", async (t) => {
     "cab_ask",
     "cab_list_open",
     "cab_next_check_in",
+    "cab_notify",
     "cab_update",
     "cab_wait",
     "cab_withdraw",
@@ -473,4 +474,63 @@ test("cab_list_open lists this credential's open decisions, or all of them with 
   const refused = await call("cab_list_open", { threadId: "not-a-uuid" });
   assert.equal(refused.isError, true);
   assert.match(refused.text, /invalid-input/);
+});
+
+test("cab_notify posts a Notice, updates it in place by its id, and refuses a question's fields", async (t) => {
+  const { connect } = await started(t);
+  const { call } = await connect();
+  const listed = async () =>
+    (
+      JSON.parse((await call("cab_list_open", {})).text) as {
+        decisions: AssistantDecision[];
+      }
+    ).decisions;
+  const posted = await call("cab_notify", {
+    notice: "Backup running",
+    context: "Half way.",
+    subject: "Backups",
+    source: { app: "github", url: "https://github.com/o/r/actions" },
+  });
+  assert.equal(posted.isError, false, posted.text);
+  const notice = resultOf(posted.text).decision!;
+  assert.deepEqual(
+    [notice.kind, notice.question, notice.context, notice.source?.app],
+    ["notice", "Backup running", "Half way.", "github"],
+  );
+  assert.deepEqual(await listed(), [notice]);
+
+  const updated = await call("cab_notify", {
+    decisionId: notice.id,
+    notice: "Backup finished",
+    evidence: [{ kind: "fact", label: "Size", value: "412 GB" }],
+  });
+  assert.equal(updated.isError, false, updated.text);
+  assert.deepEqual(
+    (await listed()).map((d) => [d.id, d.question, d.evidence.length]),
+    [[notice.id, "Backup finished", 1]],
+  );
+
+  for (const [args, why] of [
+    [{ notice: "Done", question: "Done?" }, /question/],
+    [{ notice: "Done", options: [{ label: "A", effect: "B" }] }, /options/],
+    [{ notice: "Done", deadline: "2030-01-01T00:00:00Z" }, /deadline/],
+    [{ notice: "Done", preparationMinutes: 5 }, /preparationMinutes/],
+    [{ notice: "Done", expiresAt: "2099-01-01T00:00:00Z" }, /7 days/],
+    [{ notice: "Done", decisionId: notice.id, subject: "Other" }, /subject/],
+  ] as const) {
+    const refused = await call("cab_notify", args);
+    assert.equal(refused.isError, true, JSON.stringify(args));
+    assert.match(refused.text, why);
+  }
+  const asked = await call("cab_update", {
+    decisionId: notice.id,
+    question: "Keep it?",
+  });
+  assert.equal(asked.isError, true);
+  assert.match(asked.text, /This is a Notice.*cab_notify/);
+  assert.equal((await listed()).length, 1);
+
+  const withdrawn = await call("cab_withdraw", { decisionId: notice.id });
+  assert.equal(resultOf(withdrawn.text).decision?.status, "withdrawn");
+  assert.deepEqual(await listed(), []);
 });

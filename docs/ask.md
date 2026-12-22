@@ -21,6 +21,8 @@ cab-assistant ask --wait --id DECISION_ID [--timeout SECONDS] [--url URL] [--tok
 cab-assistant ask --update --id DECISION_ID QUESTION [the question's options, as above]
 ```
 
+To tell you something without asking, use [`cab-assistant notify`](#notices).
+
 ## Credential and address
 
 Issue a `read-write` credential for the asker:
@@ -40,7 +42,8 @@ Connected agents without a new token. **Time-Sensitive allowed**, the default fo
 credential, lets an ask at risk of missing its deadline send a push alert. **Scheduled
 Summary** never push-alerts: its asks wait in Today for your next check-in. **Muted** never
 alerts either. Under every setting the asks still show in Today. Switching a credential back
-to Time-Sensitive allowed alerts an ask of it that is still open and at risk. Each row also
+to Time-Sensitive allowed alerts an ask of it that is still open and at risk. A
+[Notice](#notices) never alerts under any of them. Each row also
 counts that credential's interruptions: the decisions it asked that sent an alert, how many
 of those were answered, dismissed or snoozed (these overlap: an ask snoozed and then
 answered counts in both), and a signal-to-noise figure of answered to alerted.
@@ -198,13 +201,46 @@ check `decision.status`. `--command-id` keys the request as it does for an ask; 
 `ask` makes one, and an unclear outcome prints `retry with --command-id ID`. It takes no
 question, `--wait` or other question flags.
 
+## Notices
+
+`cab-assistant notify` posts a Notice: a card that asks nothing, such as a status or a result.
+
+```
+cab-assistant notify HEADLINE [--context TEXT] [--fact "LABEL=VALUE"]... [--source "LABEL=URL"]...
+                     [--evidence JSON]... [--expires ISO] [--subject TEXT] [--thread ID]
+                     [--from t3:ENV/THREAD|github:URL|web:URL] [--command-id UUID]
+                     [--url URL] [--token-file FILE]
+cab-assistant notify --update --id NOTICE_ID HEADLINE [--context TEXT] [--fact ...]...
+                     [--source ...]... [--evidence JSON]... [--expires ISO] [--command-id UUID]
+```
+
+It shows in Today at once, with when it expires and *Dismiss* alone, which has the same 5-second
+Undo as a decision's. It never alerts, whatever the credential's delivery setting. The options mean
+what they do for [a question](#the-question), and the headline follows the same rules, except:
+
+- `--expires` is at most 7 days ahead. Without it, the Notice expires 24 hours after it is posted.
+- `--option`, `--recommended`, `--deadline`, `--preparation-minutes`, `--reply-webhook` and `--wait`
+  are usage errors: there is nothing to answer, and no [reply](#replies) is sent when you dismiss it
+  or it expires.
+
+It prints the Notice as `ask` prints a decision, with `kind` `notice`, its headline in `question` and
+its detail in `context`. `decision.id` is its id. Exit codes are `ask`'s: 0 posted or updated, 1
+error, 2 usage.
+
+`notify --update --id NOTICE_ID HEADLINE` replaces an open Notice in place, as
+[updating](#updating) does a decision: what you leave out is cleared, and without `--expires` it
+expires 24 hours after the update. Its thread, subject and source stay. `ask --update` refuses a
+Notice, and `notify --update` a decision. `ask --withdraw --id NOTICE_ID` takes a Notice back, and
+`ask --list` lists Notices with the decisions; with `--all`, one you dismissed reads `dismissed` and
+one that expired reads `withdrawn`, with `disposedAt` equal to `expiresAt`.
+
 ## Replies
 
 When you answer or dismiss a decision whose ask named a T3 source, or a web source with a
 `--reply-webhook`, or it expires unanswered, cab owes the asking agent a reply. It is recorded
 in the same commit as your answer (an expiry within 30 seconds of it) and survives a restart.
-Nothing is sent when you snooze, when the agent updates or withdraws its own ask, for a GitHub source, or
-for an ask with no source or no webhook.
+Nothing is sent when you snooze, when the agent updates or withdraws its own ask, for a GitHub source,
+for an ask with no source or no webhook, or for a [Notice](#notices).
 
 cab writes every reply in one fixed frame. Each value is a JSON string on its own line, so a
 line break, quote or instruction in it cannot start a new line of the frame:
@@ -261,9 +297,10 @@ database can forge reply signatures, as they can read every ask and answer.
 ## Listing
 
 `ask --list [--subject TEXT] [--thread ID] [--limit N] [--all]` prints the decisions this
-credential asked, newest first, as `{"apiVersion":1,"decisions":[…],"hasMore":B}`; `hasMore`
-is true when more match than `--limit` (1 to 100, default 50). Without `--all`, only
-decisions still open (snoozed ones included) are listed. `--subject` and `--thread` keep
+credential asked and the [Notices](#notices) it posted, newest first, as
+`{"apiVersion":1,"decisions":[…],"hasMore":B}`; `hasMore` is true when more match than
+`--limit` (1 to 100, default 50). Without `--all`, only those still open (snoozed ones included)
+are listed. `--subject` and `--thread` keep
 only those asked with that subject or now in that thread. Decisions other credentials or cab tasks asked are
 never listed, and a `read` credential may list too. It takes no question, `--id`, `--wait`,
 `--update`, `--withdraw` or other question flags, and `--all` and `--limit` need `--list`.

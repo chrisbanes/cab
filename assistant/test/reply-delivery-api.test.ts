@@ -869,3 +869,35 @@ test("a web reply retries on a 5xx or redirect and fails at once on a 4xx", asyn
   const stored = JSON.stringify(s.f.db.prepare("SELECT * FROM replies").all());
   assert.equal(stored.includes("not for cab to keep"), false);
 });
+
+test("a Notice owes no reply when it is dismissed, expires, is updated or is withdrawn", async (t) => {
+  const s = await setup(t);
+  const post = () =>
+    s.ask({
+      notice: "Backup finished",
+      source: t3Source,
+      expiresAt: new Date(s.now + 10 * minute).toISOString(),
+    });
+  await s.dismiss(await post());
+  await post();
+  const { id } = await post();
+  await s.f.service.assistant.updateFromOutside(
+    id,
+    s.credentialId,
+    { commandId: randomUUID(), notice: "Backup verified" },
+    s.f.service.access(),
+    () => {},
+  );
+  await s.f.service.assistant.withdrawFromOutside(
+    id,
+    s.credentialId,
+    { commandId: randomUUID() },
+    s.f.service.access(),
+    () => {},
+  );
+  s.advance(11 * minute);
+  await s.deliver();
+  assert.equal(s.f.db.prepare("SELECT COUNT(*) AS n FROM replies").get()!.n, 0);
+  assert.equal(await s.t3.count(), 0);
+  assert.deepEqual((await s.today()).undelivered, []);
+});

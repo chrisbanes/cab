@@ -8,6 +8,7 @@ import { test } from "node:test";
 import {
   assistantDecisionListResponseSchema,
   assistantDecisionResponseSchema,
+  assistantInboxResponseSchema,
   assistantThreadResponseSchema,
   assistantTodayResponseSchema,
 } from "../server/contracts.js";
@@ -1904,4 +1905,377 @@ test("a listed decision is redacted exactly as its single read is", async (t) =>
   assert.deepEqual(single.evidence, []);
   const { list } = await listed(outside);
   assert.deepEqual(list.decisions, [single]);
+});
+
+/** Posts a Notice as `client`, and returns the response. */
+const post = (client: Agent, body: Record<string, unknown>) =>
+  client.post(`${api}/decisions`, { commandId: randomUUID(), ...body });
+
+test("a Notice shows in Today at once, asks nothing, and takes only a dismissal", async (t) => {
+  const { fixture, clock, web, operator } = await clocked(t);
+  const outside = agent(fixture, web.origin, "Backup bot", "read-write", [
+    "web",
+  ]);
+  const evidence = [{ kind: "fact", label: "Size", value: "412 GB" }];
+  const body = {
+    commandId: randomUUID(),
+    notice: "Nightly backup finished",
+    context: "No files were skipped.",
+    evidence,
+    subject: "Backups",
+    source: { app: "web", url: "https://example.com/backup" },
+  };
+  const created = await post(outside, body);
+  assert.equal(created.status, 201);
+  const notice = await decisionOf(created);
+  assert.deepEqual(
+    {
+      kind: notice.kind,
+      status: notice.status,
+      question: notice.question,
+      context: notice.context,
+      form: notice.form,
+      answers: notice.answers,
+      evidence: notice.evidence,
+      deadline: notice.deadline,
+      atRisk: notice.atRisk,
+      expiresAt: notice.expiresAt,
+      outside: notice.outside,
+      source: notice.source,
+    },
+    {
+      kind: "notice",
+      status: "open",
+      question: body.notice,
+      context: body.context,
+      form: null,
+      answers: null,
+      evidence,
+      deadline: null,
+      atRisk: false,
+      expiresAt: clock.now + 24 * hour,
+      outside: { credentialId: outside.id, name: "Backup bot" },
+      source: {
+        app: "web",
+        links: { app: null, web: "https://example.com/backup" },
+      },
+    },
+  );
+  const today = assistantTodayResponseSchema.parse(
+    await (await operator.get(`${api}/today`)).json(),
+  );
+  assert.deepEqual(today.decisions, [notice]);
+
+  // It is no decision: nothing waits on it, in its thread's task or the Inbox.
+  const thread = assistantThreadResponseSchema.parse(
+    await (await operator.get(`${api}/threads/${notice.threadId}`)).json(),
+  ).thread;
+  assert.deepEqual(
+    [thread.title, thread.tasks.map((task) => task.status)],
+    [body.notice, ["done"]],
+  );
+  const inbox = assistantInboxResponseSchema.parse(
+    await (await operator.get(`${api}/inbox`)).json(),
+  );
+  assert.deepEqual(
+    inbox.rows.map((row) => [row.threadId, row.openDecisions]),
+    [[notice.threadId, 0]],
+  );
+
+  // A replay is the same Notice; another body under its key conflicts.
+  clock.now += hour;
+  const replay = await post(outside, body);
+  assert.equal(replay.status, 200);
+  assert.deepEqual(await decisionOf(replay), notice);
+  assert.equal((await post(outside, { ...body, notice: "Other" })).status, 409);
+  // Its subject groups it with this credential's other cards.
+  assert.equal(
+    (await asked(outside, { question: "Keep a copy?", subject: "Backups" }))
+      .threadId,
+    notice.threadId,
+  );
+
+  // It can be neither answered nor snoozed.
+  const row = stored(fixture, notice.id);
+  for (const [action, extra] of [
+    [
+      "answer",
+      {
+        expectedRevision: notice.revision,
+        answers: { answer: { optionIds: [], text: "Thanks" } },
+      },
+    ],
+    ["snooze", { until: clock.now + hour }],
+  ] as const)
+    assert.equal(
+      (
+        await operator.post(`${api}/decisions/${notice.id}/${action}`, {
+          commandId: randomUUID(),
+          ...extra,
+        })
+      ).status,
+      400,
+      action,
+    );
+  assert.deepEqual(stored(fixture, notice.id), row);
+  assert.equal(
+    (
+      await operator.post(`${api}/decisions/${notice.id}/dismiss`, {
+        commandId: randomUUID(),
+        expectedRevision: notice.revision,
+      })
+    ).status,
+    200,
+  );
+  assert.equal(
+    (await decisionOf(await outside.get(`${api}/decisions/${notice.id}`)))
+      .status,
+    "dismissed",
+  );
+});
+
+test("a Notice refuses a question's fields, a bad headline and a secret, and stores nothing", async (t) => {
+  const { fixture, web, clock, outside } = await clocked(t);
+  await fixture.secret("hunter2-private");
+  const notice = "Backup finished";
+  const deadline = iso(clock.now + hour);
+  for (const extra of [
+    { question: "Keep it?" },
+    { options: [{ label: "Keep", effect: "Keeps it" }] },
+    { recommended: "Keep" },
+    { form: { version: 1, questions: [] } },
+    { deadline },
+    { deadline, preparationMinutes: 5 },
+    { preparationMinutes: 5 },
+    { notice: "" },
+    { notice: "Two\nlines" },
+    { notice: "x".repeat(121) },
+    { notice: "Finished 0b9fd1c2" },
+    { notice: "Backed up hunter2-private" },
+    { context: "It holds hunter2-private." },
+    { source: { app: "t3", environmentId: "e", threadId: ".." } },
+  ])
+    assert.equal(
+      (await post(outside, { notice, ...extra })).status,
+      400,
+      JSON.stringify(extra),
+    );
+  // Nothing would ever call a Notice's webhook, even from an app its credential allows.
+  const site = agent(fixture, web.origin, "Site", "read-write", ["web"]);
+  const hooked = await errorOf(
+    await post(site, {
+      notice,
+      source: {
+        app: "web",
+        url: "https://example.com/run",
+        replyWebhook: "https://hooks.example.com/reply",
+      },
+    }),
+  );
+  assert.equal(hooked.status, 400);
+  assert.match(JSON.stringify(hooked.body), /takes no replyWebhook/);
+  assert.equal(
+    (
+      await post(outside, {
+        notice,
+        source: { app: "github", url: "https://github.com/o/r" },
+      })
+    ).status,
+    403,
+  );
+  assert.equal(
+    fixture.db.prepare("SELECT COUNT(*) AS n FROM questions").get()!.n,
+    0,
+  );
+});
+
+test("a Notice expires 24 hours after it is posted, or when it says, at most 7 days ahead", async (t) => {
+  const { fixture, clock, operator, outside } = await clocked(t);
+  const notice = "Backup finished";
+  for (const expiresAt of [
+    clock.now,
+    clock.now - 1,
+    clock.now + 168 * hour + 1,
+  ])
+    assert.deepEqual(
+      await errorOf(await post(outside, { notice, expiresAt: iso(expiresAt) })),
+      {
+        status: 400,
+        body: {
+          error: {
+            code: "invalid-input",
+            message:
+              "A Notice's expiresAt must be later than now and at most 7 days ahead.",
+          },
+        },
+      },
+    );
+  assert.equal(
+    fixture.db.prepare("SELECT COUNT(*) AS n FROM questions").get()!.n,
+    0,
+  );
+  const longest = await decisionOf(
+    await post(outside, { notice, expiresAt: iso(clock.now + 168 * hour) }),
+  );
+  assert.equal(longest.expiresAt, clock.now + 168 * hour);
+  const daily = await decisionOf(await post(outside, { notice }));
+  const today = async () =>
+    assistantTodayResponseSchema
+      .parse(await (await operator.get(`${api}/today`)).json())
+      .decisions.map((d) => d.id);
+  const read = async () =>
+    decisionOf(await outside.get(`${api}/decisions/${daily.id}`));
+
+  clock.now += 24 * hour - 1;
+  assert.equal((await read()).status, "open");
+  assert.deepEqual(await today(), [longest.id, daily.id]);
+  clock.now += 1;
+  // Expired, as any outside decision reads it: withdrawn at its expiry.
+  const expired = await read();
+  assert.deepEqual(
+    [expired.status, expired.disposedAt, expired.withdrawReason],
+    ["withdrawn", daily.expiresAt, null],
+  );
+  assert.deepEqual(await today(), [longest.id]);
+});
+
+test("only the credential that posted a Notice reads, lists, updates or withdraws it", async (t) => {
+  const { fixture, web, operator, outside } = await started(t);
+  const body = { commandId: randomUUID(), notice: "Backup finished" };
+  const notice = await decisionOf(await post(outside, body));
+  const other = agent(fixture, web.origin, "Other bot");
+  const path = `${api}/decisions/${notice.id}`;
+  const listed = async (client: Agent, query = "") =>
+    assistantDecisionListResponseSchema.parse(
+      await (await client.get(`${api}/decisions${query}`)).json(),
+    ).decisions;
+  assert.deepEqual(await listed(outside), [notice]);
+  assert.deepEqual(await listed(other, "?status=all"), []);
+  const row = stored(fixture, notice.id);
+  for (const refused of [
+    await other.get(path),
+    await update(other, notice.id, { notice: "Changed" }),
+    await other.post(`${path}/withdraw`, { commandId: randomUUID() }),
+  ])
+    assert.equal(refused.status, 404);
+  // A replay under another credential learns only that the key is taken, and posts nothing.
+  const replayed = await errorOf(await post(other, body));
+  assert.equal(replayed.status, 409);
+  assert.deepEqual(
+    replayed,
+    await errorOf(await post(outside, { ...body, notice: "Changed" })),
+  );
+  assert.deepEqual(await listed(other, "?status=all"), []);
+  assert.equal((await operator.get(path)).status, 403);
+  assert.equal(
+    (await post(agent(fixture, web.origin, "Reader", "read"), { notice: "Hi" }))
+      .status,
+    403,
+  );
+  assert.deepEqual(stored(fixture, notice.id), row);
+  const withdrawn = await decisionOf(
+    await outside.post(`${path}/withdraw`, {
+      commandId: randomUUID(),
+      reason: "Posted twice",
+    }),
+  );
+  assert.deepEqual(
+    [withdrawn.status, withdrawn.withdrawReason],
+    ["withdrawn", "Posted twice"],
+  );
+  assert.deepEqual(await listed(outside), []);
+});
+
+test("an update replaces an open Notice in place, and never turns it into a decision or back", async (t) => {
+  const { fixture, clock, operator, outside } = await clocked(t);
+  const notice = await decisionOf(
+    await post(outside, {
+      notice: "Backup running",
+      context: "Half way.",
+      expiresAt: iso(clock.now + 48 * hour),
+    }),
+  );
+  clock.now += hour;
+  const updated = await decisionOf(
+    await update(outside, notice.id, { notice: "Backup finished" }),
+  );
+  // What is left out is cleared, so it expires 24 hours after the update.
+  const { context: _context, ...kept } = notice;
+  assert.deepEqual(updated, {
+    ...kept,
+    revision: updated.revision,
+    question: "Backup finished",
+    expiresAt: clock.now + 24 * hour,
+    updatedAt: clock.now,
+  });
+  const today = assistantTodayResponseSchema.parse(
+    await (await operator.get(`${api}/today`)).json(),
+  );
+  assert.deepEqual(today.decisions, [updated]);
+
+  const decision = await asked(outside, { question: "Keep it?" });
+  const rows = [notice, decision].map(({ id }) => stored(fixture, id));
+  for (const [id, body] of [
+    [notice.id, { question: "Keep it?" }],
+    [notice.id, { notice: "Late", expiresAt: iso(clock.now + 169 * hour) }],
+    [notice.id, { notice: "Late", deadline: iso(clock.now + hour) }],
+    [notice.id, { notice: "Late", subject: "Backups" }],
+    [decision.id, { notice: "Kept" }],
+  ] as const)
+    assert.equal(
+      (await update(outside, id, body)).status,
+      400,
+      JSON.stringify(body),
+    );
+  assert.deepEqual(
+    [notice, decision].map(({ id }) => stored(fixture, id)),
+    rows,
+  );
+  clock.now += 24 * hour;
+  const late = await errorOf(
+    await update(outside, notice.id, { notice: "Backup verified" }),
+  );
+  assert.deepEqual(late, {
+    status: 409,
+    body: {
+      error: {
+        code: "conflict",
+        message:
+          "This Notice has expired, so it can't be updated. Post a new Notice instead.",
+      },
+    },
+  });
+});
+
+test("an outside decision asked before Notices existed survives the migration as a decision", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "cab-assistant-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, "assistant.sqlite");
+  const before = migrations.findIndex((m) =>
+    m.includes("ALTER TABLE outside_tasks ADD COLUMN notice"),
+  );
+  const old = new DatabaseSync(file);
+  for (const migration of migrations.slice(0, before)) old.exec(migration);
+  old.exec(`INSERT INTO threads (id, title, createdAt) VALUES ('th', 'Release', 1);
+    INSERT INTO tasks (id, threadId, title, state, createdAt) VALUES ('ta', 'th', 'Release', 'open', 1);
+    INSERT INTO credentials (id, name, scope, verifier, createdAt, expiresAt) VALUES ('c', 'Bot', 'read-write', 'v', 1, 2);
+    INSERT INTO outside_tasks (taskId, credentialId, subject, source, createdAt)
+      VALUES ('ta', 'c', 'Release', '{"app":"github","url":"https://github.com/o/r"}', 1);
+    PRAGMA user_version = ${before};`);
+  const read = "SELECT * FROM outside_tasks";
+  const row = { ...old.prepare(read).get() };
+  old.close();
+  const db = openDatabase(file);
+  t.after(() => db.close());
+  assert.equal(
+    db.prepare("PRAGMA user_version").get()!.user_version,
+    schemaVersion,
+  );
+  assert.deepEqual(
+    db
+      .prepare(read)
+      .all()
+      .map((r) => ({ ...r })),
+    [{ ...row, notice: 0 }],
+  );
 });

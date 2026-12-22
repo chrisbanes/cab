@@ -28,15 +28,20 @@ async function started(t: TestContext) {
     apps: ["t3", "web"],
   });
   /**
-   * Runs `cab-assistant ask` against the web server. Every run's output is checked for the
-   * credential, whatever the outcome.
+   * Runs `cab-assistant ask`, or `command`, against the web server. Every run's output is checked
+   * for the credential, whatever the outcome.
    */
   const ask = async (
     args: string[],
     {
       env = { CAB_ASSISTANT_TOKEN: token },
       secret = token,
-    }: { env?: Record<string, string>; secret?: string } = {},
+      command = "ask",
+    }: {
+      env?: Record<string, string>;
+      secret?: string;
+      command?: string;
+    } = {},
   ) => {
     const {
       CAB_ASSISTANT_TOKEN: _t,
@@ -45,7 +50,7 @@ async function started(t: TestContext) {
     } = process.env;
     const child = spawn(
       process.execPath,
-      [cli, "ask", ...args, "--url", web.origin],
+      [cli, command, ...args, "--url", web.origin],
       { env: { ...rest, ...env } },
     );
     let stdout = "";
@@ -562,4 +567,70 @@ test("ask --list prints this credential's decisions, refusing other modes' flags
   const refused = await ask(["--list", "--thread", "not-a-uuid"]);
   assert.equal(refused.code, 1);
   assert.match(refused.stderr, /invalid-input/);
+});
+
+test("notify posts a Notice, --update replaces it in place, and ask lists and withdraws it", async (t) => {
+  const { web, ask } = await started(t);
+  const notify = (args: string[]) => ask(args, { command: "notify" });
+  const args = [
+    "Backup running",
+    ...["--context", "Half way.", "--fact", "Copied=206 GB"],
+    ...["--from", "web:https://example.com/run", "--subject", "Backups"],
+    ...["--command-id", randomUUID()],
+  ];
+  const posted = await notify(args);
+  assert.equal(posted.code, 0, posted.stderr);
+  const notice = decisionOf(posted.stdout);
+  assert.deepEqual(
+    [notice.kind, notice.status, notice.question, notice.context],
+    ["notice", "open", "Backup running", "Half way."],
+  );
+  assert.deepEqual(notice.evidence, [
+    { kind: "fact", label: "Copied", value: "206 GB" },
+  ]);
+  assert.equal(notice.source?.app, "web");
+  assert.deepEqual(decisionOf((await notify(args)).stdout), notice);
+
+  const expires = new Date(Date.now() + 60 * 60_000).toISOString();
+  const updated = await notify([
+    ...["Backup finished", "--update", "--id", notice.id],
+    ...["--expires", expires],
+  ]);
+  assert.equal(updated.code, 0, updated.stderr);
+  assert.deepEqual(
+    assistantDecisionListResponseSchema
+      .parse(JSON.parse((await ask(["--list"])).stdout))
+      .decisions.map((d) => [d.id, d.question, d.expiresAt]),
+    [[notice.id, "Backup finished", Date.parse(expires)]],
+  );
+
+  for (const usage of [
+    [],
+    ["Two", "words"],
+    ["Done", "--option", "Keep=Keeps it"],
+    ["Done", "--recommended", "Keep"],
+    ["Done", "--deadline", expires],
+    ["Done", "--preparation-minutes", "5"],
+    ["Done", "--wait"],
+    ["Done", "--from", "web:https://a.b", "--reply-webhook", "https://a.b"],
+    ["Done", "--fact", "no value"],
+    ["Done", "--update"],
+    ["Done", "--id", notice.id],
+    ["Done", "--update", "--id", notice.id, "--subject", "Other"],
+  ]) {
+    const refused = await notify(usage);
+    assert.equal(refused.code, 2, `${usage.join(" ")}: ${refused.stderr}`);
+    assert.equal(refused.stdout, "");
+  }
+  const late = await notify(["Done", "--expires", "2099-01-01T00:00:00Z"]);
+  assert.equal(late.code, 1);
+  assert.match(late.stderr, /at most 7 days ahead/);
+
+  const withdrawn = await ask(["--withdraw", "--id", notice.id]);
+  assert.equal(decisionOf(withdrawn.stdout).status, "withdrawn");
+  await web.close();
+  const commandId = randomUUID();
+  const lost = await notify(["Done", "--command-id", commandId]);
+  assert.equal(lost.code, 1);
+  assert.match(lost.stderr, new RegExp(`retry with --command-id ${commandId}`));
 });

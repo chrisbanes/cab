@@ -13,8 +13,10 @@ shared by the service and the web app. The service validates every request and
 parses every response against them before sending it. Version 1 responses gain fields
 additively as features land. The service serves the web app bundled with it, so the two
 always match. Additive response fields are compatible with open tabs: the web app
-ignores fields it does not know. A change that removes, renames or changes a field bumps
-`apiVersion`.
+ignores fields it does not know. Enum values stay strict: a tab opened before an upgrade that adds
+one, such as the decision `kind` `notice`, rejects Today or a thread once the response holds it, and
+works again after a reload. A new enum value does not bump `apiVersion`. A change that removes,
+renames or changes a field does.
 
 **Implemented:** starting a thread, follow-up messages that each start a task in it,
 reading a thread, recording each finished run's reply, one Inbox row per thread, Today,
@@ -45,10 +47,10 @@ and `/api/logout`.
 | `POST /decisions/{decisionId}/dismiss` | `{commandId, expectedRevision}` | `200` with the decision |
 | `POST /decisions/{decisionId}/snooze` | `{commandId, until}` | `200` with the decision |
 | `POST /decisions/{decisionId}/reply/acknowledge` | `{}`; session only | `200` with the decision once its failed reply is marked done; `409 conflict` when its reply has not failed |
-| `POST /decisions` | `{commandId, question, context?}` or `{commandId, form}`, with `evidence?`, `deadline?`, `preparationMinutes?`, `expiresAt?`, `threadId?`, `subject?`, `source?`; bearer only | `201` with the outside decision; `200` with it on the same credential's replay |
+| `POST /decisions` | `{commandId, question, context?}` or `{commandId, form}`, with `evidence?`, `deadline?`, `preparationMinutes?`, `expiresAt?`, `threadId?`, `subject?`, `source?`; or a [Notice](#notices), `{commandId, notice, context?}` with `evidence?`, `expiresAt?`, `threadId?`, `subject?`, `source?`; bearer only | `201` with the outside decision; `200` with it on the same credential's replay |
 | `GET /decisions` | `status?`, `subject?`, `threadId?`, `limit?`; bearer only | `200` with `{apiVersion: 1, decisions, hasMore}`: the credential's own outside decisions, newest first |
 | `GET /decisions/{decisionId}` | no query; bearer only | `200` with the decision, for the credential that asked it |
-| `POST /decisions/{decisionId}/update` | `{commandId, question, context?}` or `{commandId, form}`, with `evidence?`, `deadline?`, `preparationMinutes?`, `expiresAt?`; bearer only | `200` with the decision, updated in place; `409 conflict` once it is settled |
+| `POST /decisions/{decisionId}/update` | `{commandId, question, context?}` or `{commandId, form}`, with `evidence?`, `deadline?`, `preparationMinutes?`, `expiresAt?`; or, for a Notice, `{commandId, notice, context?}` with `evidence?`, `expiresAt?`; bearer only | `200` with the decision, updated in place; `409 conflict` once it is settled |
 | `POST /decisions/{decisionId}/withdraw` | `{commandId, reason?}`; bearer only | `200` with the decision, withdrawn or as it already stood |
 | `POST /threads/{threadId}/archive` | `{commandId}` | `200` with the thread |
 | `POST /threads/{threadId}/restore` | `{commandId}` | `200` with the thread |
@@ -147,8 +149,9 @@ decision = {
   id, threadId, taskId,
   revision,                           // opaque; compare for equality. Changes when the decision is updated, answered, dismissed or withdrawn
   status: "open" | "answered" | "dismissed" | "withdrawn",
-  kind: "plain" | "form" | "native",
-  question,                           // the question as shown
+  kind: "plain" | "form" | "native" | "notice", // notice: it asks nothing, see Notices
+  question,                           // the question as shown; a Notice's headline
+  context?,                           // a Notice's detail; absent without one, when withheld, and for any other kind
   form,                               // the questions to answer: each description is evidence, each option's description its consequence
   answers,                            // the recorded answer, or null
   evidence,                           // what the agent checked, see Evidence; [] when none or withheld
@@ -193,7 +196,7 @@ be dismissed but not answered.
 openDecisions, watchGap?}]}`: one row per thread neither archived nor snoozed (or archived
 and brought back by a watch gap, see [Watches](#watches), or by a finding's decision, see
 [Findings](#findings)), newest activity first,
-counting its open decisions; `view=archived` lists the archived threads and `view=snoozed` the
+counting its open decisions, never its Notices; `view=archived` lists the archived threads and `view=snoozed` the
 threads whose snooze is in force instead. `GET /today`
 returns `{apiVersion: 1, decisions, snoozed, undelivered, reading, nextCheckInAt, threadTitles}`: every open decision across threads,
 archived ones included, oldest first (by when it was asked, and questions asked in the same
@@ -401,6 +404,45 @@ Delivery is at least once. `POST /decisions/{decisionId}/reply/acknowledge` mark
 reply done, which takes the decision out of Today's `undelivered`; acknowledging again
 succeeds. A credential revoked or expired after asking can no longer ask or read; what it asked
 stays in Today.
+
+### Notices
+
+A Notice tells the operator something and asks nothing. An outside agent posts one with
+`POST /decisions`, with `read-write` scope, sending `notice` in place of `question` or `form`:
+
+```ts
+{
+  commandId,
+  notice,                             // the headline, under a question's headline rules
+  context?, evidence?,                // as an ask takes them
+  expiresAt?,                         // ISO 8601 with a UTC offset: later than now, at most 7 days ahead; 24 hours from now when omitted
+  threadId?, subject?, source?,       // placed, and its source checked, as an ask is
+}
+```
+
+It shares the outside decision's routes, storage, outside task, `commandId` replay and secret
+refusal, and those routes' asker-only access, so everything above holds for it except what follows.
+Like a decision, it can still be read in Today and its thread by any credential with `read` scope,
+and dismissed by any with `read-write`.
+
+- `question`, `form`, `deadline`, `preparationMinutes` or any other field is `400 invalid-input`, as
+  is an `expiresAt` that is past or more than 7 days ahead, or a `source` with a `replyWebhook`,
+  which nothing would call. Nothing is stored.
+- Reads show it with `kind: "notice"`, its headline in `question`, its detail in `context`, and
+  `form`, `answers` and `deadline` null. `GET /decisions` lists it with the credential's decisions.
+- It shows in Today's `decisions` at once, whatever its credential's delivery policy, and never
+  alerts under any of them, nor reads `atRisk`.
+- It is no decision: its thread's `openDecisions` leaves it out, and its outside task reads `done`.
+- The operator can only dismiss it. Answering or snoozing it is `400 invalid-input`. A snooze of
+  its thread hides it as it does the thread's decisions.
+- Dismissing it, or letting it expire, records no reply, whatever its `source`. The asker reads
+  it back as `dismissed`, or once expired as `withdrawn` with `disposedAt` equal to `expiresAt`.
+- `POST /decisions/{decisionId}/update` takes `{commandId, notice, context?, evidence?, expiresAt?}`
+  for it and replaces all of it, so an omitted `expiresAt` is 24 hours from the update. A `notice`
+  for a decision, or a `question` or `form` for a Notice, is `400 invalid-input`.
+
+Notices are marked by `outside_tasks.notice`; every outside task from before they existed holds a
+decision.
 
 ## Watches
 

@@ -38,20 +38,40 @@ export function statusLabel(decision: AssistantDecision): string {
 
 /** What Today announces for the status the service returned, which a replay can make differ from the action sent. */
 export function settledAnnouncement(
-  status: AssistantDecision["status"],
+  decision: Pick<AssistantDecision, "status" | "kind">,
 ): string | null {
-  return status === "answered"
+  return decision.status === "answered"
     ? "Answer recorded."
-    : status === "dismissed"
-      ? "Decision dismissed."
+    : decision.status === "dismissed"
+      ? `${cardNoun(decision)} dismissed.`
       : null;
 }
 
+/** What a card is called: "Notice", as it asks nothing, else `otherwise`, such as "decision" within a sentence. */
+export const cardNoun = (
+  decision: Pick<AssistantDecision, "kind">,
+  otherwise = "Decision",
+) => (decision.kind === "notice" ? "Notice" : otherwise);
+
+/** A card's title: its question or headline, or that it is withheld. */
+export const cardTitle = (
+  decision: Pick<AssistantDecision, "question" | "kind">,
+) =>
+  decision.question ??
+  `${cardNoun(decision, "Question")} withheld: cab can't show it safely.`;
+
+/** What Today announces when a focused card leaves for no reason this page knows, as when it expires. */
+export const closedAnnouncement = (decision: Pick<AssistantDecision, "kind">) =>
+  `That ${cardNoun(decision, "decision")} is no longer open.`;
+
 /** Why a card's Undo window ended by itself: the decision it acted on changed, or is now settled. */
-export function undoCancelledNote(status: AssistantDecision["status"]): string {
-  return status === "open"
-    ? "This decision was updated, so your choice was cancelled and nothing was sent. Check it and choose again."
-    : "This decision is no longer open, so your choice was cancelled and nothing was sent.";
+export function undoCancelledNote(
+  decision: Pick<AssistantDecision, "status" | "kind">,
+): string {
+  const card = cardNoun(decision, "decision");
+  return decision.status === "open"
+    ? `This ${card} was updated, so your choice was cancelled and nothing was sent. Check it and choose again.`
+    : `This ${card} is no longer open, so your choice was cancelled and nothing was sent.`;
 }
 
 /** Why an open card's typed or chosen answer went with no Undo window running. */
@@ -61,6 +81,17 @@ export const draftClearedNote =
 /** How many decisions are open: "1 decision", "4 decisions". */
 export function decisionCount(count: number): string {
   return count === 1 ? "1 decision" : `${count} decisions`;
+}
+
+/** What a list of cards holds, its Notices counted apart: "2 decisions, 1 Notice". */
+export function cardCount(
+  cards: readonly Pick<AssistantDecision, "kind">[],
+): string {
+  const notices = cards.filter((card) => card.kind === "notice").length;
+  const decisions = decisionCount(cards.length - notices);
+  if (!notices) return decisions;
+  const posted = notices === 1 ? "1 Notice" : `${notices} Notices`;
+  return notices === cards.length ? posted : `${decisions}, ${posted}`;
 }
 
 /**
@@ -125,12 +156,12 @@ export function recordedAnswer(decision: AssistantDecision): string {
     : statusLabel(decision);
 }
 
-/** Who asked a decision from outside cab, by the credential it was asked with; null for cab's own. */
+/** Who asked a decision or posted a Notice from outside cab, by its credential; null for cab's own. */
 export function outsideNote(
-  decision: Pick<AssistantDecision, "outside">,
+  decision: Pick<AssistantDecision, "outside" | "kind">,
 ): string | null {
   return decision.outside
-    ? `Asked from outside cab by ${decision.outside.name}`
+    ? `${decision.kind === "notice" ? "Posted" : "Asked"} from outside cab by ${decision.outside.name}`
     : null;
 }
 
@@ -229,12 +260,13 @@ export function cardFrame(
 }
 
 /**
- * The one context line a Today card shows under its title: a lone question's description,
- * unless it only repeats the title; null for none.
+ * The one context line a Today card shows under its title: a Notice's context, or a lone
+ * question's description, unless it only repeats the title; null for none.
  */
 export function contextLine(
-  decision: Pick<AssistantDecision, "question" | "form">,
+  decision: Pick<AssistantDecision, "question" | "form" | "context">,
 ): string | null {
+  if (decision.context) return decision.context;
   const [question, ...others] = decision.form?.questions ?? [];
   const description = question?.description;
   return !others.length && description && description !== decision.question

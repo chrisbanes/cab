@@ -199,9 +199,12 @@ export const assistantDecisionSchema = z
     /** Opaque; changes whenever the decision is answered, dismissed or otherwise changed. */
     revision: z.number().int().positive().safe(),
     status: assistantDecisionStatusSchema,
-    kind: z.enum(["plain", "form", "native"]),
-    /** Redacted at read time: the question, form and answers are null when they cannot be shown safely. */
+    /** `notice`: a card an outside agent posted that asks nothing, so its form and answers are null. */
+    kind: z.enum(["plain", "form", "native", "notice"]),
+    /** Redacted at read time: the question (a Notice's headline), form and answers are null when they cannot be shown safely. */
     question: z.string().min(1).max(assistantTextLimit).nullable(),
+    /** A Notice's detail; absent when it has none or is withheld, and for any other kind. */
+    context: z.string().min(1).max(16000).optional(),
     form: questionFormSchema.nullable(),
     answers: questionAnswersSchema.nullable(),
     /** What the agent checked before asking; empty when it gave none or the decision is withheld. */
@@ -309,10 +312,18 @@ const outsideFields = {
     .optional(),
 };
 const [askedQuestion, askedForm] = questionToolArgumentsSchema.options;
-/** An agent outside cab asks a decision: the agent ask tool's fields, keyed by `commandId`. */
+/** A Notice's content: its headline in `notice`, and none of a question's own fields. */
+const postedNotice = askedQuestion
+  .omit({ question: true, deadline: true, preparationMinutes: true })
+  .extend({ notice: askedQuestion.shape.question });
+/**
+ * An agent outside cab asks a decision, with the agent ask tool's fields, or posts a Notice, which
+ * asks nothing; keyed by `commandId`.
+ */
 export const assistantOutsideDecisionCreateSchema = z.union([
   askedQuestion.extend(outsideFields).strict(),
   askedForm.extend(outsideFields).strict(),
+  postedNotice.extend(outsideFields).strict(),
 ]);
 export type AssistantOutsideDecisionCreate = z.infer<
   typeof assistantOutsideDecisionCreateSchema
@@ -323,12 +334,14 @@ export type AssistantOutsideDecisionCreateInput = z.input<
 >;
 
 /**
- * An agent outside cab replaces the content of an open decision it asked: every field an ask
- * takes for its question, so one left out is cleared. Its thread, subject and source never change.
+ * An agent outside cab replaces the content of an open decision it asked, or Notice it posted:
+ * every field the first request takes for its content, so one left out is cleared. Its thread,
+ * subject and source never change, nor whether it is a Notice.
  */
 export const assistantOutsideDecisionUpdateSchema = z.union([
   askedQuestion.extend({ commandId: uuid }).strict(),
   askedForm.extend({ commandId: uuid }).strict(),
+  postedNotice.extend({ commandId: uuid }).strict(),
 ]);
 export type AssistantOutsideDecisionUpdate = z.infer<
   typeof assistantOutsideDecisionUpdateSchema
