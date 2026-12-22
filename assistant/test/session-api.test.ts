@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test, type TestContext } from "node:test";
+import { PasswordAuth } from "../server/auth.js";
 import { createFixture, sessionClient } from "./fixtures.js";
 
 /** The `name=value` part of a reply's session cookie, if it sets one. */
@@ -44,4 +48,123 @@ test("a session read sets the cookie only when it starts a new session", async (
   const signedIn = await client.get("/api/session");
   assert.equal(await authenticated(signedIn), true);
   assert.equal(setCookie(signedIn), undefined);
+});
+
+const DAY = 24 * 60 * 60 * 1_000;
+const ORIGIN = "http://127.0.0.1:8788";
+
+/** A `PasswordAuth` on a clock the test moves, with the real default lifetimes. */
+async function clockedAuth(
+  t: TestContext,
+  options: Partial<Parameters<typeof PasswordAuth.open>[0]> = {},
+) {
+  const dir = await mkdtemp(join(tmpdir(), "cab-auth-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const authFile = join(dir, "auth.json");
+  await PasswordAuth.initialize(authFile, "pa55word");
+  const clock = { now: 1_000_000 };
+  const auth = await PasswordAuth.open({
+    authFile,
+    origins: [ORIGIN],
+    now: () => clock.now,
+    ...options,
+  });
+  t.after(() => auth.close());
+  return { auth, clock, authFile };
+}
+
+async function signIn(auth: PasswordAuth) {
+  const anonymous = auth.createAnonymousSession(ORIGIN);
+  const session = await auth.authenticate(anonymous.id, "pa55word", ORIGIN);
+  assert.ok(session);
+  return session;
+}
+
+test("a sign-in used every 29 days lasts 90 days, and one idle for 30 days ends", async (t) => {
+  const { auth, clock } = await clockedAuth(t);
+  const start = clock.now;
+  const used = await signIn(auth);
+  const idle = await signIn(auth);
+  clock.now = start + 29 * DAY;
+  assert.ok(auth.getSession(used.id, ORIGIN));
+  const peeked = await signIn(auth);
+  clock.now = start + 30 * DAY;
+  assert.equal(auth.getSession(idle.id, ORIGIN), undefined);
+  clock.now = start + 45 * DAY;
+  assert.ok(auth.peekSession(peeked.id, ORIGIN)); // peeking does not refresh
+  clock.now = start + 58 * DAY;
+  assert.ok(auth.getSession(used.id, ORIGIN));
+  clock.now = start + 59 * DAY;
+  assert.equal(auth.getSession(peeked.id, ORIGIN), undefined);
+  assert.ok(auth.getSession(used.id, ORIGIN));
+  clock.now = start + 87 * DAY;
+  assert.ok(auth.getSession(used.id, ORIGIN));
+  clock.now = start + 89 * DAY;
+  assert.ok(auth.getSession(used.id, ORIGIN));
+  clock.now = start + 90 * DAY;
+  assert.equal(auth.getSession(used.id, ORIGIN), undefined);
+});
+
+test("a full table of sign-ins still takes new sessions by dropping the least recently used sign-in", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "cab-auth-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const authFile = join(dir, "auth.json");
+  await PasswordAuth.initialize(authFile, "pa55word");
+  const verifier = Buffer.from(
+    (JSON.parse(await readFile(authFile, "utf8")) as { verifier: string })
+      .verifier,
+    "base64url",
+  );
+  const clock = { now: 1_000_000 };
+  // The real sign-in path, with the 256 scrypt derivations replaced by the stored verifier.
+  const auth = await PasswordAuth.open({
+    authFile,
+    origins: [ORIGIN],
+    now: () => clock.now,
+    derivePassword: async () => verifier,
+  });
+  t.after(() => auth.close());
+  const held = [];
+  for (let i = 0; i < 256; i += 1) {
+    clock.now += 1_000;
+    held.push(await signIn(auth));
+  }
+  clock.now += 1_000;
+  assert.ok(auth.getSession(held[0]!.id, ORIGIN)); // now the most recently used
+  clock.now += 1_000;
+  const anonymous = auth.createAnonymousSession(ORIGIN);
+  assert.ok(auth.peekSession(anonymous.id, ORIGIN));
+  assert.equal(auth.peekSession(held[1]!.id, ORIGIN), undefined);
+  assert.ok(auth.peekSession(held[0]!.id, ORIGIN));
+  clock.now += 1_000;
+  const next = await auth.authenticate(anonymous.id, "pa55word", ORIGIN);
+  assert.ok(next);
+  assert.ok(auth.peekSession(held[2]!.id, ORIGIN));
+  assert.ok(auth.peekSession(next.id, ORIGIN));
+});
+
+test("the session cookie lasts as long as the sign-in and stays HttpOnly and SameSite=Strict", async (t) => {
+  const fixture = await createFixture(t);
+  const web = await fixture.startWeb();
+  const attributes = (response: Response) =>
+    response.headers.get("set-cookie")?.split("; ").slice(1);
+  const expected = ["Path=/", "Max-Age=7776000", "HttpOnly", "SameSite=Strict"];
+  assert.deepEqual(
+    attributes(await fetch(`${web.origin}/api/session`)),
+    expected,
+  );
+  const anonymous = await fetch(`${web.origin}/api/session`);
+  const login = await fetch(`${web.origin}/api/login`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      origin: web.origin,
+      cookie: setCookie(anonymous)!,
+      "x-csrf-token": ((await anonymous.json()) as { csrfToken: string })
+        .csrfToken,
+    },
+    body: JSON.stringify({ password: web.password }),
+  });
+  assert.equal(login.status, 200);
+  assert.deepEqual(attributes(login), expected);
 });

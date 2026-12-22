@@ -1147,7 +1147,7 @@ export class AssistantHttp {
     const secure = new URL(origin).protocol === "https:";
     const name = this.cookieNames.get(origin)!;
     const cookie = (id: string) =>
-      `${name}=${id}; Path=/; HttpOnly; SameSite=Strict${secure ? "; Secure" : ""}`;
+      `${name}=${id}; Path=/; Max-Age=${Math.floor(this.auth.absoluteTimeoutMs / 1_000)}; HttpOnly; SameSite=Strict${secure ? "; Secure" : ""}`;
     const id = cookieId(request, name);
     const session = id ? this.auth.getSession(id, origin) : undefined;
     const current = (held: Session | undefined) => {
