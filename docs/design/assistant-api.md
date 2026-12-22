@@ -1465,7 +1465,7 @@ with their occurrences, links and per-watch link exclusions, agents' next steps,
 recorded alerts and looks. `outside_tasks` records each outside task's credential and subject. The VAPID key pair is
 `push-vapid.json` in the data directory, owner-only, created on first use. Its migrations start at 1, and a service refuses a
 database newer than it understands. Sign-in sessions are held in memory, so a restart
-signs browsers out; the password verifier is `auth.json` in the data directory. One
+signs every browser out; the password verifier is `auth.json` in the data directory. One
 service serves a data directory at a time: it holds an exclusive lock on `service.lock`,
 which the operating system releases when the process exits however it exits, and a
 second service on the same directory refuses to start until then. On shutdown the
@@ -1585,6 +1585,13 @@ Every operation accepts one of two:
   refused. Each origin has its own sessions: a cookie from one
   authenticates nothing through another, and the cookie is `Secure` for an `https` origin.
   `POST` also requires that origin as `Origin` and the session's `x-csrf-token`.
+  A sign-in lasts 30 days without use and 90 days in all, and the cookie carries a matching
+  `Max-Age` of 90 days; the service's own expiry decides. Every request counts as use; an open
+  change stream alone does not keep a sign-in. Sessions are held in memory, so restarting the
+  service ends every sign-in and signs a lost device out; it does not revoke bearer
+  credentials, which [Settings](#settings) revokes, or stop alerts to a device already
+  subscribed. A changed password applies from the next restart. At most 256 sessions are held; a new one evicts the oldest
+  anonymous session, or, when all are signed in, the least recently used sign-in.
 - **Bearer credential.** `Authorization: Bearer` with a credential from
   `cab-assistant credential issue`: `GET` needs `read` scope and `POST` needs
   `read-write`. A `POST` checks the credential again after reading the body, just

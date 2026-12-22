@@ -14,8 +14,8 @@ const SALT_LENGTH = 16;
 const SCRYPT_COST = 16_384;
 const SCRYPT_BLOCK_SIZE = 8;
 const SCRYPT_PARALLELISM = 1;
-const DEFAULT_IDLE_TIMEOUT_MS = 30 * 60 * 1_000;
-const DEFAULT_ABSOLUTE_TIMEOUT_MS = 12 * 60 * 60 * 1_000;
+const DEFAULT_IDLE_TIMEOUT_MS = 30 * 24 * 60 * 60 * 1_000;
+const DEFAULT_ABSOLUTE_TIMEOUT_MS = 90 * 24 * 60 * 60 * 1_000;
 const DEFAULT_LOGIN_FAILURE_LIMIT = 5;
 const DEFAULT_LOGIN_LOCKOUT_MS = 60 * 1_000;
 const MAX_ACTIVE_DERIVATIONS = 4;
@@ -256,7 +256,7 @@ export class PasswordAuth {
   private readonly randomBytes: RandomBytes;
   private readonly derivePassword: (password: string) => Promise<Buffer>;
   private readonly idleTimeoutMs: number;
-  private readonly absoluteTimeoutMs: number;
+  readonly absoluteTimeoutMs: number;
   private readonly loginFailureLimit: number;
   private readonly loginLockoutMs: number;
   private readonly salt: Buffer;
@@ -476,11 +476,13 @@ export class PasswordAuth {
       throw invalidAuthConfiguration();
     this.removeExpiredSessions();
     if (this.sessions.size >= MAX_SESSIONS) {
-      const oldestAnonymous = [...this.sessions.values()]
-        .filter((session) => !session.authenticated)
-        .sort((left, right) => left.createdAt - right.createdAt)[0];
-      if (!oldestAnonymous) throw invalidAuthConfiguration();
-      this.sessions.delete(oldestAnonymous.idHash);
+      // Anonymous sessions go first (oldest); otherwise the least recently used sign-in.
+      const held = [...this.sessions.values()];
+      const anonymous = held.filter((session) => !session.authenticated);
+      const evicted = anonymous.length
+        ? anonymous.sort((left, right) => left.createdAt - right.createdAt)[0]!
+        : held.sort((left, right) => left.lastUsedAt - right.lastUsedAt)[0]!;
+      this.sessions.delete(evicted.idHash);
     }
     const id = random(this.randomBytes, 32).toString("base64url");
     const csrfToken = random(this.randomBytes, 32).toString("base64url");
