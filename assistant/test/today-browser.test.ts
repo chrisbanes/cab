@@ -2044,3 +2044,117 @@ test("a failed answer's alert in a tall open Today card comes into view above it
     assert.ok(shown.y >= box.y, `alert above the card at ${width}`);
   }
 });
+
+test("a snoozed decision is a Today card with its wake time and End snooze, unless at risk, when it stays in the main list", async (t, browser) => {
+  const { f, page } = await signedInPage(t, browser);
+  const [train, boiler] = (
+    await askedIn(f, "Plan the trip", [
+      { question: "Which train should I take?" },
+      {
+        question: "Which engineer should come?",
+        deadline: new Date(Date.now() + 60_000).toISOString(),
+      },
+    ])
+  ).ids;
+  assert.ok(train && boiler);
+  for (const id of [train, boiler])
+    await f.service.assistant.snoozeDecision(
+      id,
+      { commandId: randomUUID(), until: Date.now() + 3_600_000 },
+      f.service.access(),
+      () => {},
+    );
+  await page.reload();
+  const snoozed = page.getByRole("region", { name: "Snoozed" });
+  const card = snoozed.getByRole("article", {
+    name: "Which train should I take?",
+  });
+  // cab's frame with the Snoozed chip, the title alone, and End snooze as the only action.
+  const frame = card.locator(".decision-frame");
+  await frame.getByText("cab", { exact: true }).waitFor();
+  await frame.getByText(/^◷ Snoozed · until /).waitFor();
+  assert.equal(await card.locator(".decision-context").count(), 0);
+  assert.deepEqual(
+    await card.locator(".decision-actions").getByRole("button").allInnerTexts(),
+    ["End snooze"],
+  );
+
+  // At risk despite its snooze: in the main list with the At risk chip, not under Snoozed.
+  await page
+    .locator(`#decision-${boiler}`)
+    .getByText(/^▲ At risk · /)
+    .waitFor();
+  assert.equal(await snoozed.getByText("Which engineer").count(), 0);
+
+  await card.getByRole("button", { name: "End snooze" }).click();
+  await page.locator(`#decision-${train}`).waitFor();
+  await snoozed.waitFor({ state: "detached" });
+});
+
+test("a reply not delivered is a Today card with its recorded answer, the failure, Copy reply and Done, and Done moves to the next reply", async (t, browser) => {
+  const { f, page } = await signedInPage(t, browser);
+  const { credential } = f.service.credentials.issue({
+    name: "Fantasy bot",
+    scope: "read-write",
+    apps: ["web"],
+  });
+  const ids: string[] = [];
+  for (const question of ["First?", "Second?"]) {
+    const { response } = await f.service.assistant.askFromOutside(
+      credential.id,
+      {
+        commandId: randomUUID(),
+        question,
+        source: {
+          app: "web",
+          url: "https://example.com/",
+          replyWebhook: "https://example.com/hook",
+        },
+      },
+      f.service.access(),
+      () => {},
+    );
+    await f.service.assistant.dismiss(
+      response.decision.id,
+      {
+        commandId: randomUUID(),
+        expectedRevision: response.decision.revision,
+      },
+      f.service.access(),
+      () => {},
+    );
+    ids.push(response.decision.id);
+  }
+  // A revoked credential's reply fails at once.
+  f.service.credentials.revoke(credential.id);
+  await f.service.replies.deliver();
+  await page.reload();
+  const [first, second] = ids.map((id) => page.locator(`#undelivered-${id}`));
+
+  const card = first!.getByRole("article", { name: "First?" });
+  const frame = card.locator(".decision-frame");
+  await frame.getByRole("link", { name: "Fantasy bot", exact: true }).waitFor();
+  await frame.getByText("✕ Reply not delivered").waitFor();
+  await card.locator(".decision-recorded").getByText("Dismissed").waitFor();
+  await card
+    .locator(".decision-context")
+    .getByText("Reply not delivered to Web: credential revoked")
+    .waitFor();
+  assert.deepEqual(
+    await card.locator(".decision-actions").getByRole("button").allInnerTexts(),
+    ["Copy reply", "Done"],
+  );
+
+  await card.getByRole("button", { name: "Done" }).click();
+  await first!.waitFor({ state: "detached" });
+  assert.equal(
+    await second!
+      .locator(".decision-title")
+      .evaluate((title) => title === document.activeElement),
+    true,
+  );
+  await page
+    .getByRole("status")
+    .filter({ hasText: "Reply marked done. Moved to the next reply." })
+    .waitFor({ state: "attached" });
+});

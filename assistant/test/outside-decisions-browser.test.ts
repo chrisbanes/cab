@@ -174,7 +174,7 @@ test("a failed reply comes back to Today with Copy reply, Open and Done", async 
   );
   const [opened] = await Promise.all([
     page.context().waitForEvent("page"),
-    card.getByRole("link", { name: "Open in Web" }).click(),
+    card.getByRole("link", { name: "Fantasy bot", exact: true }).click(),
   ]);
   await opened.waitForLoadState();
   assert.equal(opened.url(), url);

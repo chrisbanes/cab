@@ -139,7 +139,7 @@ test("a decision is snoozed and woken in Today, and its thread's snooze hides it
   await page.getByRole("button", { name: "For 1 hour" }).click();
   await snoozed(page)
     .first()
-    .getByText(/^Snoozed until /)
+    .getByText(/^◷ Snoozed · until /)
     .waitFor();
   await until(async () => (await decisions(page).count()) === 0);
   await snoozed(page)
@@ -168,8 +168,9 @@ test("a decision is snoozed and woken in Today, and its thread's snooze hides it
   await page.getByRole("link", { name: "Today" }).click();
   await snoozed(page)
     .first()
-    .getByText(/^Its thread is snoozed until /)
+    .getByText(/^◷ Snoozed · until /)
     .waitFor();
+  await snoozed(page).first().getByText("Snoozed with its thread").waitFor();
   assert.equal(await decisions(page).count(), 0);
   // Found again through Threads, which lists it under Snoozed meanwhile.
   await page.getByRole("link", { name: "Threads" }).click();

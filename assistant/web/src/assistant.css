@@ -146,6 +146,7 @@
 
 .decision-list,
 .decision-thread-list,
+.snoozed-list,
 .reading-list,
 .thread-rows {
   display: grid;
@@ -569,25 +570,6 @@
 }
 
 .decision-preparation {
-  margin: 0;
-}
-
-.snoozed-list {
-  display: grid;
-  gap: var(--space-8);
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-
-.snoozed-decision {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-8);
-}
-
-.snoozed-decision > p {
   margin: 0;
 }
 
