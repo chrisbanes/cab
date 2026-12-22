@@ -125,7 +125,7 @@ test("an outside decision's Today card names its asker, linked to the source it 
   );
 });
 
-test("a failed reply comes back to Today with Copy reply, Open and Done", async (t, browser) => {
+test("a failed reply comes back to Today with Copy reply, a link to its source and Done", async (t, browser) => {
   const { f, web, page } = await signedInPage(t, browser);
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"], {
     origin: web.origin,

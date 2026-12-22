@@ -1465,7 +1465,7 @@ function UndeliveredReply({
       if (li?.contains(document.activeElement)) onLeave(id);
     };
   }, [onLeave, id]);
-  const headingId = `undelivered-${decision.id}-title`;
+  const headingId = `undelivered-${id}-title`;
   return (
     <li ref={card} className="snoozed-decision" id={`undelivered-${id}`}>
       <article className="decision" data-today aria-labelledby={headingId}>
@@ -1483,7 +1483,9 @@ function UndeliveredReply({
           </a>
         </h3>
         <p className="body decision-recorded">{recordedAnswer(decision)}</p>
-        <p className="decision-context">{replyNote(decision)}</p>
+        <p className="decision-context decision-failure">
+          {replyNote(decision)}
+        </p>
         {command.notice}
         <div className="decision-actions">
           {text && (

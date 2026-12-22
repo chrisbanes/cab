@@ -2125,9 +2125,14 @@ test("a reply not delivered is a Today card with its recorded answer, the failur
     );
     ids.push(response.decision.id);
   }
-  // A revoked credential's reply fails at once.
+  // A revoked credential's reply fails at once; the second fails with a long reason.
   f.service.credentials.revoke(credential.id);
   await f.service.replies.deliver();
+  const reason =
+    "the webhook refused the reply (403): the credential no longer allows replies to this web source";
+  f.db
+    .prepare("UPDATE replies SET failure = ? WHERE decisionId = ?")
+    .run(reason, ids[1]!);
   await page.reload();
   const [first, second] = ids.map((id) => page.locator(`#undelivered-${id}`));
 
@@ -2143,6 +2148,17 @@ test("a reply not delivered is a Today card with its recorded answer, the failur
   assert.deepEqual(
     await card.locator(".decision-actions").getByRole("button").allInnerTexts(),
     ["Copy reply", "Done"],
+  );
+
+  // A long failure wraps whole inside its card, never cut.
+  const failure = second!.locator(".decision-context");
+  await failure.getByText(`Reply not delivered to Web: ${reason}`).waitFor();
+  assert.ok(
+    await failure.evaluate(
+      (line) =>
+        line.scrollWidth <= line.clientWidth &&
+        line.scrollHeight <= line.clientHeight,
+    ),
   );
 
   await card.getByRole("button", { name: "Done" }).click();

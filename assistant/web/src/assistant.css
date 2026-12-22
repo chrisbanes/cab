@@ -1104,6 +1104,12 @@
   white-space: nowrap;
 }
 
+/* A reply's failure shows whole: its card never opens to show the rest. */
+.decision[data-today] .decision-context.decision-failure {
+  overflow: visible;
+  white-space: pre-wrap;
+}
+
 .decision-details:not([hidden]) {
   display: grid;
   gap: var(--space-8);
