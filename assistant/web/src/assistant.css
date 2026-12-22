@@ -532,10 +532,10 @@
   vertical-align: baseline;
 }
 
-/* A label breaks only at a word that does not fit, never letter by letter beside a long value. */
+/* A label keeps room for a short word or two beside a long value, and breaks a longer word anywhere. */
 .decision-facts th {
+  min-width: calc(10ch + 2 * var(--space-12));
   font-weight: 600;
-  overflow-wrap: break-word;
 }
 
 .decision-facts tr + tr > * {
@@ -964,23 +964,20 @@
   padding: var(--space-12) 14px;
 }
 
-/* An open card is about one phone screen at most, and never taller than the viewport; longer content scrolls within it. */
-.decision[data-expanded] {
-  max-height: min(640px, 100dvh);
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
-
 /* The action row is the card's last part, after a hairline, in place on a collapsed card. */
 .decision[data-today] > .decision-actions {
   position: static;
   order: 0;
+  padding-bottom: var(--space-8);
   border-top: 1px solid var(--line);
 }
 
-/* On an open card it stays at the card's end while the card scrolls, taking the card's bottom padding so nothing shows below it. */
+/* An open card is about one phone screen at most, and never taller than the viewport; longer content scrolls within it. Its row stays at its end meanwhile, taking the card's bottom padding so nothing shows below it. */
 .decision[data-expanded] {
+  max-height: min(640px, 100dvh);
   padding-bottom: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .decision[data-expanded] > .decision-actions {
@@ -990,7 +987,7 @@
   padding-bottom: max(var(--space-12), env(safe-area-inset-bottom));
 }
 
-/* Within the card: the name gives way, with an ellipsis, to the time and the chip. */
+/* Within the card: the name and "no link here" give way, with an ellipsis, to the time and the chip. */
 .decision-frame {
   display: flex;
   align-items: center;
@@ -1006,7 +1003,8 @@
   flex: none;
 }
 
-.decision-asker {
+.decision-asker,
+.decision-asker-note {
   overflow: hidden;
   text-overflow: ellipsis;
 }

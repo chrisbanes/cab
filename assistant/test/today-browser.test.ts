@@ -1968,3 +1968,51 @@ test("an update to an open Today card keeps it open, focused and the same elemen
   assert.equal(await title.getAttribute("aria-expanded"), "true");
   assert.equal(await focusedId(page), `decision-${train}`);
 });
+
+test("a fact table stays inside its Today card at every width, with long labels cut and short ones whole", async (t, browser) => {
+  const { f, page } = await signedInPage(t, browser);
+  const [id] = await askedThree(f, page, [
+    {
+      question: "Turn on evidence isolation?",
+      evidence: [
+        {
+          kind: "fact",
+          label: "CAB_ASSISTANT_EVIDENCE_ISOLATION",
+          value: "On for live evidence runs",
+        },
+        {
+          kind: "fact",
+          label: "Check 1",
+          value: "Passed on every platform. ".repeat(19),
+        },
+      ],
+    },
+  ]);
+  await page.getByRole("link", { name: "Today" }).click();
+  const card = page.locator(`#decision-${id}`);
+  await card.getByRole("table", { name: "Facts" }).waitFor();
+  for (const width of [320, 390, 1366]) {
+    await page.setViewportSize({ width, height: 800 });
+    const fit = await card.evaluate((element) => {
+      const table = element.querySelector(".decision-facts")!;
+      const short = [...table.querySelectorAll("th")].find(
+        (th) => th.textContent === "Check 1",
+      )!;
+      const range = document.createRange();
+      range.selectNodeContents(short);
+      return {
+        tableEnd: table.getBoundingClientRect().right,
+        cardEnd: element.getBoundingClientRect().right,
+        shortLines: new Set(
+          [...range.getClientRects()].map((rect) => Math.round(rect.top)),
+        ).size,
+        pageFits:
+          document.documentElement.scrollWidth <=
+          document.documentElement.clientWidth,
+      };
+    });
+    assert.ok(fit.tableEnd <= fit.cardEnd, `table past the card at ${width}`);
+    assert.equal(fit.shortLines, 1, `"Check 1" broken at ${width}`);
+    assert.equal(fit.pageFits, true, `page scrolls sideways at ${width}`);
+  }
+});

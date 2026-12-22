@@ -471,6 +471,11 @@ export function DecisionCard({
   const [answering, setAnswering] = useState("");
   const [sending, setSending] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  // A failed answer's alert comes into view, even from the top of a tall open card.
+  const noticeRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (notice) noticeRef.current?.scrollIntoView({ block: "nearest" });
+  }, [notice]);
   // A follow-up sent from this card; the decision stays open.
   const [discussed, setDiscussed] = useState(false);
   // The whole request whose outcome is unknown: only its own retry is offered, and it resends
@@ -813,7 +818,11 @@ export function DecisionCard({
   const notices = (
     <>
       {notice && (
-        <Alert variant={unconfirmed ? "warning" : "destructive"} role="alert">
+        <Alert
+          ref={noticeRef}
+          variant={unconfirmed ? "warning" : "destructive"}
+          role="alert"
+        >
           {notice}
         </Alert>
       )}
@@ -1133,7 +1142,9 @@ function CardFrame({
       ) : (
         <span className="decision-asker">{frame.name}</span>
       )}
-      {frame.note && <span className="muted">{frame.note}</span>}
+      {frame.note && (
+        <span className="muted decision-asker-note">{frame.note}</span>
+      )}
       <time
         className="decision-asked"
         dateTime={new Date(decision.createdAt).toISOString()}

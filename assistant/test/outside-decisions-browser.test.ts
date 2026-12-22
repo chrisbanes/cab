@@ -97,22 +97,27 @@ test("an outside decision's Today card names its asker, linked to the source it 
   assert.equal(await frame.getByRole("link").count(), 0);
 
   // On a phone the whole frame stays inside its card: the name is cut, the page never scrolls sideways.
-  await page.setViewportSize({ width: 390, height: 800 });
-  const fit = await other.evaluate((card) => {
-    const row = card.querySelector(".decision-frame")!;
-    const asker = row.querySelector<HTMLElement>(".decision-asker")!;
-    return {
-      lastEnd: row.lastElementChild!.getBoundingClientRect().right,
-      cardEnd: card.getBoundingClientRect().right,
-      cut: asker.scrollWidth > asker.clientWidth,
-      pageFits:
-        document.documentElement.scrollWidth <=
-        document.documentElement.clientWidth,
-    };
-  });
-  assert.ok(fit.lastEnd <= fit.cardEnd, `chip ends at ${fit.lastEnd}`);
-  assert.equal(fit.cut, true);
-  assert.equal(fit.pageFits, true);
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 800 });
+    const fit = await other.evaluate((card) => {
+      const row = card.querySelector(".decision-frame")!;
+      const asker = row.querySelector<HTMLElement>(".decision-asker")!;
+      return {
+        lastEnd: row.lastElementChild!.getBoundingClientRect().right,
+        cardEnd: card.getBoundingClientRect().right,
+        cut: asker.scrollWidth > asker.clientWidth,
+        pageFits:
+          document.documentElement.scrollWidth <=
+          document.documentElement.clientWidth,
+      };
+    });
+    assert.ok(
+      fit.lastEnd <= fit.cardEnd,
+      `chip ends at ${fit.lastEnd} at ${width}`,
+    );
+    assert.equal(fit.cut, true);
+    assert.equal(fit.pageFits, true);
+  }
   await other.getByRole("heading").getByRole("button").click();
   assert.equal(
     await other.getByRole("link", { name: /^Continue in/ }).count(),
