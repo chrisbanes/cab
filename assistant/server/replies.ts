@@ -26,13 +26,14 @@ const t3TimeoutMs = 30_000;
 const webTimeoutMs = 10_000;
 const stderrBytes = 64 * 1024;
 
-/** SQL true when outside task `o` has a source cab can reply to: T3, or web with a webhook. */
-const replyable = `(json_valid(o.source) AND (json_extract(o.source, '$.app') = 't3'
+/** SQL true when outside task `o` is no Notice and has a source cab can reply to: T3, or web with a webhook. */
+const replyable = `(o.notice = 0 AND json_valid(o.source) AND (json_extract(o.source, '$.app') = 't3'
   OR (json_extract(o.source, '$.app') = 'web' AND json_extract(o.source, '$.replyWebhook') IS NOT NULL)))`;
 
 /**
  * Records the reply an outside decision's settlement owes, inside the caller's transaction, when
- * its source can be replied to. Nothing for a decision cab asked itself or one with no reply route.
+ * its source can be replied to. Nothing for a decision cab asked itself, one with no reply route or
+ * a Notice.
  */
 export function enqueueReply(
   db: Database,

@@ -26,11 +26,12 @@ import type { AssistantClient } from "./assistant-api.js";
 import { randomUUID } from "./browser-crypto.js";
 import { Button, ResourceStatus, StatusBadge } from "./components.js";
 import {
+  cardCount,
   cardFrame,
+  cardTitle,
   closureNote,
   contextLine,
   decisionChip,
-  decisionCount,
   collapsedFacts,
   draftClearedNote,
   evidenceStatusLabels,
@@ -74,6 +75,9 @@ const refusalCopy: Record<string, string> = {
   "invalid-input": "Answer every required question.",
   forbidden: "cab can't show this question safely, so it can't be answered.",
 };
+
+const noticeConflictCopy =
+  "This Notice changed or was already settled. Showing the latest.";
 
 /**
  * Answers that start as the form preselects: chosen options, prefilled text. A form with a
@@ -371,8 +375,9 @@ function FactStatus({ item }: { item: Fact }) {
 
 /**
  * One decision: its question, evidence and each option's consequence, with Answer and
- * Dismiss while it is open, or its recorded disposition once it is not. A retry after an
- * unconfirmed send reuses the same command id, so it can never record twice.
+ * Dismiss while it is open, or its recorded disposition once it is not. A Notice, which asks
+ * nothing, has Dismiss alone. A retry after an unconfirmed send reuses the same command id, so it
+ * can never record twice.
  */
 export function DecisionCard({
   decision,
@@ -511,7 +516,7 @@ export function DecisionCard({
     setCleared(null);
     if (undo.pending)
       setNotice({
-        text: undoCancelledNote(decision.status),
+        text: undoCancelledNote(decision),
         variant: "default",
       });
     // Only an update leaves a decision open at a new revision; settling it is no lost draft.
@@ -524,6 +529,7 @@ export function DecisionCard({
   // An update ends the undo window, before its timer can run again: nothing is sent meanwhile.
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs for each new revision.
   useLayoutEffect(() => undo.cancel, [decision.revision, undo.cancel]);
+  const asksNothing = decision.kind === "notice";
   const headingId = `decision-${decision.id}-question`;
   const formId = `decision-${decision.id}-form`;
   const open = decision.status === "open";
@@ -574,7 +580,10 @@ export function DecisionCard({
       } else if (code !== "unauthenticated") {
         setUnconfirmed(null);
         setNotice({
-          text: refusalCopy[code] ?? "Not recorded. Try again.",
+          text:
+            asksNothing && code === "conflict"
+              ? noticeConflictCopy
+              : (refusalCopy[code] ?? "Not recorded. Try again."),
           variant: "destructive",
         });
         if (code === "conflict") onSettled(decision, "conflict");
@@ -668,7 +677,8 @@ export function DecisionCard({
   const today = onExpand !== undefined;
   const collapsed = today && !expanded;
   const detailsId = `decision-${decision.id}-details`;
-  const context = today ? contextLine(decision) : null;
+  // A thread's card shows a question's description in its form; a Notice has no form.
+  const context = today || asksNothing ? contextLine(decision) : null;
   // A decision whose answer needs choosing or typing first opens rather than answers.
   const needsInput =
     open && decision.form !== null && !onRecommended && !retrying;
@@ -679,8 +689,7 @@ export function DecisionCard({
       ?.querySelector<HTMLElement>("input:not(:disabled), textarea")
       ?.focus();
   };
-  const title =
-    decision.question ?? "Question withheld: cab can't show it safely.";
+  const title = cardTitle(decision);
   const threadLinks = (
     <>
       {threadLink && (
@@ -818,7 +827,9 @@ export function DecisionCard({
             Retry answer
           </Button>
         ))}
-      {today ? (
+      {asksNothing ? (
+        dismissButton
+      ) : today ? (
         <>
           {snoozeButton}
           {dismissButton}
@@ -869,7 +880,8 @@ export function DecisionCard({
       aria-label="Discuss in thread"
     >
       <p id={`${discussId}-cue`} className="metadata muted">
-        Sending starts a follow-up in the thread; this decision stays open.
+        Sending starts a follow-up in the thread; this{" "}
+        {asksNothing ? "Notice" : "decision"} stays open.
       </p>
       <ThreadComposer
         client={client}
@@ -1121,6 +1133,7 @@ export function DecisionCard({
             <Badge variant={chipVariants[chip.tone]}>{chip.words}</Badge>
           )}
           {notes}
+          {context && <p className="decision-context">{context}</p>}
           {actions}
           {notices}
           {discussSection}
@@ -1431,8 +1444,7 @@ function SnoozedDecision({
             className="decision-title"
             href={`/threads/${decision.threadId}?decision=${decision.id}`}
           >
-            {decision.question ??
-              "Question withheld: cab can't show it safely."}
+            {cardTitle(decision)}
           </a>
         </h3>
         {command.notice}
@@ -1510,8 +1522,7 @@ function UndeliveredReply({
             className="decision-title"
             href={`/threads/${decision.threadId}?decision=${decision.id}`}
           >
-            {decision.question ??
-              "Question withheld: cab can't show it safely."}
+            {cardTitle(decision)}
           </a>
         </h3>
         <p className="body decision-recorded">{recordedAnswer(decision)}</p>
@@ -1713,9 +1724,7 @@ export function Today({
         </h2>
         {listed && listed.decisions.length > 0 && (
           <>
-            <p className="body today-batch">
-              {decisionCount(listed.decisions.length)}
-            </p>
+            <p className="body today-batch">{cardCount(listed.decisions)}</p>
             <p className="metadata muted today-keys">
               J and K move between decisions; P peeks at a decision's thread;
               Enter answers with the recommended option or opens a card that
@@ -1772,9 +1781,7 @@ export function Today({
                       >
                         {today.threadTitles[threadId] ?? "Untitled thread"}
                       </span>
-                      <span className="muted">
-                        {decisionCount(decisions.length)}
-                      </span>
+                      <span className="muted">{cardCount(decisions)}</span>
                       <a href={`/threads/${threadId}`}>Open thread</a>
                     </p>
                   )}
@@ -1812,7 +1819,7 @@ export function Today({
                                 ? null
                                 : {
                                     id: settled.id,
-                                    text: settledAnnouncement(settled.status),
+                                    text: settledAnnouncement(settled),
                                   };
                             if (action === "conflict") {
                               const current = (

@@ -316,3 +316,63 @@ test("a reply card that leaves holding focus, however it left, hands focus to th
     "today-decisions",
   );
 });
+
+test("a Notice's card shows its body and when it expires, with Dismiss alone, which Undo takes back", async (t, browser) => {
+  const { f, web, page } = await signedInPage(t, browser);
+  const { credential } = f.service.credentials.issue({
+    name: "Backup bot",
+    scope: "read-write",
+  });
+  const { response } = await f.service.assistant.askFromOutside(
+    credential.id,
+    {
+      commandId: randomUUID(),
+      notice: "Nightly backup finished",
+      context: "No files were skipped.",
+      evidence: [{ kind: "fact", label: "Size", value: "412 GB" }],
+    },
+    f.service.access(),
+    () => {},
+  );
+  const { id, threadId } = response.decision;
+  const dismissedAt = () =>
+    f.db.prepare("SELECT dismissedAt FROM questions WHERE id = ?").get(id)!
+      .dismissedAt;
+  const card = page.locator(`#decision-${id}`);
+  await page.clock.install();
+  // The same card in its thread and in Today.
+  for (const path of [`/threads/${threadId}`, "/today"]) {
+    await page.goto(`${web.origin}${path}`);
+    await card
+      .getByRole("heading", { name: "Nightly backup finished" })
+      .waitFor();
+    await card.getByText("No files were skipped.").waitFor();
+    await card.getByRole("cell", { name: "412 GB" }).waitFor();
+    await card.getByText(/^Expires /).waitFor();
+    assert.deepEqual(
+      await card
+        .locator(".decision-actions")
+        .locator("button, summary")
+        .allInnerTexts(),
+      ["Dismiss"],
+    );
+  }
+  await page.getByText("1 Notice", { exact: true }).waitFor();
+
+  const dismiss = card.getByRole("button", { name: "Dismiss" });
+  await dismiss.click();
+  await card.getByText("Dismissing…").waitFor();
+  await card.getByRole("button", { name: "Undo" }).click();
+  await dismiss.waitFor();
+  assert.equal(dismissedAt(), null);
+
+  await dismiss.click();
+  await card.getByText("Dismissing…").waitFor();
+  await page.clock.runFor(5000);
+  await card.waitFor({ state: "detached" });
+  assert.notEqual(dismissedAt(), null);
+  await page
+    .getByRole("status")
+    .filter({ hasText: "Notice dismissed. No decisions left." })
+    .waitFor({ state: "attached" });
+});

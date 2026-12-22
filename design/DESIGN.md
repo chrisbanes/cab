@@ -317,9 +317,10 @@ fixed application dimensions.
   | At risk | "▲ At risk · 26h left" (`--attn`) | Agent's | As open |
   | Snoozed | "◷ Snoozed · until 13:00" (`--idle`); an at-risk snoozed card shows At risk instead and stays in the main list | Title only | End snooze; "Snoozed with its thread" instead when its thread's snooze hides it |
   | Reply not delivered | "✕ Reply not delivered" (`--risk`) | The recorded answer; the failure as the context line, shown whole | Copy reply, Done |
-  | Asks nothing | "Expires 18:00" (`--idle`) | Agent's | Dismiss |
+  | Asks nothing (a Notice) | "Expires 18:00" (`--idle`) | Agent's | Dismiss |
 
-  At risk is attention, not failure: rose is kept for a reply that failed. A source with no
+  Today counts Notices apart from decisions ("2 decisions, 1 Notice"), and a Notice's copy never
+  calls it a decision. At risk is attention, not failure: rose is kept for a reply that failed. A source with no
   link on this device changes only the credential name, which stays plain text.
 
 ## Shared components

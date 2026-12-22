@@ -143,7 +143,8 @@ interface Risk extends Attended {
  * While push is unconfigured nothing is sent or recorded, so a risk still open once it is
  * configured alerts then. A decision asked through a credential whose delivery is not
  * Time-Sensitive is neither sent nor recorded, so it waits in Today for the check-in, and alerts
- * once the credential is set back to Time-Sensitive while it is still at risk.
+ * once the credential is set back to Time-Sensitive while it is still at risk. A Notice never
+ * alerts, whatever its credential's delivery.
  */
 export class Attention {
   private queue: Promise<void> = Promise.resolve();
@@ -230,7 +231,8 @@ export class Attention {
           FROM questions q JOIN tasks t ON t.id = q.taskId JOIN threads th ON th.id = t.threadId
             LEFT JOIN outside_tasks o ON o.taskId = q.taskId
             LEFT JOIN credentials c ON c.id = o.credentialId
-          WHERE (c.delivery IS NULL OR c.delivery = 'time-sensitive') AND q.deadline IS NOT NULL AND q.status = 'open' AND q.dismissedAt IS NULL
+          WHERE (o.notice IS NULL OR o.notice = 0)
+            AND (c.delivery IS NULL OR c.delivery = 'time-sensitive') AND q.deadline IS NOT NULL AND q.status = 'open' AND q.dismissedAt IS NULL
             AND (q.expiresAt IS NULL OR q.expiresAt > ?)
             AND t.state = 'open' AND q.kind != 'native'
             AND NOT EXISTS (SELECT 1 FROM alerts a WHERE a.decisionId = q.id

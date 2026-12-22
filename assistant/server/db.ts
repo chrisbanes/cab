@@ -367,6 +367,8 @@ export const migrations: readonly string[] = [
   CREATE INDEX replies_due ON replies(nextAttemptAt) WHERE status = 'pending';`,
   // When its outside asker last replaced the question in place; null until it does.
   `ALTER TABLE questions ADD COLUMN updatedAt INTEGER;`,
+  // Notices: 1 when the outside task's card asks nothing; every one before was asked a decision.
+  `ALTER TABLE outside_tasks ADD COLUMN notice INTEGER NOT NULL DEFAULT 0 CHECK (notice IN (0, 1));`,
 ];
 
 /** The newest schema this build writes. */

@@ -151,7 +151,7 @@ async function request<T>(
 const decisionOf = async (read: Promise<{ decision: AssistantDecision }>) =>
   (await read).decision;
 
-/** Asks a decision. A replay under the same `commandId` returns it as it now stands. */
+/** Asks a decision, or posts a Notice. A replay under the same `commandId` returns it as it now stands. */
 export async function askDecision(
   connection: OutsideConnection,
   ask: AssistantOutsideDecisionCreate,
@@ -192,7 +192,7 @@ export async function withdrawDecision(
 }
 
 /**
- * Replaces the content of an open decision this credential asked, in place. A settled one is
+ * Replaces the content of an open decision or Notice this credential sent, in place. A settled one is
  * refused; a replay under the same `commandId` returns it as it now stands.
  */
 export async function updateDecision(
@@ -336,6 +336,41 @@ export interface OutsideAsk {
   source?: OutsideSource | undefined;
 }
 
+/** A Notice to post, in the fields `cab-assistant notify` and `cab_notify` take. */
+export interface OutsideNotice
+  extends Pick<
+    OutsideAsk,
+    | "context"
+    | "expiresAt"
+    | "subject"
+    | "threadId"
+    | "commandId"
+    | "evidence"
+    | "source"
+  > {
+  /** The headline, under the question's rules. */
+  notice: string;
+}
+
+/** The fields an ask and a Notice share, with a command id made when none is given. */
+const sharedFields = (sent: Omit<OutsideNotice, "notice">) => ({
+  commandId: sent.commandId ?? randomUUID(),
+  ...(sent.expiresAt === undefined ? {} : { expiresAt: sent.expiresAt }),
+  ...(sent.threadId === undefined ? {} : { threadId: sent.threadId }),
+  ...(sent.subject === undefined ? {} : { subject: sent.subject }),
+  ...(sent.evidence === undefined ? {} : { evidence: sent.evidence }),
+  ...(sent.source === undefined ? {} : { source: sent.source }),
+});
+
+/** The request body for a Notice. The server checks it. */
+export const outsideNotice = (
+  sent: OutsideNotice,
+): AssistantOutsideDecisionCreate => ({
+  ...sharedFields(sent),
+  notice: sent.notice,
+  ...(sent.context === undefined ? {} : { context: sent.context }),
+});
+
 /**
  * The request body for `ask`, or a problem with it. Options make it a one-question form
  * whose question is `answer` and whose option ids are the labels. The server checks the rest.
@@ -344,16 +379,11 @@ export function outsideAsk(
   ask: OutsideAsk,
 ): AssistantOutsideDecisionCreate | string {
   const common = {
-    commandId: ask.commandId ?? randomUUID(),
+    ...sharedFields(ask),
     ...(ask.deadline === undefined ? {} : { deadline: ask.deadline }),
     ...(ask.preparationMinutes === undefined
       ? {}
       : { preparationMinutes: ask.preparationMinutes }),
-    ...(ask.expiresAt === undefined ? {} : { expiresAt: ask.expiresAt }),
-    ...(ask.threadId === undefined ? {} : { threadId: ask.threadId }),
-    ...(ask.subject === undefined ? {} : { subject: ask.subject }),
-    ...(ask.evidence === undefined ? {} : { evidence: ask.evidence }),
-    ...(ask.source === undefined ? {} : { source: ask.source }),
   };
   if (!ask.options?.length) {
     if (ask.recommended !== undefined) return "recommended needs options";

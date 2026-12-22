@@ -75,8 +75,17 @@ it leaves **Today** when it expires. An update replaces what it asks and keeps i
 answered, dismissed or expires, cab delivers the outcome back through the **Source**'s reply
 route from a durable queue, as a **Reply**.
 
+**Notice**:
+A card an agent cab does not run posts with a bearer credential to tell the operator something,
+such as a status or a result. It asks nothing, so it is no **Decision**: it is never alerted,
+whatever the **Delivery policy**, never answered or snoozed, and never owed a **Reply**. It shows
+in **Today** at once until the operator dismisses it, its poster withdraws it or it expires, which
+every Notice does within seven days. Its poster can read it back and update it in place while it
+is open.
+_Avoid_: Notification, alert, message
+
 **Source**:
-The app an **Outside decision** came from, such as a T3 thread, a GitHub URL or a web URL,
+The app an **Outside decision** or a **Notice** came from, such as a T3 thread, a GitHub URL or a web URL,
 which its card opens. Each credential lists the apps its asks may name. A T3 thread on this
 machine, or a web source with a webhook, can be sent a **Reply**; GitHub is open only.
 
@@ -93,8 +102,8 @@ next check-in, never push-alerted), Time-Sensitive allowed (the default), or Mut
 alerted). Set on the credential in Settings, which also counts its interruptions.
 
 **Outside task**:
-The **Task** holding one **Outside decision**. It records the credential and never runs;
-answering, dismissing or withdrawing its decision closes it.
+The **Task** holding one **Outside decision** or **Notice**. It records the credential and never runs;
+answering, dismissing or withdrawing what it holds closes it.
 
 **Action**:
 An operation that carries out a choice, such as saving a draft or sending a reply.

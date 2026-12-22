@@ -69,6 +69,7 @@ import {
   updateOutsideDecision,
   outsideQuestion,
   outsideThread,
+  outsideTimes,
   shownSource,
   sourceStrings,
 } from "./outside.js";
@@ -81,7 +82,6 @@ import {
   questionAnswersSchema,
   type QuestionForm,
   questionFormSchema,
-  expiryRefusal,
   refusalIssues,
   structuredQuestionSetSchema,
   validateQuestionAnswers,
@@ -168,6 +168,8 @@ interface QuestionRow {
   outsideName: string | null;
   /** The source an outside asker named, as stored JSON; null when none. */
   outsideSource: string | null;
+  /** 1 when its outside task holds a Notice, which asks nothing; null for one cab asked. */
+  notice: 0 | 1 | null;
   /** The reply its settlement owes its outside asker; null when none is owed. */
   replyOutcome: "answered" | "dismissed" | "expired" | null;
   replyStatus: "pending" | "delivered" | "failed" | null;
@@ -177,7 +179,7 @@ interface QuestionRow {
 const questionSelect = `SELECT q.id, t.threadId, q.taskId, t.state AS taskState, q.kind, q.prompt,
     q.form, q.request, q.withheld, q.status, q.answers, q.revision, q.createdAt, q.updatedAt, q.answeredAt,
     q.dismissedAt, q.cancelledAt, q.snoozedUntil, th.snoozedUntil AS threadSnoozedUntil,
-    q.deadline, q.preparationMs, q.expiresAt, ts.stoppedAt, q.withdrawReason, q.evidence, ot.credentialId AS outsideCredentialId, cr.name AS outsideName, ot.source AS outsideSource,
+    q.deadline, q.preparationMs, q.expiresAt, ts.stoppedAt, q.withdrawReason, q.evidence, ot.credentialId AS outsideCredentialId, cr.name AS outsideName, ot.source AS outsideSource, ot.notice,
     rp.outcome AS replyOutcome, rp.status AS replyStatus, rp.failure AS replyFailure
   FROM questions q JOIN tasks t ON t.id = q.taskId JOIN threads th ON th.id = t.threadId
   LEFT JOIN outside_tasks ot ON ot.taskId = q.taskId LEFT JOIN credentials cr ON cr.id = ot.credentialId
@@ -681,6 +683,12 @@ export class Assistant {
           now = this.now();
         if (this.status(row, now) !== "open")
           throw new ApiError(409, "conflict");
+        if (row.notice)
+          throw new ApiError(
+            400,
+            "invalid-input",
+            "A Notice can't be snoozed: it expires on its own. Dismiss it instead.",
+          );
         this.db
           .prepare("UPDATE questions SET snoozedUntil = ? WHERE id = ?")
           .run(snoozeEnd(request, now), decisionId);
@@ -941,13 +949,16 @@ export class Assistant {
     const taskIds = [
       ...new Set([...stored.map((m) => m.taskId), ...outsideTasks]),
     ];
-    // One status per decision, so a task waits on exactly the decisions this read shows open.
+    // One status per decision, so a task waits on exactly the decisions this read shows open. A
+    // Notice asks nothing, so nothing waits on it.
     const rows = this.questionRows("t.threadId = ?", threadId).map((row) => ({
       row,
       status: this.status(row, clock.now),
     }));
     const asking = new Set(
-      rows.filter((d) => d.status === "open").map((d) => d.row.taskId),
+      rows
+        .filter((d) => d.status === "open" && !d.row.notice)
+        .map((d) => d.row.taskId),
     );
     // Statuses and links come from the same synchronous snapshot as the messages: a run that
     // completes while exclusions are prepared would otherwise read as done without its reply,
@@ -1329,8 +1340,9 @@ export class Assistant {
           gap?.since ?? 0,
         ),
         pinnedAt: thread.pinnedAt,
-        openDecisions: thread.decisions.filter((d) => d.status === "open")
-          .length,
+        openDecisions: thread.decisions.filter(
+          (d) => d.status === "open" && d.kind !== "notice",
+        ).length,
         ...(gap ? { watchGap: gap } : {}),
       };
     };
@@ -1480,6 +1492,12 @@ export class Assistant {
       request,
       authorized,
       () => {
+        if (located.notice)
+          throw new ApiError(
+            400,
+            "invalid-input",
+            "A Notice asks nothing, so it takes no answer.",
+          );
         // An answer the operator could not see is refused.
         if (!shown.form) throw new ApiError(403, "forbidden");
         validateQuestionAnswers(shown.form, request.answers);
@@ -1760,7 +1778,7 @@ export class Assistant {
 
   /**
    * An agent outside cab, holding the bearer credential `credentialId`, asks the operator a
-   * decision (ADR-1044). It goes in its own outside task, which never runs, in the thread named,
+   * decision (ADR-1044), or posts a Notice, which asks nothing. It goes in its own outside task, which never runs, in the thread named,
    * the subject's thread or a new one. The ask tool's rules apply, and a question holding a
    * secret is refused rather than stored withheld. `commandId` keys the request and the
    * credential, so only that credential's replay returns the decision; `authorized` checks the
@@ -1805,19 +1823,9 @@ export class Assistant {
           )
         )
           throw new ApiError(400, "invalid-input");
-        const now = this.now();
-        if (
-          expiryRefusal(
-            request.deadline === undefined
-              ? null
-              : Date.parse(request.deadline),
-            request.expiresAt === undefined
-              ? null
-              : Date.parse(request.expiresAt),
-            now,
-          )
-        )
-          throw new ApiError(400, "invalid-input");
+        const now = this.now(),
+          times = outsideTimes(request, now);
+        if (!times) throw expiryRefused(question.notice);
         let threadId = outsideThread(this.db, credentialId, request);
         if (threadId === undefined) {
           threadId = randomUUID();
@@ -1836,15 +1844,13 @@ export class Assistant {
             source: request.source,
             title: taskTitle(question.headline),
             question,
-            deadline: request.deadline,
-            preparationMinutes: request.preparationMinutes,
-            expiresAt: request.expiresAt,
+            times,
             now,
           }),
         };
       },
     );
-    if (applied && request.deadline) this.options.attentionChanged?.();
+    if (applied && "deadline" in request) this.options.attentionChanged?.();
     return {
       created: applied,
       response: await this.disposed(result.decisionId ?? "", access),
@@ -1997,10 +2003,10 @@ export class Assistant {
   }
 
   /**
-   * The credential `credentialId` replaces the content of an open decision it asked from outside
-   * cab, under the ask's own rules and secret check. The decision keeps its id, thread, subject,
+   * The credential `credentialId` replaces the content of an open decision it asked, or Notice it
+   * posted, from outside cab, under the ask's own rules and secret check. The decision keeps its id, thread, subject,
    * source and snooze; a new revision refuses an answer to the old content, and no reply is owed.
-   * A settled or expired one is refused. Keyed by `commandId` like the outside ask; any decision
+   * A settled or expired one is refused, as is a question for a Notice or the reverse. Keyed by `commandId` like the outside ask; any decision
    * the credential did not ask, or none, is the same not-found.
    */
   async updateFromOutside(
@@ -2029,33 +2035,28 @@ export class Assistant {
         const row = this.located(decisionId),
           now = this.now(),
           status = this.status(row, now);
+        if (question.notice !== !!row.notice)
+          throw new ApiError(
+            400,
+            "invalid-input",
+            row.notice
+              ? "This is a Notice, not a decision: update it with `notice`, as cab_notify and cab-assistant notify do."
+              : "This is a decision, not a Notice: update it with `question` or `form`, as cab_update and cab-assistant ask do.",
+          );
         if (status !== "open")
           throw new ApiError(
             409,
             "conflict",
-            `This decision ${status === "withdrawn" && row.cancelledAt === null && lapsed(row, now) ? "has expired" : `was ${status}`}, so it can't be updated. Ask a new decision instead.`,
+            `This ${row.notice ? "Notice" : "decision"} ${status === "withdrawn" && row.cancelledAt === null && lapsed(row, now) ? "has expired" : `was ${status}`}, so it can't be updated. ${row.notice ? "Post a new Notice" : "Ask a new decision"} instead.`,
           );
         if (!excluded) throw new ApiError(503, "unavailable");
         // The card keeps its source, so its app must still be one the credential may name.
         this.assertSourceAllowed(credentialId, storedSource(row));
-        const { deadline, preparationMinutes, expiresAt } = request;
-        if (
-          !intact(question.strings, excluded) ||
-          expiryRefusal(
-            deadline === undefined ? null : Date.parse(deadline),
-            expiresAt === undefined ? null : Date.parse(expiresAt),
-            now,
-          )
-        )
+        if (!intact(question.strings, excluded))
           throw new ApiError(400, "invalid-input");
-        updateOutsideDecision(this.db, {
-          decisionId,
-          question,
-          deadline,
-          preparationMinutes,
-          expiresAt,
-          now,
-        });
+        const times = outsideTimes(request, now);
+        if (!times) throw expiryRefused(question.notice);
+        updateOutsideDecision(this.db, { decisionId, question, times, now });
         return {};
       },
     );
@@ -2376,6 +2377,16 @@ export class Assistant {
   }
 }
 
+/** The refusal of an outside request's expiry; a Notice's says its own limit. */
+const expiryRefused = (notice: boolean) =>
+  new ApiError(
+    400,
+    "invalid-input",
+    notice
+      ? "A Notice's expiresAt must be later than now and at most 7 days ahead."
+      : undefined,
+  );
+
 /** The source an outside asker named; undefined without one, or when it is unreadable. */
 function storedSource(row: QuestionRow): OutsideSource | undefined {
   if (row.outsideSource === null) return undefined;
@@ -2403,11 +2414,15 @@ function decision(
     taskId: row.taskId,
     revision: decisionRevision(row, status),
     status,
-    kind: row.kind,
+    kind: row.notice ? "notice" : row.kind,
     // A plain question's text is its one field's description.
     question:
       (row.kind === "plain" ? first?.description : first?.label) ?? null,
-    form: shown.form,
+    // A Notice is stored as a question is, but has nothing to answer.
+    ...(row.notice && row.kind === "form" && first?.description
+      ? { context: first.description }
+      : {}),
+    form: row.notice ? null : shown.form,
     answers: shown.form && shown.answers,
     evidence: shown.evidence,
     createdAt: row.createdAt,

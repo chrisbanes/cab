@@ -10,6 +10,7 @@ import {
   listDecisions,
   type OutsideConnection,
   outsideAsk,
+  outsideNotice,
   readNextCheckIn,
   updateDecision,
   waitForDecision,
@@ -74,6 +75,30 @@ const contentFields = {
     ),
 };
 
+/** Where a new decision or Notice goes, and how a retry is keyed. */
+const placeFields = {
+  subject: z
+    .string()
+    .optional()
+    .describe(
+      "Groups this with what this credential last sent under the same subject; never shown",
+    ),
+  threadId: z.string().optional().describe("A thread to put it in"),
+  commandId: z
+    .string()
+    .optional()
+    .describe(
+      "A UUID keying the request; resend the same one, with the same fields, to retry it",
+    ),
+  source: outsideSourceAsSentSchema
+    .optional()
+    .describe(
+      'Where you are asking from, so the operator can open it: {app:"t3",environmentId,threadId}, ' +
+        '{app:"github",url} or {app:"web",url,replyWebhook?}. URLs are https: (web also loopback http:). ' +
+        "This server's credential must allow the app.",
+    ),
+};
+
 /**
  * What the server tells every client about using cab, from the cab skill: its description is
  * line 1, the one line Codex shows before loading the tools, then the skill's body.
@@ -90,7 +115,7 @@ export async function mcpInstructions(): Promise<string> {
 }
 
 /**
- * `cab-assistant mcp`: serves `cab_ask`, `cab_wait`, `cab_update`, `cab_withdraw`, `cab_list_open` and
+ * `cab-assistant mcp`: serves `cab_ask`, `cab_notify`, `cab_wait`, `cab_update`, `cab_withdraw`, `cab_list_open` and
  * `cab_next_check_in` over stdio until stdin closes. Only the protocol goes to stdout. Tool
  * results carry `OutsideClientError` messages, which never quote the credential.
  */
@@ -123,29 +148,7 @@ export async function serveMcp(
         "such as UUIDs or SHAs. Put the detail in context.",
       inputSchema: {
         ...contentFields,
-        subject: z
-          .string()
-          .optional()
-          .describe(
-            "Groups this decision with this credential's earlier one with the same subject; never shown",
-          ),
-        threadId: z
-          .string()
-          .optional()
-          .describe("A thread to put the decision in"),
-        commandId: z
-          .string()
-          .optional()
-          .describe(
-            "A UUID keying the request; resend the same one, with the same fields, to retry it",
-          ),
-        source: outsideSourceAsSentSchema
-          .optional()
-          .describe(
-            'Where you are asking from, so the operator can open it: {app:"t3",environmentId,threadId}, ' +
-              '{app:"github",url} or {app:"web",url,replyWebhook?}. URLs are https: (web also loopback http:). ' +
-              "This server's credential must allow the app.",
-          ),
+        ...placeFields,
       },
     },
     async (args, { signal }) => {
@@ -153,6 +156,71 @@ export async function serveMcp(
       if (typeof request === "string") return text(request, true);
       try {
         const decision = await askDecision(outside(signal), request);
+        return text(
+          JSON.stringify({ apiVersion: assistantApiVersion, decision }),
+        );
+      } catch (error) {
+        if (!(error instanceof OutsideClientError)) throw error;
+        const unknown = error.status === undefined || error.status >= 500;
+        return text(
+          unknown
+            ? `${error.message}; retry with commandId ${request.commandId}`
+            : error.message,
+          true,
+        );
+      }
+    },
+  );
+
+  server.registerTool(
+    "cab_notify",
+    {
+      description:
+        "Post a Notice: a status or result the operator may want to see but need not act on. It shows in " +
+        "their cab Today at once, never alerts them, and leaves when they dismiss it or it expires. It asks " +
+        "nothing and nothing is sent back to you, so do not wait on it; for anything you need answered, use " +
+        "cab_ask. Returns {apiVersion, decision} as JSON, decision.kind being notice. To change an open one, " +
+        "call this again with its decisionId and the whole Notice, rather than posting a second; cab_withdraw " +
+        "takes one back.",
+      // Strict, so a question's own fields (options, deadline) are refused rather than dropped.
+      inputSchema: z.strictObject({
+        notice: z
+          .string()
+          .describe(
+            "The headline: one line, at most 120 characters, no identifiers",
+          ),
+        context: z.string().optional().describe("The detail, if any"),
+        evidence: contentFields.evidence,
+        expiresAt: z
+          .string()
+          .optional()
+          .describe(
+            "When it leaves Today: ISO 8601 with a UTC offset, later than now and at most 7 days ahead; 24 hours from now by default",
+          ),
+        decisionId: z
+          .string()
+          .optional()
+          .describe(
+            "decision.id of an open Notice you posted, to replace its content in place. What you leave out is cleared; its thread, subject and source stay, so leave those out",
+          ),
+        ...placeFields,
+      }),
+    },
+    async ({ decisionId, ...args }, { signal }) => {
+      const kept = (["threadId", "subject", "source"] as const).find(
+        (field) => args[field] !== undefined,
+      );
+      if (decisionId !== undefined && kept)
+        return text(
+          `An update keeps the Notice's ${kept}: leave it out, or leave out decisionId to post a new Notice`,
+          true,
+        );
+      const request = outsideNotice(args);
+      try {
+        const decision =
+          decisionId === undefined
+            ? await askDecision(outside(signal), request)
+            : await updateDecision(outside(signal), decisionId, request);
         return text(
           JSON.stringify({ apiVersion: assistantApiVersion, decision }),
         );
@@ -225,7 +293,8 @@ export async function serveMcp(
         "operator's Today shows the new content in place, instead of a second card. Send the whole question again: " +
         "these fields replace the old ones, and one you leave out is cleared, deadline and expiresAt included. The " +
         "thread, subject and source stay. Returns {apiVersion, decision} as JSON. A decision already answered, " +
-        "dismissed, withdrawn or expired is refused: ask a new one with cab_ask.",
+        "dismissed, withdrawn or expired is refused: ask a new one with cab_ask. For a Notice, call cab_notify " +
+        "with its decisionId instead.",
       inputSchema: {
         decisionId: z.string().describe("decision.id from cab_ask"),
         ...contentFields,
@@ -266,11 +335,13 @@ export async function serveMcp(
     "cab_withdraw",
     {
       description:
-        "Withdraw a decision cab_ask asked that no longer matters, so it leaves the operator's Today. " +
+        "Withdraw a decision cab_ask asked, or a Notice cab_notify posted, that no longer matters, so it leaves the operator's Today. " +
         "Returns {apiVersion, decision} as JSON. A decision already answered, dismissed or withdrawn " +
         "comes back as it stands: check decision.status, since the operator may have answered first.",
       inputSchema: {
-        decisionId: z.string().describe("decision.id from cab_ask"),
+        decisionId: z
+          .string()
+          .describe("decision.id from cab_ask or cab_notify"),
         reason: z
           .string()
           .optional()
@@ -312,7 +383,7 @@ export async function serveMcp(
     {
       description:
         "List the decisions this server's credential asked that are still open (snoozed ones included), " +
-        "newest first, for example after a restart to find ones to wait on, update or withdraw. Returns " +
+        "and the Notices it posted (kind notice), newest first, for example after a restart to find ones to wait on, update or withdraw. Returns " +
         "{apiVersion, decisions, hasMore} as JSON; hasMore is true when more matched than limit.",
       inputSchema: {
         subject: z

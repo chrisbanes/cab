@@ -2,18 +2,22 @@ import { randomUUID } from "node:crypto";
 import type {
   AssistantDecision,
   AssistantOutsideDecisionCreate,
+  AssistantOutsideDecisionUpdate,
   OutsideSource,
 } from "./contracts.js";
 import type { Database } from "./db.js";
 import {
   type Evidence,
+  expiryRefusal,
   type QuestionForm,
   questionToolRefusal,
 } from "./questions.js";
 import { evidenceStrings, formStrings } from "./redaction.js";
 
-/** An outside decision's question as stored: a plain prompt, or a form. */
+/** An outside decision's question, or a Notice, as stored: a plain prompt, or a form. */
 export interface OutsideQuestion {
+  /** It asks nothing: its headline and context are stored as a question's are, and never answered. */
+  notice: boolean;
   kind: "plain" | "form";
   prompt: string | null;
   form: QuestionForm | null;
@@ -25,9 +29,48 @@ export interface OutsideQuestion {
   strings: string[];
 }
 
+const dayMs = 24 * 60 * 60_000;
+/** How long a Notice shows when its request sets no expiry, and the longest it may ask for. */
+const noticeMs = { default: dayMs, max: 7 * dayMs };
+
+/** When an outside card is due and expires, in epoch milliseconds. */
+export interface OutsideTimes {
+  deadline: number | null;
+  preparationMs: number;
+  expiresAt: number | null;
+}
+
+/**
+ * The times an outside request sets, or null when its expiry is refused: not later than `now`,
+ * before its deadline, or for a Notice, which always expires, too far ahead.
+ */
+export function outsideTimes(
+  request: AssistantOutsideDecisionUpdate,
+  now: number,
+): OutsideTimes | null {
+  const at = (time: string | undefined) =>
+    time === undefined ? null : Date.parse(time);
+  if ("notice" in request) {
+    const expiresAt = at(request.expiresAt) ?? now + noticeMs.default;
+    return expiresAt > now && expiresAt <= now + noticeMs.max
+      ? { deadline: null, preparationMs: 0, expiresAt }
+      : null;
+  }
+  const deadline = at(request.deadline),
+    expiresAt = at(request.expiresAt);
+  return expiryRefusal(deadline, expiresAt, now)
+    ? null
+    : {
+        deadline,
+        preparationMs: (request.preparationMinutes ?? 0) * 60_000,
+        expiresAt,
+      };
+}
+
 /**
  * The question an outside request asks, stored as the agent ask tool stores it, or null when the
  * ask tool's rules refuse it: its headline rules, or `preparationMinutes` without a `deadline`.
+ * A Notice's headline and context are held to the same rules and stored the same way.
  */
 export function outsideQuestion(
   request: AssistantOutsideDecisionCreate,
@@ -37,13 +80,27 @@ export function outsideQuestion(
     threadId: _t,
     subject: _s,
     source: _source,
-    ...asked
+    ...content
   } = request;
+  const notice = "notice" in content;
+  const asked = notice
+    ? {
+        question: content.notice,
+        context: content.context,
+        evidence: content.evidence,
+      }
+    : content;
   if (questionToolRefusal(asked)) return null;
-  if (asked.preparationMinutes !== undefined && !asked.deadline) return null;
+  if (
+    !notice &&
+    content.preparationMinutes !== undefined &&
+    content.deadline === undefined
+  )
+    return null;
   const evidence = asked.evidence ?? [];
   if ("form" in asked)
     return {
+      notice,
       kind: "form",
       prompt: null,
       form: asked.form,
@@ -67,6 +124,7 @@ export function outsideQuestion(
       ],
     };
     return {
+      notice,
       kind: "form",
       prompt: null,
       form,
@@ -76,6 +134,7 @@ export function outsideQuestion(
     };
   }
   return {
+    notice,
     kind: "plain",
     prompt: asked.question,
     form: null,
@@ -108,8 +167,8 @@ export function outsideThread(
 }
 
 /**
- * Records an outside task in `threadId` with its placeholder run and its one open decision, inside
- * the caller's transaction. The placeholder is done and never dispatched, and the decision counts
+ * Records an outside task in `threadId` with its placeholder run and its one open decision or
+ * Notice, inside the caller's transaction. The placeholder is done and never dispatched, and the decision counts
  * as carried by it, so no answer is ever owed to a run. Returns the decision's id.
  */
 export function insertOutsideDecision(
@@ -121,26 +180,25 @@ export function insertOutsideDecision(
     source: OutsideSource | undefined;
     title: string;
     question: OutsideQuestion;
-    deadline: string | undefined;
-    preparationMinutes: number | undefined;
-    expiresAt: string | undefined;
+    times: OutsideTimes;
     now: number;
   },
 ): string {
   const taskId = randomUUID(),
     runId = randomUUID(),
     decisionId = randomUUID(),
-    { now, question } = input;
+    { now, question, times } = input;
   db.prepare(
     "INSERT INTO tasks (id, threadId, title, state, runtime, sessionId, createdAt) VALUES (?, ?, ?, 'open', NULL, NULL, ?)",
   ).run(taskId, input.threadId, input.title, now);
   db.prepare(
-    "INSERT INTO outside_tasks (taskId, credentialId, subject, source, createdAt) VALUES (?, ?, ?, ?, ?)",
+    "INSERT INTO outside_tasks (taskId, credentialId, subject, source, notice, createdAt) VALUES (?, ?, ?, ?, ?, ?)",
   ).run(
     taskId,
     input.credentialId,
     input.subject ?? null,
     input.source ? JSON.stringify(input.source) : null,
+    question.notice ? 1 : 0,
     now,
   );
   db.prepare(
@@ -158,10 +216,10 @@ export function insertOutsideDecision(
     question.form && JSON.stringify(question.form),
     runId,
     now,
-    input.deadline === undefined ? null : Date.parse(input.deadline),
-    (input.preparationMinutes ?? 0) * 60_000,
+    times.deadline,
+    times.preparationMs,
     question.evidence.length ? JSON.stringify(question.evidence) : null,
-    input.expiresAt === undefined ? null : Date.parse(input.expiresAt),
+    times.expiresAt,
   );
   return decisionId;
 }
@@ -175,13 +233,11 @@ export function updateOutsideDecision(
   input: {
     decisionId: string;
     question: OutsideQuestion;
-    deadline: string | undefined;
-    preparationMinutes: number | undefined;
-    expiresAt: string | undefined;
+    times: OutsideTimes;
     now: number;
   },
 ): void {
-  const { question } = input;
+  const { question, times } = input;
   db.prepare(
     `UPDATE questions SET kind = ?, prompt = ?, form = ?, evidence = ?, deadline = ?,
       preparationMs = ?, expiresAt = ?, updatedAt = ?, revision = revision + 1 WHERE id = ?`,
@@ -190,9 +246,9 @@ export function updateOutsideDecision(
     question.prompt,
     question.form && JSON.stringify(question.form),
     question.evidence.length ? JSON.stringify(question.evidence) : null,
-    input.deadline === undefined ? null : Date.parse(input.deadline),
-    (input.preparationMinutes ?? 0) * 60_000,
-    input.expiresAt === undefined ? null : Date.parse(input.expiresAt),
+    times.deadline,
+    times.preparationMs,
+    times.expiresAt,
     input.now,
     input.decisionId,
   );

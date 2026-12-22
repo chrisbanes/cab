@@ -31,6 +31,7 @@ import {
   type OutsideConnection,
   outsideAsk,
   outsideCredential,
+  outsideNotice,
   pollIntervalMs,
   updateDecision,
   waitForDecision,
@@ -107,10 +108,21 @@ Commands:
       read-write credential from $CAB_ASSISTANT_TOKEN or --token-file FILE (--list also takes
       a read one). It prints the decision, or --list's decisions, as JSON and exits 0 asked,
       answered, updated, withdraw sent or listed, 1 error, 2 usage, 3 dismissed or withdrawn, 4 timed out
+  notify HEADLINE [--context TEXT] [--fact "LABEL=VALUE"]... [--source "LABEL=URL"]...
+      [--evidence JSON]... [--expires ISO] [--subject TEXT] [--thread ID]
+      [--from t3:ENV/THREAD|github:URL|web:URL] [--command-id UUID]
+                                    Post a Notice in Today: it asks nothing, never alerts and
+                                    expires, in 24 hours by default and 7 days at most
+  notify --update --id ID HEADLINE [--context TEXT] [--fact ...]... [--source ...]...
+      [--evidence JSON]... [--expires ISO] [--command-id UUID]
+                                    Replace an open Notice in place: what is left out is cleared
+      notify takes ask's --url and credential, prints the Notice as JSON and exits 0 posted or
+      updated, 1 error, 2 usage; ask --withdraw and ask --list take Notices too
   mcp [--url URL] [--token-file FILE]
-                                    Serve cab_ask, cab_wait, cab_update, cab_withdraw,
-                                    cab_list_open and cab_next_check_in as an MCP server
-                                    on stdio, with ask's address and credential (see docs/mcp.md)
+                                    Serve cab_ask, cab_notify, cab_wait, cab_update,
+                                    cab_withdraw, cab_list_open and cab_next_check_in as an
+                                    MCP server on stdio, with ask's address and credential
+                                    (see docs/mcp.md)
 
 The data directory defaults to ~/.cab-assistant. Its config.json names the agent:
   {"agent": {"runtime": "claude" | "codex", "model"?: "...", "instructions"?: "..."},
@@ -468,6 +480,7 @@ async function main(argv: string[]): Promise<number> {
     });
   }
   if (command === "ask") return ask(values, positionals.slice(1), tokens);
+  if (command === "notify") return notify(values, positionals.slice(1), tokens);
   if (command === "mcp") {
     if (positionals.length > 1) return usageError("mcp takes no arguments");
     const connection = outsideConnection("mcp", values);
@@ -753,19 +766,64 @@ async function update(
   if (typeof request === "string") return usageError(request);
   const connection = outsideConnection("ask", values);
   if (typeof connection === "number") return connection;
-  try {
-    printDecision(await updateDecision(connection, id, request));
-    return askExit.done;
-  } catch (error) {
-    if (!(error instanceof OutsideClientError)) throw error;
-    const unknown = error.status === undefined || error.status >= 500;
-    console.error(
-      unknown
-        ? `${error.message}; retry with --command-id ${request.commandId}`
-        : error.message,
+  return printed(request.commandId, updateDecision(connection, id, request));
+}
+
+/** `cab-assistant notify`: posts a Notice, or with --update replaces an open one in place. */
+async function notify(
+  values: AskValues,
+  words: string[],
+  tokens: ArgTokens,
+): Promise<number> {
+  if (words.length !== 1 || !words[0])
+    return usageError("notify takes one HEADLINE");
+  const extra = (
+    [
+      "option",
+      "recommended",
+      "deadline",
+      "preparation-minutes",
+      "reply-webhook",
+      "wait",
+      "timeout",
+      "withdraw",
+      "reason",
+      "list",
+      "all",
+      "limit",
+      ...(values.update ? (["subject", "thread", "from"] as const) : []),
+    ] as const
+  ).find((key) => values[key] !== undefined);
+  if (extra)
+    return usageError(
+      `notify${values.update ? " --update" : ""} takes no --${extra}`,
     );
-    return askExit.error;
-  }
+  if (values.update && values.id === undefined)
+    return usageError("--update needs --id");
+  if (values.id !== undefined && !values.update)
+    return usageError("--id needs --update");
+  const evidence = evidenceFrom(tokens);
+  if (typeof evidence === "string") return usageError(evidence);
+  const source = sourceFrom(values);
+  if (typeof source === "string") return usageError(source);
+  const request = outsideNotice({
+    notice: words[0],
+    context: values.context,
+    expiresAt: values.expires,
+    subject: values.subject,
+    threadId: values.thread,
+    commandId: values["command-id"],
+    evidence,
+    source,
+  });
+  const connection = outsideConnection("notify", values);
+  if (typeof connection === "number") return connection;
+  return printed(
+    request.commandId,
+    values.id === undefined
+      ? askDecision(connection, request)
+      : updateDecision(connection, values.id, request),
+  );
 }
 
 /** `cab-assistant ask --withdraw`: withdraws a decision this credential asked. */
@@ -773,13 +831,19 @@ async function withdraw(id: string, values: AskValues): Promise<number> {
   const connection = outsideConnection("ask", values);
   if (typeof connection === "number") return connection;
   const commandId = values["command-id"] ?? randomUUID();
+  return printed(
+    commandId,
+    withdrawDecision(connection, id, { commandId, reason: values.reason }),
+  );
+}
+
+/** Prints the decision a command keyed by `commandId` returns, or its error and how to retry it. */
+async function printed(
+  commandId: string,
+  sent: Promise<AssistantDecision>,
+): Promise<number> {
   try {
-    printDecision(
-      await withdrawDecision(connection, id, {
-        commandId,
-        reason: values.reason,
-      }),
-    );
+    printDecision(await sent);
     return askExit.done;
   } catch (error) {
     if (!(error instanceof OutsideClientError)) throw error;

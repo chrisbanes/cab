@@ -1551,3 +1551,57 @@ test("an update alerts once for each new risk, and never for an unchanged one", 
   assert.deepEqual(s.alerted(), [id, id]);
   assert.equal((await s.today()).decisions[0]?.atRisk, false);
 });
+
+test("a Notice never alerts, whatever its credential's delivery, even inside a check-in window", async (t) => {
+  // 09:00 is the check-in the clock stands at.
+  const s = await setup(t, {
+    agent: { runtime: "claude" },
+    attention: {
+      vapidSubject,
+      checkIns: { weekdays: ["09:00", "13:00"], timeZone: "UTC" },
+    },
+  });
+  await s.subscribe();
+  const { assistant, credentials } = s.f.service;
+  const access = s.f.service.access();
+  const ids: string[] = [];
+  for (const delivery of [
+    "time-sensitive",
+    "scheduled-summary",
+    "muted",
+  ] as const) {
+    const { credential } = credentials.issue({
+      name: delivery,
+      scope: "read-write",
+    });
+    assert.equal(
+      (
+        await s.client.post(`${api}/credentials/${credential.id}/delivery`, {
+          delivery,
+        })
+      ).status,
+      200,
+    );
+    const { response } = await assistant.askFromOutside(
+      credential.id,
+      {
+        commandId: randomUUID(),
+        notice: "Backup finished",
+        expiresAt: iso(s.now + hour),
+      },
+      access,
+      () => {},
+    );
+    ids.push(response.decision.id);
+  }
+  await s.evaluate();
+  assert.deepEqual(
+    (await s.today()).decisions.map((d) => [d.id, d.atRisk]),
+    ids.map((id) => [id, false]),
+  );
+  // Even a stored deadline, which no route gives a Notice, alerts nothing and records nothing.
+  s.f.db.prepare("UPDATE questions SET deadline = ?").run(s.now + hour / 2);
+  await s.evaluate();
+  assert.deepEqual(s.alerted(), []);
+  assert.equal(s.f.db.prepare("SELECT COUNT(*) AS n FROM alerts").get()!.n, 0);
+});

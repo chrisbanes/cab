@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AssistantDecision } from "../server/contracts.js";
 import {
+  cardCount,
   cardFrame,
+  cardTitle,
   closureNote,
   contextLine,
   collapsedFacts,
@@ -184,11 +186,17 @@ test("a decision a watch raised names the watch by its instruction's first line,
 });
 
 test("Today announces the status the service returned, not the action sent", () => {
-  assert.equal(settledAnnouncement("answered"), "Answer recorded.");
-  assert.equal(settledAnnouncement("dismissed"), "Decision dismissed.");
+  assert.equal(
+    settledAnnouncement(decision({ status: "answered" })),
+    "Answer recorded.",
+  );
+  assert.equal(
+    settledAnnouncement(decision({ status: "dismissed" })),
+    "Decision dismissed.",
+  );
   // A replayed dismissal whose item was restored comes back open: no settled wording.
-  assert.equal(settledAnnouncement("open"), null);
-  assert.equal(settledAnnouncement("withdrawn"), null);
+  assert.equal(settledAnnouncement(decision({ status: "open" })), null);
+  assert.equal(settledAnnouncement(decision({ status: "withdrawn" })), null);
 });
 
 test("a decision's chip shows its most pressing state, with local times", () => {
@@ -427,11 +435,11 @@ test("an updated decision's frame says so with the update's time, and a cancelle
     "Updated 09:40",
   );
   assert.equal(
-    undoCancelledNote("open"),
+    undoCancelledNote(decision({ status: "open" })),
     "This decision was updated, so your choice was cancelled and nothing was sent. Check it and choose again.",
   );
   assert.equal(
-    undoCancelledNote("answered"),
+    undoCancelledNote(decision({ status: "answered" })),
     "This decision is no longer open, so your choice was cancelled and nothing was sent.",
   );
 });
@@ -649,4 +657,51 @@ test("Today groups decisions by thread, puts at-risk threads first by their most
     ["x", ["x"]],
     ["y", ["y"]],
   ]);
+});
+
+test("a Notice's card says what it is: its context, when it expires, who posted it, and never a decision", () => {
+  const now = new Date(2026, 11, 15, 10, 0).getTime();
+  const notice = decision({
+    kind: "notice",
+    status: "open",
+    question: "Nightly backup finished",
+    context: "412 GB copied.",
+    form: null,
+    expiresAt: new Date(2026, 11, 15, 18, 0).getTime(),
+    outside: {
+      credentialId: "00000000-0000-4000-8000-000000000004",
+      name: "Backup bot",
+    },
+  });
+  assert.equal(cardTitle(notice), "Nightly backup finished");
+  assert.equal(contextLine(notice), "412 GB copied.");
+  assert.deepEqual(decisionChip(notice, now, null, "en-GB"), {
+    tone: "idle",
+    words: "Expires 18:00",
+  });
+  assert.equal(outsideNote(notice), "Posted from outside cab by Backup bot");
+  assert.equal(
+    settledAnnouncement({ ...notice, status: "dismissed" }),
+    "Notice dismissed.",
+  );
+  assert.equal(
+    undoCancelledNote(notice),
+    "This Notice was updated, so your choice was cancelled and nothing was sent. Check it and choose again.",
+  );
+  assert.equal(
+    cardTitle({ kind: "notice", question: null }),
+    "Notice withheld: cab can't show it safely.",
+  );
+  assert.equal(
+    cardTitle({ kind: "form", question: null }),
+    "Question withheld: cab can't show it safely.",
+  );
+});
+
+test("a card count tells Notices from decisions", () => {
+  const [form, notice] = [{ kind: "form" }, { kind: "notice" }] as const;
+  assert.equal(cardCount([form]), "1 decision");
+  assert.equal(cardCount([notice]), "1 Notice");
+  assert.equal(cardCount([notice, notice]), "2 Notices");
+  assert.equal(cardCount([form, notice, form]), "2 decisions, 1 Notice");
 });
