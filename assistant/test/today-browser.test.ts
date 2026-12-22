@@ -2016,3 +2016,31 @@ test("a fact table stays inside its Today card at every width, with long labels 
     assert.equal(fit.pageFits, true, `page scrolls sideways at ${width}`);
   }
 });
+
+test("a failed answer's alert in a tall open Today card comes into view above its action row", async (t, browser) => {
+  const { f, page } = await signedInPage(t, browser);
+  const ids = await askedThree(f, page, [tall("wide"), tall("narrow")]);
+  await page.getByRole("link", { name: "Today" }).click();
+  for (const [index, width] of [1366, 390].entries()) {
+    await page.setViewportSize({ width, height: 800 });
+    const card = page.locator(`#decision-${ids[index]}`);
+    await openCard(card);
+    // From the card's top, where the alert at its end is out of sight.
+    await card.evaluate((element) => element.scrollTo(0, 0));
+    await page.route(`**/decisions/${ids[index]}/answer`, (route) =>
+      route.abort(),
+    );
+    await card.getByRole("button", { name: "Answer with Merge it" }).click();
+    const alert = card.getByRole("alert");
+    await alert.waitFor({ timeout: 10_000 });
+    const shown = await alert.boundingBox(),
+      row = await card.locator(".decision-actions").boundingBox(),
+      box = await card.boundingBox();
+    assert.ok(shown && row && box);
+    assert.ok(
+      shown.y + shown.height <= row.y + 1,
+      `alert ends at ${shown.y + shown.height}, row starts at ${row.y} at ${width}`,
+    );
+    assert.ok(shown.y >= box.y, `alert above the card at ${width}`);
+  }
+});

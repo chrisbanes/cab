@@ -987,6 +987,11 @@
   padding-bottom: max(var(--space-12), env(safe-area-inset-bottom));
 }
 
+/* A failed answer's alert scrolls clear of the action row, even wrapped to two rows. */
+.decision > [role="alert"] {
+  scroll-margin-block: calc(7rem + env(safe-area-inset-bottom));
+}
+
 /* Within the card: the name and "no link here" give way, with an ellipsis, to the time and the chip. */
 .decision-frame {
   display: flex;
