@@ -272,9 +272,9 @@ fixed application dimensions.
   thread's title in semibold, a muted decision count and an Open thread link), set off by a
   2px line at the inline start. A thread with one decision shows its card alone. A group
   that drops to one decision unwraps without moving focus or remounting the card.
-- **Today cards:** not yet built: Snooze and Dismiss starting the Undo window (#2281), the
-  Snoozed and Reply not delivered card states (#2280; Today lists those decisions in their
-  own sections meanwhile) and the "Updated" time (#2230). Each Today decision is one card,
+- **Today cards:** not yet built: Snooze and Dismiss starting the Undo window (#2281) and
+  the "Updated" time (#2230). Snoozed cards and replies not delivered sit in their own
+  sections under the Decisions list. Each Today decision is one card,
   at most 352px wide (`--today-card-width`) and narrower when less space is available, on
   the phone, in a menu-bar popover and in Today on desktop, which shows a single column of
   cards. The card has 8px radius, a 1px `--line` border on `--surface`, 12px block and
@@ -310,8 +310,8 @@ fixed application dimensions.
   | --- | --- | --- | --- |
   | Open | "Due Sat 11:00", or "Next check-in 12:30" without a deadline (`--idle`); none when neither is set | Agent's | Recommended option or Answer…, Snooze, Dismiss |
   | At risk | "▲ At risk · 26h left" (`--attn`) | Agent's | As open |
-  | Snoozed | "◷ Snoozed · until 13:00" (`--idle`); an at-risk snoozed card shows At risk instead and stays in the main list | Title only | End snooze |
-  | Reply not delivered | "✕ Reply not delivered" (`--risk`) | The recorded answer; the failure as the context line | Copy reply, Done |
+  | Snoozed | "◷ Snoozed · until 13:00" (`--idle`); an at-risk snoozed card shows At risk instead and stays in the main list | Title only | End snooze; "Snoozed with its thread" instead when its thread's snooze hides it |
+  | Reply not delivered | "✕ Reply not delivered" (`--risk`) | The recorded answer; the failure as the context line, shown whole | Copy reply, Done |
   | Asks nothing | "Expires 18:00" (`--idle`) | Agent's | Dismiss |
 
   At risk is attention, not failure: rose is kept for a reply that failed. A source with no

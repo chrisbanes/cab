@@ -103,6 +103,17 @@ export function settledElsewhereNote(decision: AssistantDecision): string {
   }.`;
 }
 
+/** A settled decision's recorded answer, as its "Reply not delivered" card shows it; else how it ended. */
+export function recordedAnswer(decision: AssistantDecision): string {
+  const lines =
+    decision.form && decision.answers
+      ? answerSummary(decision.form, decision.answers).lines
+      : [];
+  return lines.length
+    ? `Recorded answer: ${lines.join("; ")}`
+    : statusLabel(decision);
+}
+
 /** Who asked a decision from outside cab, by the credential it was asked with; null for cab's own. */
 export function outsideNote(
   decision: Pick<AssistantDecision, "outside">,

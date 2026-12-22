@@ -40,6 +40,7 @@ import {
   outsideNote,
   preparationNote,
   recommendedAnswer,
+  recordedAnswer,
   replyNote,
   sourceLink,
   settledAnnouncement,
@@ -1366,7 +1367,7 @@ function moveBetweenDecisions(event: KeyboardEvent<HTMLElement>) {
   next.focus();
 }
 
-/** A snoozed decision in Today: when it wakes, with End snooze for its own snooze. */
+/** A snoozed Today card: cab's frame with when it wakes, the title, and End snooze for its own snooze. */
 function SnoozedDecision({
   decision,
   until,
@@ -1380,45 +1381,61 @@ function SnoozedDecision({
   session: Session;
   command: CommandHandle;
 }) {
-  const link = `/threads/${decision.threadId}?decision=${decision.id}`;
+  const headingId = `snoozed-${decision.id}-title`;
   return (
     <li className="snoozed-decision">
-      <a className="body" href={link}>
-        {decision.question ?? "Question withheld: cab can't show it safely."}
-      </a>
-      <p className="metadata muted">
-        {decision.snoozedUntil === null
-          ? `Its thread is snoozed until ${shownTime(until)}`
-          : `Snoozed until ${shownTime(until)}`}
-      </p>
-      {decision.snoozedUntil !== null && (
-        <Button
-          type="button"
-          variant="secondary"
-          disabled={command.busy}
-          onClick={() =>
-            command.run(
-              (commandId) =>
-                client.snoozeDecision(
-                  decision.id,
-                  { commandId, until: null },
-                  session.csrfToken,
-                ),
-              "Couldn't end the snooze.",
-            )
-          }
-        >
-          End snooze
-        </Button>
-      )}
-      {command.notice}
+      <article className="decision" data-today aria-labelledby={headingId}>
+        {/* A thread's snooze hides it too, until the thread's time. */}
+        <CardFrame
+          decision={decision}
+          chip={decisionChip(
+            { ...decision, snoozedUntil: until },
+            Date.now(),
+            null,
+          )}
+        />
+        <h3 id={headingId} className="decision-question">
+          <a
+            className="decision-title"
+            href={`/threads/${decision.threadId}?decision=${decision.id}`}
+          >
+            {decision.question ??
+              "Question withheld: cab can't show it safely."}
+          </a>
+        </h3>
+        {command.notice}
+        <div className="decision-actions">
+          {decision.snoozedUntil === null ? (
+            <span className="metadata muted">Snoozed with its thread</span>
+          ) : (
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={command.busy}
+              onClick={() =>
+                command.run(
+                  (commandId) =>
+                    client.snoozeDecision(
+                      decision.id,
+                      { commandId, until: null },
+                      session.csrfToken,
+                    ),
+                  "Couldn't end the snooze.",
+                )
+              }
+            >
+              End snooze
+            </Button>
+          )}
+        </div>
+      </article>
     </li>
   );
 }
 
 /**
- * A settled decision whose reply failed, in Today until marked done: why, with Copy reply to send it
- * by hand, Open to go to the source, and Done.
+ * A settled decision whose reply failed, as a Today card until marked done: the recorded answer
+ * and why it failed, with Copy reply to send it by hand and Done; the frame links to the source.
  */
 function UndeliveredReply({
   decision,
@@ -1448,59 +1465,69 @@ function UndeliveredReply({
       if (li?.contains(document.activeElement)) onLeave(id);
     };
   }, [onLeave, id]);
+  const headingId = `undelivered-${id}-title`;
   return (
-    <li
-      ref={card}
-      className="snoozed-decision"
-      id={`undelivered-${decision.id}`}
-    >
-      <a
-        className="body"
-        href={`/threads/${decision.threadId}?decision=${decision.id}`}
-      >
-        {decision.question ?? "Question withheld: cab can't show it safely."}
-      </a>
-      <p className="metadata muted">{replyNote(decision)}</p>
-      {decision.source && <SourceOpen decision={decision} />}
-      {text && (
-        <Button
-          type="button"
-          variant="secondary"
-          onClick={() =>
-            // Clipboard is missing outside a secure context: that rejects too.
-            Promise.resolve()
-              .then(() => navigator.clipboard.writeText(text))
-              .then(
-                () => setCopied("Reply copied."),
-                () => setCopied("Couldn't copy the reply."),
-              )
-          }
-        >
-          Copy reply
-        </Button>
-      )}
-      <Button
-        type="button"
-        // aria-disabled, not disabled: a disabled button drops focus, which a failure must keep.
-        aria-disabled={command.busy}
-        onClick={() => {
-          if (command.busy) return;
-          command.run(async () => {
-            const done = await client.acknowledgeReply(
-              decision.id,
-              session.csrfToken,
-            );
-            onDone();
-            return done;
-          }, "Couldn't mark it done.");
-        }}
-      >
-        Done
-      </Button>
-      <p className="metadata" role="status">
-        {copied}
-      </p>
-      {command.notice}
+    <li ref={card} className="snoozed-decision" id={`undelivered-${id}`}>
+      <article className="decision" data-today aria-labelledby={headingId}>
+        <CardFrame
+          decision={decision}
+          chip={decisionChip(decision, Date.now(), null)}
+        />
+        <h3 id={headingId} className="decision-question">
+          <a
+            className="decision-title"
+            href={`/threads/${decision.threadId}?decision=${decision.id}`}
+          >
+            {decision.question ??
+              "Question withheld: cab can't show it safely."}
+          </a>
+        </h3>
+        <p className="body decision-recorded">{recordedAnswer(decision)}</p>
+        <p className="decision-context decision-failure">
+          {replyNote(decision)}
+        </p>
+        {command.notice}
+        <div className="decision-actions">
+          {text && (
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() =>
+                // Clipboard is missing outside a secure context: that rejects too.
+                Promise.resolve()
+                  .then(() => navigator.clipboard.writeText(text))
+                  .then(
+                    () => setCopied("Reply copied."),
+                    () => setCopied("Couldn't copy the reply."),
+                  )
+              }
+            >
+              Copy reply
+            </Button>
+          )}
+          <Button
+            type="button"
+            // aria-disabled, not disabled: a disabled button drops focus, which a failure must keep.
+            aria-disabled={command.busy}
+            onClick={() => {
+              if (command.busy) return;
+              command.run(async () => {
+                const done = await client.acknowledgeReply(
+                  decision.id,
+                  session.csrfToken,
+                );
+                onDone();
+                return done;
+              }, "Couldn't mark it done.");
+            }}
+          >
+            Done
+          </Button>
+          <span className="metadata" role="status">
+            {copied}
+          </span>
+        </div>
+      </article>
     </li>
   );
 }
@@ -1592,7 +1619,9 @@ export function Today({
       ...prior.slice(0, at).reverse(),
     ].find((id) => ids.includes(id));
     (target
-      ? document.querySelector<HTMLElement>(`#undelivered-${target} a`)
+      ? document.querySelector<HTMLElement>(
+          `#undelivered-${target} .decision-title`,
+        )
       : heading.current
     )?.focus();
   });

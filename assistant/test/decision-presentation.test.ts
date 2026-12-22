@@ -12,6 +12,7 @@ import {
   outsideNote,
   preparationNote,
   recommendedAnswer,
+  recordedAnswer,
   replyNote,
   settledAnnouncement,
   sourceLink,
@@ -50,6 +51,16 @@ const decision = (
   expiresAt: null,
   withdrawReason: null,
   ...overrides,
+});
+
+test("a reply not delivered shows the answer it recorded, else how the decision ended", () => {
+  assert.equal(
+    recordedAnswer(
+      decision({ answers: { choice: { optionIds: ["owners"], text: "" } } }),
+    ),
+    "Recorded answer: Q1 · Team owners",
+  );
+  assert.equal(recordedAnswer(decision({ status: "dismissed" })), "Dismissed");
 });
 
 test("a decision settled elsewhere names what happened and the answer recorded", () => {
