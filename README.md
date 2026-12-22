@@ -87,8 +87,8 @@ other developers, after a two-week own-use pilot
   the card opens in place, one at a time, for the rest of the evidence and its options.
   An open card keeps its actions at its end while you scroll its evidence. A decision with one recommended
   option is answered with it by one key (Enter, or its labelled button), and a
-  single-choice decision by key 1 to 9 for that option, each after a 5-second Undo; custom
-  text sits behind "Answer in your own words". Decisions from one thread group under its
+  single-choice decision by key 1 to 9 for that option, each after a 5-second Undo, as
+  Snooze and Dismiss are; custom text sits behind "Answer in your own words". Decisions from one thread group under its
   title, threads with a decision at risk first; J and K move between decisions and P
   peeks at a decision's thread.
 - **Check-in windows.** With named check-in times (`attention.checkIns` in

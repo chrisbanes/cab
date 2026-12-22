@@ -137,10 +137,11 @@ test("a decision is snoozed and woken in Today, and its thread's snooze hides it
   await decisions(page).first().waitFor();
   await page.locator('summary[aria-label="Snooze decision"]').click();
   await page.getByRole("button", { name: "For 1 hour" }).click();
+  // Sent once its 5-second Undo window ends.
   await snoozed(page)
     .first()
     .getByText(/^◷ Snoozed · until /)
-    .waitFor();
+    .waitFor({ timeout: 10_000 });
   await until(async () => (await decisions(page).count()) === 0);
   await snoozed(page)
     .first()
@@ -456,11 +457,9 @@ test("an unconfirmed snooze keeps Retry when a poll moves its decision to Snooze
   const bodies = await intercept(page, /\/decisions\/[^/]+\/snooze$/, ["lose"]);
   await page.locator('summary[aria-label="Snooze decision"]').click();
   await page.getByRole("button", { name: "For 1 hour" }).click();
-  await page
-    .locator(`#decision-${decisionId}`)
-    .getByText(/couldn't confirm/)
-    .waitFor();
-  // The snooze was recorded, so the next poll moves the decision, and why is announced.
+  // Sent once its Undo window ends. The snooze was recorded, so the next poll moves the
+  // decision, and why is announced.
+  await until(() => bodies.length === 1, 10_000);
   const row = snoozed(page).first();
   await row.getByText(/couldn't confirm/).waitFor({ timeout: 10_000 });
   await page
@@ -527,7 +526,7 @@ test("while a decision's snooze is in flight it can't be answered or dismissed, 
   });
   await card.locator('summary[aria-label="Snooze decision"]').click();
   await card.getByRole("button", { name: "For 1 hour" }).click();
-  await until(() => held);
+  await until(() => held, 10_000);
   assert.equal(
     await card.getByRole("button", { name: "Answer" }).isDisabled(),
     true,

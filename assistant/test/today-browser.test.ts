@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import type { Locator, Page, Route } from "playwright";
+import type { Locator, Page, Request, Route } from "playwright";
 import {
   browserTest as test,
   createFixture,
@@ -106,14 +106,17 @@ test("Today counts the open decisions, then says when the next check-in is once 
     .locator(`#decision-${ids[0]}`)
     .getByRole("button", { name: "Dismiss" })
     .click();
-  await batch.getByText("2 decisions").waitFor();
+  // Each dismissal is sent once its 5-second Undo window ends.
+  await batch.getByText("2 decisions").waitFor({ timeout: 10_000 });
 
   for (const id of ids.slice(1))
     await page
       .locator(`#decision-${id}`)
       .getByRole("button", { name: "Dismiss" })
       .click();
-  await page.getByText("Nothing needs you until 13:00.").waitFor();
+  await page
+    .getByText("Nothing needs you until 13:00.")
+    .waitFor({ timeout: 10_000 });
   assert.equal(await batch.count(), 0);
 
   // Without check-in times there is no next one to name; the next poll shows it.
@@ -156,7 +159,11 @@ test("when a decision leaves Today, focus moves to the next, then the previous, 
     "Dismiss",
   );
   await page.keyboard.press("Enter");
-  await until(async () => (await focusedId(page)) === `decision-${hotel}`);
+  // Once the dismissal's Undo window ends.
+  await until(
+    async () => (await focusedId(page)) === `decision-${hotel}`,
+    10_000,
+  );
   await page
     .getByText("Decision dismissed. Moved to the next decision.")
     .waitFor();
@@ -308,10 +315,12 @@ test("a decision stays locked until Today refreshes after a snooze, and unlocks 
   const [hotel, train] = await askedThree(f, page);
   assert.ok(hotel && train);
   await page.getByRole("link", { name: "Today" }).click();
+  // Past the snooze's 5-second Undo window.
   const snoozeResponse = (id: string) =>
     page.waitForResponse(
       (r) =>
         r.request().method() === "POST" && r.url().endsWith(`/${id}/snooze`),
+      { timeout: 10_000 },
     );
   const card = page.locator(`#decision-${train}`);
   await openCard(card);
@@ -396,13 +405,15 @@ test("a thread link opens and focuses the exact decision without answering it", 
     { status: "open" },
   );
 
-  // Settling it here keeps focus on its card once the read shows the new disposition.
+  // Settling it here keeps focus on its card once the read shows the new disposition, after
+  // the dismissal's Undo window.
   await card.getByRole("button", { name: "Dismiss" }).click();
   await until(
     async () =>
       (await page.evaluate(() =>
         document.activeElement?.getAttribute("data-status"),
       )) === "dismissed",
+    10_000,
   );
   assert.equal(await focusedId(page), `decision-${train}`);
 });
@@ -444,7 +455,7 @@ test("a question and option an agent names `constructor` and `other` render, set
   assert.equal(await option.isChecked(), false);
   assert.equal(await other.inputValue(), "The attic");
   await card.getByRole("button", { name: "Dismiss" }).click();
-  await page.getByText("Nothing to decide.").waitFor();
+  await page.getByText("Nothing to decide.").waitFor({ timeout: 10_000 });
   await page.getByRole("link", { name: "Threads" }).click();
   await page.getByRole("link", { name: "Plan the trip" }).click();
   const settled = page.locator(`#decision-${room}`);
@@ -668,8 +679,11 @@ test("a decision withdrawn elsewhere shows once, even when Today's refresh fails
   await untilTaskWorkSettles(f, taskId);
 
   const card = page.locator(`#decision-${id}`);
-  const refreshFailed = todayFails(page);
-  await card.getByRole("button", { name: "Dismiss" }).click();
+  const { refreshFailed } = await pastUndoWithPollsHeld(
+    page,
+    () => card.getByRole("button", { name: "Dismiss" }).click(),
+    () => ({ refreshFailed: todayFails(page) }),
+  );
   await refreshFailed;
   const elsewhere = page.locator(".decision-elsewhere");
   await elsewhere.getByText("Already withdrawn elsewhere.").waitFor();
@@ -678,31 +692,72 @@ test("a decision withdrawn elsewhere shows once, even when Today's refresh fails
   await page.getByText("Nothing to decide.").waitFor();
 });
 
+/** Starts the card's snooze for an hour; it is sent once its 5-second Undo window ends. */
 const snoozeForAnHour = async (card: Locator) => {
   await card.locator('summary[aria-label="Snooze decision"]').click();
   await card.getByRole("button", { name: "For 1 hour" }).click();
 };
+
+/**
+ * With polls held, and the clock at one of Today's polls (each 5 seconds from its mount): runs
+ * the Undo windows `start` opens half a poll on, so the poll within them reads Today first. Only
+ * then is `after` set up, for the reads their commands ask for; resolves with what it set up once
+ * the windows end.
+ */
+async function pastUndoWithPollsHeld<T>(
+  page: Page,
+  start: () => Promise<unknown>,
+  after: () => T,
+) {
+  await page.clock.runFor(2500);
+  await start();
+  const polled = new Promise<void>((resolve) => {
+    const done = (r: Request) => {
+      if (!new URL(r.url()).pathname.endsWith("/today")) return;
+      page.off("requestfinished", done).off("requestfailed", done);
+      resolve();
+    };
+    page.on("requestfinished", done).on("requestfailed", done);
+  });
+  await page.clock.runFor(2500);
+  await polled;
+  const result = await after();
+  await page.clock.runFor(2500);
+  return result;
+}
 
 test("a snoozed decision stays locked when a newer refresh supersedes its read, until a read that includes it applies", async (t, browser) => {
   const { f, page } = await signedInPage(t, browser);
   const [hotel, train] = await askedThree(f, page);
   assert.ok(hotel && train);
   await todayWithPollsHeld(page);
-  // With polls held, the first read of Today is the refresh after the first snooze, the second the next.
   const first = gate();
   const second = gate();
-  let reads = 0;
-  await page.route("**/today", (route) =>
-    // The page aborts the first read; the gate's fallback then has no request to continue.
-    (reads++ === 0 ? first : second).hold(route).catch(() => {}),
-  );
   const trainCard = page.locator(`#decision-${train}`);
   const hotelCard = page.locator(`#decision-${hotel}`);
 
-  await snoozeForAnHour(trainCard);
+  // Both snoozes end their Undo windows together; the hotel's is held until the train's
+  // refresh reaches its gate. Then, with polls held, the first read of Today is the refresh
+  // after the train's snooze, the second the hotel's.
+  const hotelSnooze = gate();
+  await page.route(`**/decisions/${hotel}/snooze`, hotelSnooze.hold);
+  await pastUndoWithPollsHeld(
+    page,
+    async () => {
+      await snoozeForAnHour(trainCard);
+      await snoozeForAnHour(hotelCard);
+    },
+    () => {
+      let reads = 0;
+      return page.route("**/today", (route) =>
+        // The page aborts the first read; the gate's fallback then has no request to continue.
+        (reads++ === 0 ? first : second).hold(route).catch(() => {}),
+      );
+    },
+  );
   await until(() => first.state.held);
   const superseded = todayFails(page);
-  await snoozeForAnHour(hotelCard);
+  hotelSnooze.state.release();
   await superseded;
   await until(() => second.state.held);
   assert.ok(
@@ -733,14 +788,26 @@ test("a snoozed decision unlocks when the refresh after its snooze fails", async
   const card = page.locator(`#decision-${train}`);
   await openCard(card);
   await card.getByLabel("Answer").fill("The 9:15");
-  await page.route("**/today", (route) =>
-    route.fulfill({ status: 500, contentType: "application/json", body: "{}" }),
-  );
   // The clock is paused, so only the failed read can end the lock, not the poll-length timeout.
-  const failed = page.waitForResponse(
-    (r) => new URL(r.url()).pathname.endsWith("/today") && r.status() === 500,
+  const { failed } = await pastUndoWithPollsHeld(
+    page,
+    () => snoozeForAnHour(card),
+    async () => {
+      await page.route("**/today", (route) =>
+        route.fulfill({
+          status: 500,
+          contentType: "application/json",
+          body: "{}",
+        }),
+      );
+      return {
+        failed: page.waitForResponse(
+          (r) =>
+            new URL(r.url()).pathname.endsWith("/today") && r.status() === 500,
+        ),
+      };
+    },
   );
-  await snoozeForAnHour(card);
   await failed;
   await until(
     async () =>
@@ -787,6 +854,13 @@ function answersSent(page: Page) {
 const isUndoFocused = (page: Page) =>
   page.evaluate(() => document.activeElement?.textContent === "Undo");
 
+const snoozedUntil = (f: Fixture, id: string) =>
+  (
+    f.db.prepare("SELECT snoozedUntil FROM questions WHERE id = ?").get(id) as {
+      snoozedUntil: number | null;
+    }
+  ).snoozedUntil;
+
 const recorded = (f: Fixture, id: string) =>
   f.db
     .prepare("SELECT status, answers FROM questions WHERE id = ?")
@@ -828,10 +902,8 @@ test("Enter answers a decision with its recommended option after an undo window,
   await notice.getByText("Answering Merge it…").waitFor();
   await page.keyboard.press("Enter");
   await page.keyboard.press("Enter");
-  assert.equal(
-    await one.getByRole("button", { name: "Dismiss" }).isDisabled(),
-    true,
-  );
+  // The notice takes the place of the row's buttons.
+  assert.equal(await one.getByRole("button", { name: "Dismiss" }).count(), 0);
   assert.deepEqual(sent, []);
   assert.equal(recorded(f, first).status, "open");
   assert.equal(await focusedId(page), `decision-${first}`);
@@ -870,7 +942,7 @@ test("Undo or Escape in the window sends nothing and leaves the decision open on
     await page.keyboard.press("Enter");
     await card.getByText("Answering Merge it…").waitFor();
     if (cancel === "Undo") {
-      // Undo is on the tab order past the card's disabled controls.
+      // Undo is on the tab order past the card's controls.
       for (let i = 0; i < 5 && !(await isUndoFocused(page)); i++)
         await page.keyboard.press("Tab");
       assert.equal(await isUndoFocused(page), true);
@@ -893,6 +965,83 @@ test("Undo or Escape in the window sends nothing and leaves the decision open on
   await page.waitForTimeout(5500);
   assert.deepEqual(sent, []);
   assert.equal(recorded(f, id).status, "open");
+});
+
+test("Snooze and Dismiss show their Undo in place of the action row, and Undo, Escape or leaving the page sends nothing", async (t, browser) => {
+  const { f, page } = await signedInPage(t, browser);
+  const [hotel] = await askedThree(f, page);
+  assert.ok(hotel);
+  const sent: string[] = [];
+  page.on("request", (r) => {
+    if (r.method() === "POST" && /\/(snooze|dismiss)$/.test(r.url()))
+      sent.push(r.url());
+  });
+  await page.getByRole("link", { name: "Today" }).click();
+  const card = page.locator(`#decision-${hotel}`);
+  const row = card.locator(".decision-actions");
+  await card.getByRole("button", { name: "Dismiss" }).waitFor();
+  const height = (await row.boundingBox())?.height;
+  assert.ok(height);
+
+  const starts = {
+    Dismissing: () => card.getByRole("button", { name: "Dismiss" }).click(),
+    Snoozing: () => snoozeForAnHour(card),
+  };
+  for (const [doing, start] of Object.entries(starts))
+    for (const cancel of ["Undo", "Escape"]) {
+      await start();
+      const notice = card.getByText(new RegExp(`^${doing}.*…`));
+      await notice.waitFor();
+      // The notice replaces the row's buttons at the same height, and focus stays on the card.
+      assert.equal((await row.boundingBox())?.height, height);
+      assert.equal(
+        await card.getByRole("button", { name: "Dismiss" }).count(),
+        0,
+      );
+      assert.equal(await focusedId(page), `decision-${hotel}`);
+      if (cancel === "Undo")
+        await card.getByRole("button", { name: "Undo" }).click();
+      else await page.keyboard.press("Escape");
+      await notice.waitFor({ state: "detached" });
+      assert.equal(await focusedId(page), `decision-${hotel}`);
+      await card.getByRole("button", { name: "Dismiss" }).waitFor();
+    }
+
+  // Leaving the page during a window sends nothing either.
+  await card.getByRole("button", { name: "Dismiss" }).click();
+  await card.getByText("Dismissing…").waitFor();
+  await page.getByRole("link", { name: "Threads" }).click();
+  await page.waitForTimeout(5500);
+  assert.deepEqual(sent, []);
+  assert.equal(recorded(f, hotel).status, "open");
+  assert.equal(snoozedUntil(f, hotel), null);
+});
+
+test("a snooze is recorded only once its five-second Undo window ends, and the thread view's Dismiss waits the same", async (t, browser) => {
+  const { f, page } = await signedInPage(t, browser);
+  const [hotel, train] = await askedThree(f, page);
+  assert.ok(hotel && train);
+  await page.getByRole("link", { name: "Today" }).click();
+  const card = page.locator(`#decision-${hotel}`);
+  await snoozeForAnHour(card);
+  const text = await card.getByText(/^Snoozing until .+…/).innerText();
+  await page.waitForTimeout(4000);
+  assert.equal(snoozedUntil(f, hotel), null);
+  await until(() => snoozedUntil(f, hotel) !== null, 3000);
+  // The notice names the chosen time as the card shows a snoozed one.
+  const at = snoozedUntil(f, hotel);
+  assert.ok(at);
+  const shown = await page.evaluate((at) => new Date(at).toLocaleString(), at);
+  assert.ok(text.startsWith(`Snoozing until ${shown}…`), text);
+
+  await page.getByRole("link", { name: "Threads" }).click();
+  await page.getByRole("link", { name: "Plan the trip" }).click();
+  const inThread = page.locator(`#decision-${train}`);
+  await inThread.getByRole("button", { name: "Dismiss" }).click();
+  await inThread.getByText("Dismissing…").waitFor();
+  await page.waitForTimeout(4000);
+  assert.equal(dismissedAt(f, train), null);
+  await until(() => dismissedAt(f, train) !== null, 3000);
 });
 
 test("Enter does not answer a decision without one recommended option, or one whose choice changed", async (t, browser) => {
@@ -1017,14 +1166,7 @@ test("an open decision's action bar stays in view past tall evidence, and each o
 
   await rowInViewPastEvidence(page, card);
   await snoozeForAnHour(card);
-  await until(
-    () =>
-      (
-        f.db
-          .prepare("SELECT snoozedUntil FROM questions WHERE id = ?")
-          .get(snoozed) as { snoozedUntil: number | null }
-      ).snoozedUntil !== null,
-  );
+  await until(() => snoozedUntil(f, snoozed) !== null, 10_000);
 
   // On a phone too.
   await page.setViewportSize({ width: 390, height: 600 });
@@ -1032,7 +1174,7 @@ test("an open decision's action bar stays in view past tall evidence, and each o
   await openCard(other);
   await rowInViewPastEvidence(page, other);
   await other.getByRole("button", { name: "Dismiss" }).click();
-  await other.waitFor({ state: "detached" });
+  await other.waitFor({ state: "detached", timeout: 10_000 });
   assert.notEqual(
     (
       f.db
@@ -1705,7 +1847,10 @@ test("a thread's decisions group under its title, at-risk threads first, each se
     (card as HTMLElement & { kept?: boolean }).kept = true;
   });
   await snoozeForAnHour(page.locator(`#decision-${day}`));
-  await until(async () => (await focusedId(page)) === `decision-${seat}`);
+  await until(
+    async () => (await focusedId(page)) === `decision-${seat}`,
+    10_000,
+  );
   await page
     .getByText("Decision snoozed. Moved to the next decision.")
     .waitFor();
@@ -1719,7 +1864,10 @@ test("a thread's decisions group under its title, at-risk threads first, each se
   assert.equal(await seatCard.getByLabel("Answer").inputValue(), "Aisle");
   assert.equal(await focusedId(page), `decision-${seat}`);
   await seatCard.getByRole("button", { name: "Dismiss" }).click();
-  await until(async () => (await focusedId(page)) === `decision-${dinner}`);
+  await until(
+    async () => (await focusedId(page)) === `decision-${dinner}`,
+    10_000,
+  );
   assert.deepEqual(await shownOrder(page), [boiler, dinner]);
   const { thread } = await f.service.assistant.read(
     trip.threadId,
@@ -1878,7 +2026,7 @@ for (const width of [390, 1366])
     const position = () =>
       actions.evaluate((row) => getComputedStyle(row).position);
     // Only an open card's row sticks; a collapsed one never covers its own title.
-    assert.equal(await position(), "static");
+    assert.equal(await position(), "relative");
     assert.deepEqual((await actions.innerText()).split("\n").filter(Boolean), [
       "Answer…",
       "Snooze",
@@ -1967,6 +2115,91 @@ test("an update to an open Today card keeps it open, focused and the same elemen
   );
   assert.equal(await title.getAttribute("aria-expanded"), "true");
   assert.equal(await focusedId(page), `decision-${train}`);
+});
+
+const dismissedAt = (f: Fixture, id: string) =>
+  (
+    f.db.prepare("SELECT dismissedAt FROM questions WHERE id = ?").get(id) as {
+      dismissedAt: number | null;
+    }
+  ).dismissedAt;
+
+test("an update during a dismissal's Undo window ends it and sends nothing", async (t, browser) => {
+  const { f, page } = await signedInPage(t, browser);
+  const [, train] = await askedThree(f, page);
+  assert.ok(train);
+  const posted: string[] = [];
+  page.on("request", (r) => {
+    if (r.method() === "POST" && r.url().endsWith(`/${train}/dismiss`))
+      posted.push(r.url());
+  });
+  await todayWithPollsHeld(page);
+  // Each read after the flag shows the train at a newer revision, as an update would.
+  let bump = 0;
+  await page.route("**/today", (route) =>
+    (async () => {
+      const response = await route.fetch();
+      const body = await response.json();
+      for (const decision of body.decisions)
+        if (decision.id === train) decision.revision += bump;
+      await route.fulfill({ response, json: body });
+      // A read the page abandons (a newer refresh aborts it) has nothing left to fulfil.
+    })().catch(() => {}),
+  );
+  const card = page.locator(`#decision-${train}`);
+
+  // Half a poll on, so the poll within the window brings the update.
+  await page.clock.runFor(2500);
+  await card.getByRole("button", { name: "Dismiss" }).click();
+  const notice = card.getByText("Dismissing…");
+  await notice.waitFor();
+  bump = 1;
+  const updated = page.waitForResponse((r) =>
+    new URL(r.url()).pathname.endsWith("/today"),
+  );
+  await page.clock.runFor(2500);
+  await updated;
+  await notice.waitFor({ state: "detached" });
+  await card.getByRole("button", { name: "Dismiss" }).waitFor();
+
+  // Past where the window would have ended: nothing sent, still open.
+  await page.clock.runFor(5000);
+  assert.deepEqual(posted, []);
+  assert.equal(recorded(f, train).status, "open");
+  assert.equal(dismissedAt(f, train), null);
+});
+
+test("Retry dismiss after an unconfirmed dismissal resends the same command at once, with no new Undo window", async (t, browser) => {
+  const { f, page } = await signedInPage(t, browser);
+  const [, train] = await askedThree(f, page);
+  assert.ok(train);
+  await todayWithPollsHeld(page);
+  const card = page.locator(`#decision-${train}`);
+  // The first send fails before it reaches the service, so its outcome is unknown.
+  const bodies: unknown[] = [];
+  let lose = true;
+  await page.route(`**/decisions/${train}/dismiss`, (route) => {
+    bodies.push(route.request().postDataJSON());
+    if (lose) {
+      lose = false;
+      return route.abort();
+    }
+    return route.continue();
+  });
+  await card.getByRole("button", { name: "Dismiss" }).click();
+  await card.getByText("Dismissing…").waitFor();
+  await page.clock.runFor(5000);
+  const retry = card.getByRole("button", { name: "Retry dismiss" });
+  await retry.waitFor();
+  assert.equal(bodies.length, 1);
+  assert.equal(dismissedAt(f, train), null);
+
+  // The clock stays paused: only a send at once, not a new window, can record it.
+  await retry.click();
+  assert.equal(await card.getByText("Dismissing…").count(), 0);
+  await until(() => dismissedAt(f, train) !== null);
+  assert.equal(bodies.length, 2);
+  assert.deepEqual(bodies[1], bodies[0]);
 });
 
 test("a fact table stays inside its Today card at every width, with long labels cut and short ones whole", async (t, browser) => {

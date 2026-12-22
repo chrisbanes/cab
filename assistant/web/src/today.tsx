@@ -468,8 +468,8 @@ export function DecisionCard({
     });
     document.getElementById(toggleId)?.focus();
   };
-  // The option label the undo window is answering with.
-  const [answering, setAnswering] = useState("");
+  // What the undo window will do: "Answering Hold off…", "Snoozing until …" or "Dismissing…".
+  const [undoing, setUndoing] = useState("");
   const [sending, setSending] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   // A failed answer's alert comes into view, even from the top of a tall open card.
@@ -499,7 +499,7 @@ export function DecisionCard({
     if (unconfirmed) setNotice(null);
     setUnconfirmed(null);
   }
-  // An update ends an answer's undo window, as a remount did: nothing is sent meanwhile.
+  // An update ends the undo window, as a remount did: nothing is sent meanwhile.
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs for each new revision.
   useEffect(() => undo.cancel, [decision.revision, undo.cancel]);
   const headingId = `decision-${decision.id}-question`;
@@ -562,7 +562,7 @@ export function DecisionCard({
     decision.form && decision.answers
       ? answerSummary(decision.form, decision.answers).lines
       : [];
-  // The answer's undo window freezes the card like a send, so nothing changes under it.
+  // The undo window freezes the card like a send, so nothing changes under it.
   const frozen = sending || unconfirmed !== null || undo.pending;
   // A snooze in flight or unconfirmed may move the card away, so no answer starts meanwhile.
   const settling = sending || snooze.busy || undo.pending;
@@ -576,12 +576,14 @@ export function DecisionCard({
     answers[recommended.questionId]?.optionIds.join() === recommended.optionId;
   // Keys 1 to 9 answer a lone single-choice question with that option, after the undo window.
   const keyed = open ? keyedOptions(decision.form) : null;
-  const answerWithin = (label: string, chosen: QuestionAnswers) => {
-    // The controls disable for the window; keep focus on the card rather than lose it.
+  const within = (text: string, commit: () => void) => {
+    // The row's buttons give way to the notice; keep focus on the card rather than lose it.
     card.current?.focus();
-    setAnswering(label);
-    undo.start(() => void send("answered", chosen));
+    setUndoing(text);
+    undo.start(commit);
   };
+  const answerWithin = (label: string, chosen: QuestionAnswers) =>
+    within(`Answering ${label}…`, () => void send("answered", chosen));
   const answerRecommended = () => {
     if (!onRecommended || settling) return;
     answerWithin(recommended.label, answers);
@@ -610,7 +612,7 @@ export function DecisionCard({
     if (!ownWords)
       document.getElementById(customQuestions[0]?.field ?? "")?.focus();
   };
-  const undoAnswer = () => {
+  const undoAction = () => {
     undo.cancel();
     card.current?.focus();
   };
@@ -724,7 +726,12 @@ export function DecisionCard({
       type="button"
       variant="secondary"
       disabled={settling}
-      onClick={() => void send("dismissed")}
+      // A retry resends the unconfirmed dismissal at once; a first dismissal waits for Undo.
+      onClick={() =>
+        retrying
+          ? void send("dismissed")
+          : within("Dismissing…", () => void send("dismissed"))
+      }
     >
       {retrying ? "Retry dismiss" : "Dismiss"}
     </Button>
@@ -735,7 +742,11 @@ export function DecisionCard({
         label="Snooze decision"
         // An answer or dismissal in flight or unconfirmed keeps its card in place.
         disabled={snooze.busy || frozen}
-        onSnooze={snoozeUntil}
+        onSnooze={(until) =>
+          within(`Snoozing until ${shownTime(until)}…`, () =>
+            snoozeUntil(until),
+          )
+        }
       />
     ) : (
       <Button
@@ -748,7 +759,8 @@ export function DecisionCard({
       </Button>
     );
   const actions = open && (
-    <div className="decision-actions">
+    // During the undo window the notice covers the row's buttons, which keep its height.
+    <div className="decision-actions" data-undo={undo.pending || undefined}>
       {/* An unconfirmed answer is retried even if its form is now withheld. */}
       {(retrying ? retrying === "answered" : decision.form !== null) &&
         (collapsed && needsInput ? (
@@ -810,12 +822,7 @@ export function DecisionCard({
           )}
         </Button>
       )}
-      {keyed && (
-        <UndoNotice
-          text={undo.pending ? `Answering ${answering}…` : null}
-          onUndo={undoAnswer}
-        />
-      )}
+      <UndoNotice text={undo.pending ? undoing : null} onUndo={undoAction} />
     </div>
   );
   const notices = (
@@ -986,7 +993,7 @@ export function DecisionCard({
         const typing =
           !!target.closest("input, textarea, select") ||
           target.isContentEditable;
-        if (event.key === "Escape" && undo.pending) undoAnswer();
+        if (event.key === "Escape" && undo.pending) undoAction();
         else if (event.key === "Escape" && peeking && !typing) closePeek();
         else if (
           event.key === "p" &&
