@@ -1039,17 +1039,9 @@ test("a snooze is recorded only once its five-second Undo window ends, and the t
   const inThread = page.locator(`#decision-${train}`);
   await inThread.getByRole("button", { name: "Dismiss" }).click();
   await inThread.getByText("Dismissing…").waitFor();
-  const dismissedAt = () =>
-    (
-      f.db
-        .prepare("SELECT dismissedAt FROM questions WHERE id = ?")
-        .get(train) as {
-        dismissedAt: number | null;
-      }
-    ).dismissedAt;
   await page.waitForTimeout(4000);
-  assert.equal(dismissedAt(), null);
-  await until(() => dismissedAt() !== null, 3000);
+  assert.equal(dismissedAt(f, train), null);
+  await until(() => dismissedAt(f, train) !== null, 3000);
 });
 
 test("Enter does not answer a decision without one recommended option, or one whose choice changed", async (t, browser) => {
@@ -2123,6 +2115,91 @@ test("an update to an open Today card keeps it open, focused and the same elemen
   );
   assert.equal(await title.getAttribute("aria-expanded"), "true");
   assert.equal(await focusedId(page), `decision-${train}`);
+});
+
+const dismissedAt = (f: Fixture, id: string) =>
+  (
+    f.db.prepare("SELECT dismissedAt FROM questions WHERE id = ?").get(id) as {
+      dismissedAt: number | null;
+    }
+  ).dismissedAt;
+
+test("an update during a dismissal's Undo window ends it and sends nothing", async (t, browser) => {
+  const { f, page } = await signedInPage(t, browser);
+  const [, train] = await askedThree(f, page);
+  assert.ok(train);
+  const posted: string[] = [];
+  page.on("request", (r) => {
+    if (r.method() === "POST" && r.url().endsWith(`/${train}/dismiss`))
+      posted.push(r.url());
+  });
+  await todayWithPollsHeld(page);
+  // Each read after the flag shows the train at a newer revision, as an update would.
+  let bump = 0;
+  await page.route("**/today", (route) =>
+    (async () => {
+      const response = await route.fetch();
+      const body = await response.json();
+      for (const decision of body.decisions)
+        if (decision.id === train) decision.revision += bump;
+      await route.fulfill({ response, json: body });
+      // A read the page abandons (a newer refresh aborts it) has nothing left to fulfil.
+    })().catch(() => {}),
+  );
+  const card = page.locator(`#decision-${train}`);
+
+  // Half a poll on, so the poll within the window brings the update.
+  await page.clock.runFor(2500);
+  await card.getByRole("button", { name: "Dismiss" }).click();
+  const notice = card.getByText("Dismissing…");
+  await notice.waitFor();
+  bump = 1;
+  const updated = page.waitForResponse((r) =>
+    new URL(r.url()).pathname.endsWith("/today"),
+  );
+  await page.clock.runFor(2500);
+  await updated;
+  await notice.waitFor({ state: "detached" });
+  await card.getByRole("button", { name: "Dismiss" }).waitFor();
+
+  // Past where the window would have ended: nothing sent, still open.
+  await page.clock.runFor(5000);
+  assert.deepEqual(posted, []);
+  assert.equal(recorded(f, train).status, "open");
+  assert.equal(dismissedAt(f, train), null);
+});
+
+test("Retry dismiss after an unconfirmed dismissal resends the same command at once, with no new Undo window", async (t, browser) => {
+  const { f, page } = await signedInPage(t, browser);
+  const [, train] = await askedThree(f, page);
+  assert.ok(train);
+  await todayWithPollsHeld(page);
+  const card = page.locator(`#decision-${train}`);
+  // The first send fails before it reaches the service, so its outcome is unknown.
+  const bodies: unknown[] = [];
+  let lose = true;
+  await page.route(`**/decisions/${train}/dismiss`, (route) => {
+    bodies.push(route.request().postDataJSON());
+    if (lose) {
+      lose = false;
+      return route.abort();
+    }
+    return route.continue();
+  });
+  await card.getByRole("button", { name: "Dismiss" }).click();
+  await card.getByText("Dismissing…").waitFor();
+  await page.clock.runFor(5000);
+  const retry = card.getByRole("button", { name: "Retry dismiss" });
+  await retry.waitFor();
+  assert.equal(bodies.length, 1);
+  assert.equal(dismissedAt(f, train), null);
+
+  // The clock stays paused: only a send at once, not a new window, can record it.
+  await retry.click();
+  assert.equal(await card.getByText("Dismissing…").count(), 0);
+  await until(() => dismissedAt(f, train) !== null);
+  assert.equal(bodies.length, 2);
+  assert.deepEqual(bodies[1], bodies[0]);
 });
 
 test("a fact table stays inside its Today card at every width, with long labels cut and short ones whole", async (t, browser) => {
