@@ -80,7 +80,7 @@ supervisor, or as a `systemd --user` service
    Notifications, choose Turn on alerts and allow notifications when asked. The address
    must be `https`, `http://127.0.0.1:PORT` or `http://localhost:PORT`; elsewhere Settings
    says alerts aren't available. Without `attention.vapidSubject`, Settings says to set it
-   in `config.json`.
+   in `config.json`; after setting it, reload Settings before turning alerts on.
 
    The manifest asks for an app named cab that starts at `/today` in its own window
    (`display: standalone`). The service worker only shows alerts and handles a click on
