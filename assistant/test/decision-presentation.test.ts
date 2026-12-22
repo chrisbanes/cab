@@ -12,6 +12,7 @@ import {
   collapsedFacts,
   decisionChip,
   decisionCount,
+  earlierNote,
   lineageNote,
   outsideNote,
   preparationNote,
@@ -145,6 +146,28 @@ test("a decision that replaces another says what was chosen there, or only that 
       lineageNote(decision({ follows: prior }), day),
       "Replaces an earlier decision",
     );
+});
+
+test("a Today card's earlier line says what was chosen or written, cut to one short line", () => {
+  const earlier = {
+    decisionId: "00000000-0000-4000-8000-000000000004",
+    disposedAt: 2_000,
+    form: choiceForm,
+    answers: { choice: { optionIds: ["owners"], text: "" } },
+  };
+  assert.equal(earlierNote(earlier), "Earlier: you chose “Team owners”,");
+  const words = `${"a".repeat(70)}\nmore`;
+  assert.equal(
+    earlierNote({
+      ...earlier,
+      answers: { choice: { optionIds: [], text: words } },
+    }),
+    `Earlier: you answered “${"a".repeat(59)}…”,`,
+  );
+  assert.equal(
+    earlierNote({ ...earlier, answers: {} }),
+    "Earlier: you answered,",
+  );
 });
 
 test("a thread's entries keep its messages in the read's order, a moved task's older ones included, with each decision before the first message after it", () => {

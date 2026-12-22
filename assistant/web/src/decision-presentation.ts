@@ -299,19 +299,44 @@ export function lineageNote(
   return `Follows your ${format(prior.disposedAt)} choice: ${summary}`;
 }
 
+/** A text's first line, at most 60 characters. */
+function firstWords(text: string): string {
+  const line = text.trim().split(/\r?\n/)[0]!;
+  const characters = [...line];
+  return characters.length <= 60
+    ? line
+    : `${characters.slice(0, 59).join("").trimEnd()}…`;
+}
+
+/**
+ * What was last answered in a Today decision's thread before it was asked, up to the day the card
+ * adds: 'Earlier: you chose “Retry same key”,'.
+ */
+export function earlierNote({
+  form,
+  answers,
+}: Pick<
+  NonNullable<AssistantDecision["earlier"]>,
+  "form" | "answers"
+>): string {
+  const { lines } = answerSummary(form, answers);
+  // An optional question may have been left blank.
+  if (!lines.length) return "Earlier: you answered,";
+  const summary =
+    form.questions.length === 1
+      ? lines[0]!.replace(/^Q1 · /, "")
+      : lines.join("; ");
+  const chose = Object.values(answers).every((a) => a.text === "");
+  return `Earlier: you ${chose ? "chose" : "answered"} “${firstWords(summary)}”,`;
+}
+
 /** The watch that raised a decision, by its instruction's first 60 characters; null for none. */
 export function watchNote(
   decision: Pick<AssistantDecision, "watch">,
 ): string | null {
   if (!decision.watch) return null;
-  const instruction = decision.watch.instruction?.trim().split(/\r?\n/)[0];
-  if (!instruction) return "From a watch";
-  const characters = [...instruction];
-  return `From watch: ${
-    characters.length <= 60
-      ? instruction
-      : `${characters.slice(0, 59).join("").trimEnd()}…`
-  }`;
+  const instruction = firstWords(decision.watch.instruction ?? "");
+  return instruction ? `From watch: ${instruction}` : "From a watch";
 }
 
 /**

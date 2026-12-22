@@ -1383,10 +1383,14 @@ export class Assistant {
           a.decision.createdAt - b.decision.createdAt ||
           (asked.get(a.decision.id) ?? 0) - (asked.get(b.decision.id) ?? 0),
       );
+    const inThread = new Map(threads.map((t) => [t.id, t.decisions]));
     // A snooze in force hides a decision from the list unless it is at risk.
     const decisions = open
       .filter(({ decision, until }) => until === null || decision.atRisk)
-      .map(({ decision }) => decision);
+      .map(({ decision }) => ({
+        ...decision,
+        ...earlier(decision, inThread.get(decision.threadId) ?? []),
+      }));
     const snoozed = open.flatMap(({ decision, until }) =>
       until !== null && !decision.atRisk ? [{ decision, until }] : [],
     );
@@ -2405,6 +2409,34 @@ function storedSource(row: QuestionRow): OutsideSource | undefined {
   } catch {
     return undefined;
   }
+}
+
+/** What was last answered among `inThread` before `asked` was asked, for its Today card. */
+function earlier(
+  asked: AssistantDecision,
+  inThread: readonly AssistantDecision[],
+): Pick<AssistantDecision, "earlier"> {
+  if (asked.follows || asked.kind === "notice") return {};
+  const last = inThread.reduce<AssistantDecision | undefined>(
+    (latest, d) =>
+      d.status === "answered" &&
+      d.disposedAt !== null &&
+      d.disposedAt <= asked.createdAt &&
+      d.disposedAt >= (latest?.disposedAt ?? 0)
+        ? d
+        : latest,
+    undefined,
+  );
+  // A withheld answer shows nothing, never an older one as if it were the last.
+  if (!last?.form || !last.answers || last.disposedAt === null) return {};
+  return {
+    earlier: {
+      decisionId: last.id,
+      disposedAt: last.disposedAt,
+      form: last.form,
+      answers: last.answers,
+    },
+  };
 }
 
 type Lineage = Pick<AssistantDecision, "follows" | "watch">;

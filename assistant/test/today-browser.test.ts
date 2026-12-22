@@ -10,12 +10,21 @@ import {
   until,
   untilTaskWorkSettles,
 } from "./fixtures.js";
+import { draftClearedNote } from "../web/src/decision-presentation.js";
 
 /** Opens a collapsed Today card by its title, as a person does before using what it hides. */
 async function openCard(card: Locator) {
   const title = card.getByRole("heading").getByRole("button");
   if ((await title.getAttribute("aria-expanded")) === "false")
     await title.click();
+}
+
+/** Presses Answer and waits until its 5-second Undo window has ended. */
+async function answerPastUndo(card: Locator) {
+  await card.getByRole("button", { name: "Answer", exact: true }).click();
+  const undoing = card.getByText(/^(Answering .*|Sending your answer)…/);
+  await undoing.waitFor();
+  await undoing.waitFor({ state: "detached", timeout: 10_000 });
 }
 
 /** Starts a thread from the composer whose agent asks three questions in one turn, then ends it. */
@@ -145,7 +154,11 @@ test("when a decision leaves Today, focus moves to the next, then the previous, 
   await trainCard.getByLabel("Answer").fill("The 9:15");
   await trainCard.getByRole("button", { name: "Answer", exact: true }).focus();
   await page.keyboard.press("Enter");
-  await until(async () => (await focusedId(page)) === `decision-${day}`);
+  // Once the answer's Undo window ends.
+  await until(
+    async () => (await focusedId(page)) === `decision-${day}`,
+    10_000,
+  );
   await page
     .getByText("Answer recorded. Moved to the next decision.")
     .waitFor();
@@ -186,7 +199,7 @@ test("when a decision leaves Today, focus moves to the next, then the previous, 
   assert.equal(await other.inputValue(), "");
   await other.fill("The Harbour, late checkout");
   assert.equal(await harbourOption.isChecked(), false);
-  await hotelCard.getByRole("button", { name: "Answer", exact: true }).click();
+  await answerPastUndo(hotelCard);
   await until(async () => (await focusedId(page)) === "today-decisions");
   await page.getByText("Answer recorded. No decisions left.").waitFor();
   await page.getByText("Nothing to decide.").waitFor();
@@ -249,7 +262,7 @@ test("answering decisions another client already answered shows each accepted an
   const refreshed = page.waitForResponse(
     (r) => new URL(r.url()).pathname.endsWith("/today") && r.ok(),
   );
-  await trainCard.getByRole("button", { name: "Answer", exact: true }).click();
+  await answerWithPollsHeld(page, trainCard);
   await elsewhere
     .getByText("Already answered elsewhere: Q1 · The 7:40.")
     .waitFor();
@@ -267,7 +280,7 @@ test("answering decisions another client already answered shows each accepted an
   await openCard(dayCard);
   await dayCard.getByLabel("Answer").fill("Monday");
   await answerElsewhere(f, day, "Sunday");
-  await dayCard.getByRole("button", { name: "Answer", exact: true }).click();
+  await answerWithPollsHeld(page, dayCard);
   await elsewhere
     .getByText("Already answered elsewhere: Q1 · Sunday.")
     .waitFor();
@@ -285,7 +298,7 @@ test("an answer whose outcome is unknown is only ever retried as that answer, ev
   await card.getByLabel("Answer").fill("The 9:15");
   // The send fails before it reaches the service, so the client cannot know its outcome.
   await page.route(`**/decisions/${train}/answer`, (route) => route.abort());
-  await card.getByRole("button", { name: "Answer", exact: true }).click();
+  await answerPastUndo(card);
   await card.getByRole("button", { name: "Retry answer" }).waitFor();
   assert.equal(await card.getByRole("button", { name: /Dismiss/ }).count(), 0);
   await page.unroute(`**/decisions/${train}/answer`);
@@ -487,6 +500,24 @@ const todayFails = (page: Page) =>
     new URL(r.url()).pathname.endsWith("/today"),
   );
 
+/**
+ * With polls held, presses Answer and runs its Undo window out. The poll due meanwhile fails
+ * before the answer goes on, so Today is still as the test left it when the answer lands.
+ */
+async function answerWithPollsHeld(page: Page, card: Locator) {
+  const answer = gate();
+  const noPoll = (route: Route) => route.abort();
+  await page.route("**/decisions/*/answer", answer.hold);
+  await page.route("**/today", noPoll);
+  const failed = todayFails(page);
+  await card.getByRole("button", { name: "Answer", exact: true }).click();
+  await page.clock.runFor(5000);
+  await failed;
+  await until(() => answer.state.held);
+  await page.unroute("**/today", noPoll);
+  answer.state.release();
+}
+
 /** A gate a route waits at until released, and whether a request reached it. */
 function gate() {
   let release!: () => void;
@@ -519,7 +550,7 @@ test("a decision answered elsewhere shows once, with its accepted answer, even w
   await failToday(page);
   await answerElsewhere(f, train, "The 7:40");
   const refreshFailed = todayFails(page);
-  await card.getByRole("button", { name: "Answer", exact: true }).click();
+  await answerWithPollsHeld(page, card);
   await refreshFailed;
   const elsewhere = page.locator(".decision-elsewhere");
   await elsewhere
@@ -553,7 +584,7 @@ test("a decision settled elsewhere at the revision Today listed still shows once
   await failToday(page);
   await answerElsewhere(f, train, "The 7:40");
   const refreshFailed = todayFails(page);
-  await card.getByRole("button", { name: "Answer", exact: true }).click();
+  await answerWithPollsHeld(page, card);
   await refreshFailed;
   const elsewhere = page.locator(".decision-elsewhere");
   await elsewhere
@@ -574,7 +605,7 @@ test("a late reread after a conflict keeps another decision's unconfirmed answer
   await openCard(dayCard);
   await dayCard.getByLabel("Answer").fill("Monday");
   await page.route(`**/decisions/${day}/answer`, (route) => route.abort());
-  await dayCard.getByRole("button", { name: "Answer", exact: true }).click();
+  await answerWithPollsHeld(page, dayCard);
   await dayCard.getByRole("button", { name: "Retry answer" }).waitFor();
 
   // The train conflicts, and its reread of the thread waits at the gate.
@@ -584,7 +615,7 @@ test("a late reread after a conflict keeps another decision's unconfirmed answer
   await openCard(trainCard);
   await trainCard.getByLabel("Answer").fill("The 9:15");
   await answerElsewhere(f, train, "The 7:40");
-  await trainCard.getByRole("button", { name: "Answer", exact: true }).click();
+  await answerWithPollsHeld(page, trainCard);
   await until(() => reread.state.held);
 
   // A poll lands first: the refreshed listing no longer has the train.
@@ -620,7 +651,7 @@ test("a snoozed decision answered elsewhere leaves Snoozed when its earlier answ
   await card.getByLabel("Answer").fill("The 9:15");
   const sent = gate();
   await page.route(`**/decisions/${train}/answer`, sent.hold);
-  await card.getByRole("button", { name: "Answer", exact: true }).click();
+  await answerWithPollsHeld(page, card);
   await until(() => sent.state.held);
 
   // Elsewhere, it is snoozed, a poll moves it to Snoozed, and then it is answered.
@@ -881,7 +912,7 @@ test("Enter answers a decision with its recommended option after an undo window,
   await one.getByRole("button", { name: "Merge it" }).waitFor();
   await two.getByRole("button", { name: "Merge it" }).waitFor();
   await page.getByText("J and K move between decisions").waitFor();
-  assert.equal(await one.getAttribute("aria-keyshortcuts"), "J K P Enter 1 2");
+  assert.equal(await one.getAttribute("aria-keyshortcuts"), "J K Enter 1 2");
 
   // J and K move between the cards, and stop at the ends.
   await one.focus();
@@ -1056,12 +1087,12 @@ test("Enter does not answer a decision without one recommended option, or one wh
   const card = page.locator(`#decision-${plain}`);
   // Collapsed, a decision that needs a choice opens on Enter, keeping focus on its card.
   await card.getByRole("button", { name: "Answer…" }).waitFor();
-  assert.equal(await card.getAttribute("aria-keyshortcuts"), "J K P Enter 1 2");
+  assert.equal(await card.getAttribute("aria-keyshortcuts"), "J K Enter 1 2");
   await card.focus();
   await page.keyboard.press("Enter");
   await card.getByRole("button", { name: "Answer", exact: true }).waitFor();
   assert.equal(await focusedId(page), `decision-${plain}`);
-  assert.equal(await card.getAttribute("aria-keyshortcuts"), "J K P 1 2");
+  assert.equal(await card.getAttribute("aria-keyshortcuts"), "J K 1 2");
   await page.keyboard.press("Enter");
   // Chromium submits a form from Enter on a radio; the card must not.
   await card.getByLabel("Merge it").check();
@@ -1300,7 +1331,7 @@ test("keys 1 to 9 answer a lone single-choice decision with that option after th
   // Multiple choice and several questions have no keys; Enter opens them.
   for (const id of [multiple, several]) {
     const card = page.locator(`#decision-${id}`);
-    assert.equal(await card.getAttribute("aria-keyshortcuts"), "J K P Enter");
+    assert.equal(await card.getAttribute("aria-keyshortcuts"), "J K Enter");
     assert.equal(await card.locator("label[data-key]").count(), 0);
     await card.focus();
     await page.keyboard.press("1");
@@ -1312,7 +1343,7 @@ test("keys 1 to 9 answer a lone single-choice decision with that option after th
   assert.equal(recorded(f, several).status, "open");
 });
 
-test("digits typed into a decision's field or pressed in its peek are never an answer", async (t, browser) => {
+test("digits typed into a decision's field are never an answer", async (t, browser) => {
   const { f, page } = await signedInPage(t, browser);
   const [id] = await askedThree(f, page, [tall("typed")]);
   assert.ok(id);
@@ -1324,12 +1355,6 @@ test("digits typed into a decision's field or pressed in its peek are never an a
   const field = card.getByLabel("Your own words");
   await page.keyboard.type("Wait 2 days");
   assert.equal(await field.inputValue(), "Wait 2 days");
-  // Nor are digits pressed inside the card's thread peek.
-  await card.focus();
-  await page.keyboard.press("p");
-  const peek = card.getByRole("region", { name: "Plan the trip" });
-  await peek.getByRole("link", { name: "Open full thread" }).focus();
-  await page.keyboard.press("2");
   await page.waitForTimeout(5500);
   assert.equal(await page.getByText(/Answering/).count(), 0);
   assert.deepEqual(sent, []);
@@ -1373,7 +1398,7 @@ test("Answer in your own words opens from the keyboard, focuses its field and ke
   await toggle.press("Enter");
   assert.equal(await field.inputValue(), "Merge after the freeze");
   await toggle.press("Enter");
-  await card.getByRole("button", { name: "Answer", exact: true }).click();
+  await answerPastUndo(card);
   await until(() => recorded(f, id).status === "answered");
   assert.deepEqual(JSON.parse(recorded(f, id).answers ?? "null"), {
     draft: { optionIds: [], text: "Merge after the freeze" },
@@ -1414,7 +1439,7 @@ test("a hidden own-words draft shows a cue, and choosing an option offers it bac
     true,
   );
   await card.getByRole("button", { name: "draft kept" }).waitFor();
-  await card.getByRole("button", { name: "Answer", exact: true }).click();
+  await answerPastUndo(card);
   await until(() => recorded(f, id).status === "answered");
   assert.deepEqual(JSON.parse(recorded(f, id).answers ?? "null"), {
     draft: { optionIds: [], text: "Merge after the freeze" },
@@ -1524,6 +1549,128 @@ test("a stored link that is not http or https never becomes an anchor", async (t
   assert.equal(await page.getByText("Timetable").count(), 0);
 });
 
+test("a Today card links what was last answered in its thread, collapsed or open", async (t, browser) => {
+  const { f, page } = await signedInPage(t, browser);
+  const [hotel] = await askedThree(f, page);
+  assert.ok(hotel);
+  const earlier = crypto.randomUUID();
+  // What the service sends; the API tests cover when it does.
+  await page.route("**/today", async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    for (const decision of body.decisions)
+      if (decision.id === hotel)
+        decision.earlier = {
+          decisionId: earlier,
+          disposedAt: Date.parse("2026-12-12T12:00:00Z"),
+          form: decision.form,
+          answers: { hotel: { optionIds: ["harbour"], text: "" } },
+        };
+    await route.fulfill({ response, json: body });
+  });
+  await page.getByRole("link", { name: "Today" }).click();
+  const card = page.locator(`#decision-${hotel}`);
+  const line = card.getByRole("link", {
+    name: /^Earlier: you chose “Harbour Inn”, .*12/,
+  });
+  await line.waitFor();
+  assert.equal(
+    await line.getAttribute("href"),
+    `/threads/${threadOf(f)}?decision=${earlier}`,
+  );
+  await openCard(card);
+  assert.equal(await line.isVisible(), true);
+  // The row's buttons line up.
+  const top = (at: Locator) =>
+    at.evaluate((e) => e.getBoundingClientRect().top);
+  assert.equal(
+    await top(card.locator('summary[aria-label="Snooze decision"]')),
+    await top(card.getByRole("button", { name: "Dismiss" })),
+  );
+  assert.equal(await page.locator(".decision-earlier").count(), 1);
+});
+
+test("an answer typed but not sent survives following the card's links, and an update says it was cleared", async (t, browser) => {
+  const { f, page } = await signedInPage(t, browser);
+  const [hotel, train] = await askedThree(f, page);
+  assert.ok(hotel && train);
+  await page.getByRole("link", { name: "Today" }).click();
+  const card = page.locator(`#decision-${train}`);
+  const field = card.getByLabel("Answer");
+  await openCard(card);
+  await field.fill("The 9:15");
+  await card.getByRole("link", { name: "Open in thread" }).click();
+  // The thread's card for the same decision holds it too.
+  await page.waitForURL(/\/threads\//);
+  assert.equal(await field.inputValue(), "The 9:15");
+  await page.goBack();
+  // The card is open again, with its text.
+  await field.waitFor();
+  assert.equal(await field.inputValue(), "The 9:15");
+
+  // Updated while Today is closed: the draft was for another version of the question.
+  await page.getByRole("link", { name: "Threads" }).click();
+  await page.waitForURL(/\/threads$/);
+  f.db
+    .prepare("UPDATE questions SET revision = revision + 1 WHERE id = ?")
+    .run(train);
+  await page.getByRole("link", { name: "Today" }).click();
+  await card.getByRole("alert").getByText(draftClearedNote).waitFor();
+  assert.equal(await field.inputValue(), "");
+
+  // An answered decision's draft goes with it.
+  await field.fill("The 7:40");
+  await answerPastUndo(card);
+  await until(async () => (await card.count()) === 0);
+  assert.deepEqual(
+    await page.evaluate(() =>
+      Object.keys(sessionStorage).filter((key) => key.includes("draft")),
+    ),
+    [],
+  );
+});
+
+test("any answer waits out an Undo window, which Escape ends with nothing sent and the text kept", async (t, browser) => {
+  const { f, page } = await signedInPage(t, browser);
+  const [hotel, train] = await askedThree(f, page);
+  assert.ok(hotel && train);
+  const sent = answersSent(page);
+  await page.getByRole("link", { name: "Today" }).click();
+  const typed = page.locator(`#decision-${train}`);
+  await openCard(typed);
+  await typed.getByLabel("Answer").fill("The 9:15");
+  await typed.getByRole("button", { name: "Answer", exact: true }).click();
+  await typed.getByText("Sending your answer…").waitFor();
+  await page.keyboard.press("Escape");
+  await typed.getByText("Sending your answer…").waitFor({ state: "detached" });
+  assert.equal(await typed.getByLabel("Answer").inputValue(), "The 9:15");
+
+  const chosen = page.locator(`#decision-${hotel}`);
+  await openCard(chosen);
+  await chosen.getByLabel("Harbour Inn").check();
+  await chosen.getByRole("button", { name: "Answer", exact: true }).click();
+  await chosen.getByText("Answering Harbour Inn…").waitFor();
+  assert.deepEqual(sent, []);
+  await until(() => recorded(f, hotel).status === "answered", 10_000);
+  assert.deepEqual(sent, [hotel]);
+});
+
+test("when a refresh fails, Today keeps its cards and says they may be old until one succeeds", async (t, browser) => {
+  const { f, page } = await signedInPage(t, browser);
+  await askedThree(f, page);
+  await page.getByRole("link", { name: "Today" }).click();
+  await page.locator(".decision-list .decision").first().waitFor();
+  await failToday(page);
+  const stale = page.getByText(
+    "Refresh failed. Showing the last fetched data.",
+  );
+  await stale.waitFor({ timeout: 10_000 });
+  assert.equal(await page.locator(".decision-list .decision").count(), 3);
+  await page.unroute("**/today");
+  await page.getByRole("button", { name: "Try again" }).click();
+  await stale.waitFor({ state: "detached" });
+});
+
 test("a decision's lineage line names the choice it replaces and the watch that raised it, or only that it replaces one", async (t, browser) => {
   const { f, page } = await signedInPage(t, browser);
   const [hotel, train] = await askedThree(f, page);
@@ -1594,169 +1741,6 @@ test("a decision's lineage line names the choice it replaces and the watch that 
   await withheld.getByRole("link", { name: "From a watch" }).waitFor();
   // A decision with neither has no lineage line.
   assert.equal(await page.locator(".decision-lineage").count(), 2);
-});
-
-/** Counts reads of one thread, as the browser sends them. */
-function threadReads(page: Page, threadId: string) {
-  const reads: string[] = [];
-  page.on("request", (r) => {
-    if (new URL(r.url()).pathname.endsWith(`/threads/${threadId}`))
-      reads.push(r.url());
-  });
-  return reads;
-}
-
-for (const { name, width } of [
-  { name: "a side drawer", width: 1366 },
-  { name: "a bottom sheet on a narrow screen", width: 700 },
-])
-  test(`Peek thread shows the thread in ${name}, read only when opened, and closing it returns focus to its card with the draft and scroll kept`, async (t, browser) => {
-    const { f, page } = await signedInPage(t, browser);
-    const [hotel, train, day] = await askedThree(f, page);
-    assert.ok(hotel && train && day);
-    await page.setViewportSize({ width, height: 600 });
-    await page.getByRole("link", { name: "Today" }).click();
-    const card = page.locator(`#decision-${train}`);
-    await card.waitFor();
-    // Recorded once Today shows: the thread page just left may still read on a change event.
-    const reads = threadReads(page, threadOf(f));
-    await openCard(card);
-    await card.getByLabel("Answer").fill("The 9:15");
-    await card.scrollIntoViewIfNeeded();
-    const scrolled = await page.evaluate(() => window.scrollY);
-    assert.deepEqual(reads, []);
-
-    // By pointer: the button opens it beside Today or under the card, without leaving Today.
-    const button = card.getByRole("button", { name: "Peek thread" });
-    await button.click();
-    const peek = card.getByRole("region", { name: "Plan the trip" });
-    await peek.getByText("Three choices before I book.").waitFor();
-    await peek.getByText("Which day should I return?").waitFor();
-    assert.equal(await button.getAttribute("aria-expanded"), "true");
-    assert.equal(reads.length, 1);
-    assert.match(page.url(), /\/today$/);
-    assert.equal(
-      await peek.evaluate((e) => getComputedStyle(e).position),
-      "fixed",
-    );
-    if (width <= 720) {
-      const sheet = await peek.boundingBox();
-      assert.ok(sheet);
-      assert.ok(
-        Math.abs(sheet.y + sheet.height - 600) < 1,
-        "sheet at the bottom",
-      );
-    }
-    assert.equal(
-      await page.locator(".thread-peek-backdrop").isVisible(),
-      width <= 720,
-    );
-    assert.equal(
-      await peek
-        .getByRole("link", { name: "Open full thread" })
-        .getAttribute("href"),
-      `/threads/${threadOf(f)}?decision=${train}`,
-    );
-    // Escape from the button closes it and returns to the card that opened it.
-    await page.keyboard.press("Escape");
-    await peek.waitFor({ state: "detached" });
-    assert.equal(await focusedId(page), `decision-${train}`);
-    assert.equal(await button.getAttribute("aria-expanded"), "false");
-
-    // By keyboard: P on the focused card opens it, P again closes it, as does Escape.
-    await page.keyboard.press("p");
-    await peek.getByText("Three choices before I book.").waitFor();
-    await page.keyboard.press("p");
-    await peek.waitFor({ state: "detached" });
-    await page.keyboard.press("p");
-    await peek.waitFor();
-    await page.keyboard.press("Escape");
-    await peek.waitFor({ state: "detached" });
-    assert.equal(await focusedId(page), `decision-${train}`);
-
-    // Typed into a field, P is text: the peek stays shut.
-    await card.getByLabel("Answer").press("End");
-    await card.getByLabel("Answer").press("p");
-    assert.equal(await card.getByLabel("Answer").inputValue(), "The 9:15p");
-    assert.equal(await peek.count(), 0);
-    assert.equal(await page.evaluate(() => window.scrollY), scrolled);
-    assert.equal(
-      await page.locator(`#decision-${day}`).getByLabel("Answer").inputValue(),
-      "",
-    );
-
-    // Escape from inside the peek, too, returns to the card that opened it.
-    await card.focus();
-    await page.keyboard.press("p");
-    await peek.getByRole("link", { name: "Open full thread" }).focus();
-    await page.keyboard.press("Escape");
-    await peek.waitFor({ state: "detached" });
-    assert.equal(await focusedId(page), `decision-${train}`);
-  });
-
-test("on a phone the peek is a bottom sheet that Close, a backdrop tap and Escape dismiss, and Discuss in thread hands over to the composer", async (t, browser) => {
-  const { f, page } = await signedInPage(t, browser);
-  const [, train] = await askedThree(f, page);
-  assert.ok(train);
-  await page.setViewportSize({ width: 390, height: 700 });
-  await page.getByRole("link", { name: "Today" }).click();
-  const card = page.locator(`#decision-${train}`);
-  await openCard(card);
-  const peek = card.getByRole("region", { name: "Plan the trip" });
-  const open = async () => {
-    await card.getByRole("button", { name: "Peek thread" }).click();
-    await peek.getByText("Three choices before I book.").waitFor();
-  };
-  const closed = async () => {
-    await peek.waitFor({ state: "detached" });
-    assert.equal(await focusedId(page), `decision-${train}`);
-  };
-
-  await open();
-  await peek.getByRole("button", { name: "Close" }).click();
-  await closed();
-
-  await open();
-  await page.mouse.click(195, 5);
-  await closed();
-
-  await open();
-  await page.keyboard.press("Escape");
-  await closed();
-
-  await open();
-  await peek.getByRole("button", { name: "Discuss in thread" }).click();
-  await peek.waitFor({ state: "detached" });
-  await until(
-    async () => (await focusedId(page)) === `decision-${train}-discuss-message`,
-  );
-});
-
-test("Escape during an answer's undo window cancels the answer before it closes the peek", async (t, browser) => {
-  const { f, page } = await signedInPage(t, browser);
-  const [id] = await askedThree(f, page, [
-    recommended("only", "Merge the release branch?", "merge"),
-  ]);
-  assert.ok(id);
-  const sent = answersSent(page);
-  await page.getByRole("link", { name: "Today" }).click();
-  const card = page.locator(`#decision-${id}`);
-  await card.focus();
-  await page.keyboard.press("p");
-  const peek = card.getByRole("region", { name: "Plan the trip" });
-  await peek.getByText("Three choices before I book.").waitFor();
-
-  await page.keyboard.press("Enter");
-  await card.getByText("Answering Merge it…").waitFor();
-  await page.keyboard.press("Escape");
-  await card.getByText("Answering Merge it…").waitFor({ state: "detached" });
-  assert.equal(await peek.isVisible(), true);
-  await page.keyboard.press("Escape");
-  await peek.waitFor({ state: "detached" });
-  assert.equal(await focusedId(page), `decision-${id}`);
-  await page.waitForTimeout(5500);
-  assert.deepEqual(sent, []);
-  assert.equal(recorded(f, id).status, "open");
 });
 
 /** Starts a thread titled `text` whose agent asks each of `asks` in one turn, then replies. */
@@ -1836,7 +1820,7 @@ test("a thread's decisions group under its title, at-risk threads first, each se
   const trainCard = page.locator(`#decision-${train}`);
   await openCard(trainCard);
   await trainCard.getByLabel("Answer").fill("The 9:15");
-  await trainCard.getByRole("button", { name: "Answer", exact: true }).click();
+  await answerPastUndo(trainCard);
   await until(async () => (await focusedId(page)) === `decision-${day}`);
   await group.getByText("2 decisions").waitFor();
   // The card left alone keeps its element, and its draft, when its group unwraps.
@@ -1883,97 +1867,6 @@ test("a thread's decisions group under its title, at-risk threads first, each se
   );
 });
 
-test("Discuss in thread sends a follow-up from the decision's card or peek, leaves the decision open, and carries its draft to the full thread", async (t, browser) => {
-  const { f, page } = await signedInPage(t, browser);
-  const {
-    threadId,
-    ids: [merge],
-  } = await askedIn(f, "Plan the trip", [
-    recommended("only", "Merge the release branch?", "merge"),
-  ]);
-  assert.ok(merge);
-  const sent = answersSent(page);
-  await page.reload();
-  const card = page.locator(`#decision-${merge}`);
-  const field = card.getByLabel("Message");
-  const fieldId = `decision-${merge}-discuss-message`;
-  const composer = card.getByRole("region", { name: "Discuss in thread" });
-
-  // Opened from the card, its field takes focus; J, K, P, digits and Enter are only text there.
-  await openCard(card);
-  await card.getByRole("button", { name: "Discuss in thread" }).click();
-  await until(async () => (await focusedId(page)) === fieldId);
-  await page.keyboard.type("Why 1 not 2? jkp");
-  await page.keyboard.press("Enter");
-  await page.keyboard.type("Thanks");
-  assert.equal(await field.inputValue(), "Why 1 not 2? jkp\nThanks");
-  assert.equal(await focusedId(page), fieldId);
-  await card.getByRole("button", { name: "Send" }).click();
-  await until(() => f.runtime.turns === 2);
-  await card.getByRole("status").getByText("Sent to the thread.").waitFor();
-  assert.equal(
-    await card
-      .getByRole("status")
-      .getByRole("link", { name: "Open thread" })
-      .getAttribute("href"),
-    `/threads/${threadId}`,
-  );
-  await page.waitForTimeout(5500);
-  assert.deepEqual(sent, []);
-  assert.equal(recorded(f, merge).status, "open");
-  assert.equal(await card.getAttribute("data-status"), "open");
-  const { thread } = await f.service.assistant.read(
-    threadId,
-    f.service.access(),
-  );
-  assert.deepEqual(
-    thread.messages.filter((m) => m.author === "operator").map((m) => m.text),
-    ["Plan the trip", "Why 1 not 2? jkp\nThanks"],
-  );
-
-  // From the peek it opens the same composer; a draft survives closing it.
-  await card.focus();
-  await page.keyboard.press("p");
-  await card
-    .getByRole("region", { name: "Plan the trip" })
-    .getByRole("button", { name: "Discuss in thread" })
-    .click();
-  await until(async () => (await focusedId(page)) === fieldId);
-  await page.keyboard.type("And the hotel?");
-  // Asked again from the peek while open, its field takes focus again.
-  const peekDiscuss = card
-    .getByRole("region", { name: "Plan the trip" })
-    .getByRole("button", { name: "Discuss in thread" });
-  await card.focus();
-  await peekDiscuss.click();
-  await until(async () => (await focusedId(page)) === fieldId);
-  await composer.getByRole("button", { name: "Close" }).click();
-  await field.waitFor({ state: "detached" });
-  await card.getByRole("button", { name: "Discuss in thread" }).first().click();
-  assert.equal(await field.inputValue(), "And the hotel?");
-
-  // Open full thread keeps the draft and focuses the thread's composer, with a quiet cue.
-  const full = composer.getByRole("link", { name: "Open full thread" });
-  assert.equal(
-    await full.getAttribute("href"),
-    `/threads/${threadId}?discuss=${merge}`,
-  );
-  await full.click();
-  const followUp = page.getByRole("region", { name: "Follow up" });
-  await followUp
-    .getByText(
-      "Discussing: Merge the release branch? Sending starts a follow-up; the decision stays open.",
-    )
-    .waitFor();
-  await until(async () => (await focusedId(page)) === "thread-message");
-  assert.equal(
-    await followUp.getByLabel("Message").inputValue(),
-    "And the hotel?",
-  );
-  assert.equal(recorded(f, merge).status, "open");
-  assert.equal(new URL(page.url()).search, `?discuss=${merge}`);
-});
-
 for (const width of [390, 1366])
   test(`at ${width}px each Today card shows cab's frame and its body collapsed, and opens in place one at a time`, async (t, browser) => {
     const { f, page } = await signedInPage(t, browser);
@@ -2009,15 +1902,12 @@ for (const width of [390, 1366])
     assert.equal(await title(hotelCard).getAttribute("aria-expanded"), "false");
     await hotelCard.getByText("Both have rooms on the 14th.").waitFor();
     assert.equal(await hotelCard.getByRole("radio").count(), 0);
-    for (const hidden of [
-      "Answer in your own words",
-      "Peek thread",
-      "Discuss in thread",
-    ])
-      assert.equal(
-        await hotelCard.getByRole("button", { name: hidden }).count(),
-        0,
-      );
+    assert.equal(
+      await hotelCard
+        .getByRole("button", { name: "Answer in your own words" })
+        .count(),
+      0,
+    );
     assert.equal(
       await hotelCard.getByRole("link", { name: "Open in thread" }).count(),
       0,
@@ -2037,7 +1927,6 @@ for (const width of [390, 1366])
     await title(hotelCard).click();
     assert.equal(await title(hotelCard).getAttribute("aria-expanded"), "true");
     await hotelCard.getByRole("radio", { name: "Harbour Inn" }).waitFor();
-    await hotelCard.getByRole("button", { name: "Peek thread" }).waitFor();
     await hotelCard.getByRole("link", { name: "Open in thread" }).waitFor();
     await hotelCard
       .getByRole("button", { name: "Answer in your own words" })
@@ -2058,20 +1947,6 @@ for (const width of [390, 1366])
     assert.equal(await title(trainCard).getAttribute("aria-expanded"), "false");
     await title(trainCard).click();
     assert.equal(await trainCard.getByLabel("Answer").inputValue(), "The 9:15");
-
-    // Discuss from the peek of a collapsed card opens it, with the composer focused.
-    const dayCard = page.locator(`#decision-${day}`);
-    await dayCard.focus();
-    await page.keyboard.press("p");
-    await dayCard
-      .getByRole("region", { name: "Plan the trip" })
-      .getByRole("button", { name: "Discuss in thread" })
-      .click();
-    await until(
-      async () => (await focusedId(page)) === `decision-${day}-discuss-message`,
-    );
-    assert.equal(await title(dayCard).getAttribute("aria-expanded"), "true");
-    assert.equal(await title(trainCard).getAttribute("aria-expanded"), "false");
   });
 
 test("an update to an open Today card keeps it open, focused and the same element", async (t, browser) => {

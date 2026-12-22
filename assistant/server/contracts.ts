@@ -245,6 +245,20 @@ export const assistantDecisionSchema = z
       .strict()
       .optional(),
     /**
+     * In Today's `decisions` only: the decision last answered in the same thread before this one
+     * was asked, redacted as its own read shows it. Absent without one, when it cannot be shown
+     * safely, beside `follows`, which names the earlier decision itself, and on a Notice.
+     */
+    earlier: z
+      .object({
+        decisionId: uuid,
+        disposedAt: timestamp,
+        form: questionFormSchema,
+        answers: questionAnswersSchema,
+      })
+      .strict()
+      .optional(),
+    /**
      * The watch whose run or finding started the decision's task, with its instruction redacted
      * as the watch read shows it (null when it cannot be shown). Absent for any other decision.
      */
