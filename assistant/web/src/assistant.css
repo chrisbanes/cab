@@ -532,8 +532,10 @@
   vertical-align: baseline;
 }
 
+/* A label breaks only at a word that does not fit, never letter by letter beside a long value. */
 .decision-facts th {
   font-weight: 600;
+  overflow-wrap: break-word;
 }
 
 .decision-facts tr + tr > * {
@@ -969,21 +971,39 @@
   overscroll-behavior: contain;
 }
 
-/* The action row is the card's last part, after a hairline, and stays at its end while it scrolls. */
+/* The action row is the card's last part, after a hairline, in place on a collapsed card. */
 .decision[data-today] > .decision-actions {
-  top: auto;
-  bottom: 0;
+  position: static;
   order: 0;
   border-top: 1px solid var(--line);
 }
 
+/* On an open card it stays at the card's end while the card scrolls, taking the card's bottom padding so nothing shows below it. */
+.decision[data-expanded] {
+  padding-bottom: 0;
+}
+
+.decision[data-expanded] > .decision-actions {
+  position: sticky;
+  top: auto;
+  bottom: 0;
+  padding-bottom: max(var(--space-12), env(safe-area-inset-bottom));
+}
+
+/* Within the card: the name gives way, with an ellipsis, to the time and the chip. */
 .decision-frame {
   display: flex;
   align-items: center;
   gap: var(--space-8);
+  min-width: 0;
   min-height: 20px;
   margin: 0;
   white-space: nowrap;
+}
+
+.decision-asked,
+.decision-chip {
+  flex: none;
 }
 
 .decision-asker {
@@ -1074,7 +1094,8 @@
   outline-offset: 2px;
 }
 
-.decision-title[aria-expanded="false"] {
+/* On a span inside the button, which every engine clamps. */
+.decision-title[aria-expanded="false"] .decision-title-text {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;

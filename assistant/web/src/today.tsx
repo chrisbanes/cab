@@ -619,14 +619,12 @@ export function DecisionCard({
     card.current?.focus({ preventScroll: true });
   };
   const discuss = () => {
-    // Already open (asked again from the peek): its field takes focus again, in an open card.
-    if (discussing) {
-      flushSync(() => onExpand?.(true));
-      document.getElementById(`${discussId}-message`)?.focus();
-    }
+    // Opening Discuss opens the card; rendered at once, so an open composer can take focus.
+    flushSync(() => onExpand?.(true));
+    // Already open (asked again from the peek): its field takes focus again.
+    if (discussing) document.getElementById(`${discussId}-message`)?.focus();
     setDiscussed(false);
     onDiscuss?.(true);
-    onExpand?.(true);
   };
   // Today's card shows its frame, title, main element, context line and action row; the rest
   // stays mounted but hidden until it opens, so drafts and the form survive.
@@ -904,6 +902,7 @@ export function DecisionCard({
                 q.description !== decision.question) &&
               !(context && index === 0)
             }
+            describedByContext={!!context && index === 0}
             answer={answer}
             showKeys={keyed !== null}
             // A settled card shows the text it recorded, with no toggle.
@@ -1031,11 +1030,19 @@ export function DecisionCard({
               aria-controls={detailsId}
               onClick={() => onExpand(collapsed)}
             >
-              {title}
+              <span className="decision-title-text">{title}</span>
             </button>
           </h3>
           <FactsTable facts={facts} />
-          {context && <p className="decision-context">{context}</p>}
+          {context && (
+            // Describes the lone question's field, as its description would.
+            <p
+              id={`${questionDomId(decision.id, 0)}-evidence`}
+              className="decision-context"
+            >
+              {context}
+            </p>
+          )}
           <div id={detailsId} className="decision-details" hidden={collapsed}>
             <p className="decision-meta metadata">{threadLinks}</p>
             {outsideLine}
@@ -1047,8 +1054,8 @@ export function DecisionCard({
             <ContinueInSource decision={decision} />
           </div>
           {discussedStatus}
-          {actions}
           {notices}
+          {actions}
         </>
       ) : (
         <>
@@ -1165,6 +1172,7 @@ function Question({
   id,
   question: q,
   showDescription,
+  describedByContext,
   answer,
   showKeys,
   ownWords,
@@ -1177,6 +1185,8 @@ function Question({
   answer: QuestionAnswers[string];
   /** Keys 1 to 9 choose its options, so each shows its key. */
   showKeys: boolean;
+  /** Whether Today's context line shows its description, under the same id. */
+  describedByContext?: boolean;
   /** Whether its custom text field shows. */
   ownWords: boolean;
   disabled: boolean;
@@ -1187,6 +1197,8 @@ function Question({
       {q.description}
     </p>
   );
+  const describedBy =
+    description || describedByContext ? `${id}-evidence` : undefined;
   if (q.kind === "free-text")
     return (
       <div className="decision-field">
@@ -1199,7 +1211,7 @@ function Question({
             disabled={disabled}
             required={q.required}
             maxLength={q.maxLength}
-            aria-describedby={description ? `${id}-evidence` : undefined}
+            aria-describedby={describedBy}
             onChange={(event) =>
               onChange({ optionIds: [], text: event.target.value })
             }
@@ -1210,10 +1222,7 @@ function Question({
     );
   const multiple = q.kind === "multiple-choice";
   return (
-    <fieldset
-      className="decision-field"
-      aria-describedby={description ? `${id}-evidence` : undefined}
-    >
+    <fieldset className="decision-field" aria-describedby={describedBy}>
       <legend className="body">{q.label}</legend>
       {description}
       {q.options.map((option, index) => {

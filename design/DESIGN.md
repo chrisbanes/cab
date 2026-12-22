@@ -220,9 +220,10 @@ fixed application dimensions.
   view. A click keeps focus where it was, except that a request with an unfinished
   answer returns focus to the field last used in it. Phones have no keys.
 - **Today keys:** in Today and the thread view, an open decision's action row is
-  the card's last part (see Today cards). On a phone, while an expanded card is in view, it
-  sticks to the viewport's bottom in thumb reach, with a hairline above it and safe-area
-  padding below, and the page scrolls fields clear of it. The row holds the
+  the card's last part (see Today cards). In the thread view on a phone it sticks to the
+  viewport's bottom in thumb reach, with a hairline above it and safe-area padding below,
+  and the page scrolls fields clear of it; an expanded Today card, never taller than the
+  viewport, keeps it at the card's own end while its content scrolls. The row holds the
   primary button, Dismiss, Snooze (or End snooze), "Answer in your own words" when a
   choice question allows custom text, and the Undo notice. A single-choice decision with
   exactly one recommended option starts on it (not an answer until sent) and its primary
@@ -271,11 +272,13 @@ fixed application dimensions.
   thread's title in semibold, a muted decision count and an Open thread link), set off by a
   2px line at the inline start. A thread with one decision shows its card alone. A group
   that drops to one decision unwraps without moving focus or remounting the card.
-- **Today cards:** Each Today decision is one card, at most 352px wide
-  (`--today-card-width`) and narrower when less space is available, on the phone, in a
-  menu-bar popover and in Today on desktop, which shows a single column of cards. The card
-  has 8px radius, a 1px `--line` border on `--surface`, 12px block and 14px inline padding,
-  and 8px gaps. Every card has the same four parts in every state:
+- **Today cards:** not yet built: Snooze and Dismiss starting the Undo window (#2281), the
+  Snoozed and Reply not delivered card states (#2280; Today lists those decisions in their
+  own sections meanwhile) and the "Updated" time (#2230). Each Today decision is one card,
+  at most 352px wide (`--today-card-width`) and narrower when less space is available, on
+  the phone, in a menu-bar popover and in Today on desktop, which shows a single column of
+  cards. The card has 8px radius, a 1px `--line` border on `--surface`, 12px block and
+  14px inline padding, and 8px gaps. Every card has the same four parts in every state:
   - **Frame (cab's):** one 20px row with the asker's 20px avatar (`AgentChip` hues, from the
     credential name), the credential name, which links to the source with a trailing ↗ or
     reads "no link here" when nothing opens on this device, the time asked (or "Updated" and
@@ -298,8 +301,8 @@ fixed application dimensions.
     item, the options with their key badges, "Answer in your own words", and "Continue in
     ‹source› ↗" when the source can be opened. An expanded card is at most about one phone
     screen (640px); longer content opens in the source when it can be opened, and otherwise
-    scrolls within the card. The action row stays at the card's end; on a phone it sticks to
-    the viewport's bottom while the card is in view.
+    scrolls within the card, which is never taller than the viewport. The action row stays
+    at the card's end while its content scrolls, with safe-area padding below it.
 
   State chips are badges (symbol and word, the state's soft fill and border):
 

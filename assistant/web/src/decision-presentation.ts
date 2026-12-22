@@ -165,7 +165,7 @@ export function sourceLink(
 
 /**
  * The frame row of a Today card: who asked (the credential, or cab for its own), the avatar's
- * initials and hue (0 to 8, from the name), the link to the source with the app it opens, or
+ * initials and hue (0 to 8, from the name), the link to the source, or
  * "no link here" when an outside decision has nothing to open on this device, and when it was
  * asked, as `closureNote` words times.
  */
@@ -178,7 +178,7 @@ export function cardFrame(
   name: string;
   initials: string;
   hue: number;
-  link: { href: string; newTab: boolean; app: string } | null;
+  link: { href: string; newTab: boolean } | null;
   note: string | null;
   asked: string;
 } {
@@ -194,9 +194,7 @@ export function cardFrame(
     name,
     initials,
     hue: [...name].reduce((sum, c) => sum + c.codePointAt(0)!, 0) % 9,
-    link: source?.href
-      ? { href: source.href, newTab: source.newTab, app: source.name }
-      : null,
+    link: source?.href ? { href: source.href, newTab: source.newTab } : null,
     note: decision.outside && !source?.href ? "no link here" : null,
     asked: shortTime(decision.createdAt, now, locales),
   };

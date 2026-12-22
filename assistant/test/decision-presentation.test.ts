@@ -380,7 +380,6 @@ test("a card's frame names its asker, links to the source it opens, or says no l
     link: {
       href: "https://github.com/o/r/pull/1",
       newTab: true,
-      app: "GitHub",
     },
     note: null,
     asked: "09:05",

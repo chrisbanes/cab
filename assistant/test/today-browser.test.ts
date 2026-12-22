@@ -1875,6 +1875,10 @@ for (const width of [390, 1366])
       0,
     );
     const actions = hotelCard.locator(".decision-actions");
+    const position = () =>
+      actions.evaluate((row) => getComputedStyle(row).position);
+    // Only an open card's row sticks; a collapsed one never covers its own title.
+    assert.equal(await position(), "static");
     assert.deepEqual((await actions.innerText()).split("\n").filter(Boolean), [
       "Answer…",
       "Snooze",
@@ -1890,6 +1894,7 @@ for (const width of [390, 1366])
     await hotelCard
       .getByRole("button", { name: "Answer in your own words" })
       .waitFor();
+    assert.equal(await position(), "sticky");
     const open = await hotelCard.boundingBox();
     assert.ok(open && open.height <= 640);
 

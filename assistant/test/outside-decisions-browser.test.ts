@@ -41,8 +41,10 @@ test("an outside decision's thread names who asked and offers no move", async (t
 
 test("an outside decision's Today card names its asker, linked to the source it was asked from, or says there is no link", async (t, browser) => {
   const { f, web, page } = await signedInPage(t, browser);
+  // A long name, so on a phone the frame must give way to its time and chip.
+  const name = "Fantasy football league captain bot";
   const { credential } = f.service.credentials.issue({
-    name: "Fantasy bot",
+    name,
     scope: "read-write",
     apps: ["web"],
   });
@@ -53,7 +55,10 @@ test("an outside decision's Today card names its asker, linked to the source it 
       {
         commandId: randomUUID(),
         question,
-        ...(withSource ? { source: { app: "web" as const, url } } : {}),
+        ...(withSource
+          ? { source: { app: "web" as const, url } }
+          : // Due within the minute, so its frame carries an At risk chip too.
+            { deadline: new Date(Date.now() + 60_000).toISOString() }),
       },
       f.service.access(),
       () => {},
@@ -65,7 +70,7 @@ test("an outside decision's Today card names its asker, linked to the source it 
   const card = page.locator(`#decision-${linked.decision.id}`);
   // The frame's name opens the source beside cab.
   const asker = card.locator(".decision-frame").getByRole("link");
-  assert.equal(await asker.innerText(), "Fantasy bot ↗");
+  assert.equal(await asker.innerText(), `${name} ↗`);
   const [opened] = await Promise.all([
     page.context().waitForEvent("page"),
     asker.click(),
@@ -75,7 +80,7 @@ test("an outside decision's Today card names its asker, linked to the source it 
   await opened.close();
   // Opened, the card offers Continue in the source too.
   await card.getByRole("heading").getByRole("button").click();
-  await card.getByText("Asked from outside cab by Fantasy bot").waitFor();
+  await card.getByText(`Asked from outside cab by ${name}`).waitFor();
   assert.equal(
     await card
       .getByRole("link", { name: "Continue in Web" })
@@ -86,9 +91,28 @@ test("an outside decision's Today card names its asker, linked to the source it 
   // Without a source, the name is plain and the frame says so.
   const other = page.locator(`#decision-${plain.decision.id}`);
   const frame = other.locator(".decision-frame");
-  await frame.getByText("Fantasy bot", { exact: true }).waitFor();
+  await frame.getByText(name, { exact: true }).waitFor();
   await frame.getByText("no link here").waitFor();
+  await frame.getByText(/^▲ At risk · /).waitFor();
   assert.equal(await frame.getByRole("link").count(), 0);
+
+  // On a phone the whole frame stays inside its card: the name is cut, the page never scrolls sideways.
+  await page.setViewportSize({ width: 390, height: 800 });
+  const fit = await other.evaluate((card) => {
+    const row = card.querySelector(".decision-frame")!;
+    const asker = row.querySelector<HTMLElement>(".decision-asker")!;
+    return {
+      lastEnd: row.lastElementChild!.getBoundingClientRect().right,
+      cardEnd: card.getBoundingClientRect().right,
+      cut: asker.scrollWidth > asker.clientWidth,
+      pageFits:
+        document.documentElement.scrollWidth <=
+        document.documentElement.clientWidth,
+    };
+  });
+  assert.ok(fit.lastEnd <= fit.cardEnd, `chip ends at ${fit.lastEnd}`);
+  assert.equal(fit.cut, true);
+  assert.equal(fit.pageFits, true);
   await other.getByRole("heading").getByRole("button").click();
   assert.equal(
     await other.getByRole("link", { name: /^Continue in/ }).count(),
