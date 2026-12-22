@@ -163,6 +163,7 @@ decision = {
   expiresAt,                          // when it stops being actionable and reads withdrawn, or null when it never expires
   withdrawReason,                     // why its outside asker withdrew it, redacted like the question; null when none or not shown
   follows?,                           // {decisionId, threadId, status, disposedAt, form, answers}: the decision this one replaces, see Findings
+  earlier?,                           // {decisionId, disposedAt, form, answers}: in Today's `decisions` only, the last answer in its thread before it was asked
   watch?,                             // {id, instruction}: the watch whose run or finding started its task, see Watches
   outside?,                           // {credentialId, name}: the credential an outside agent asked it with, see Outside decisions
   source?,                            // {app, links: {app, web}}: where an outside agent asked from, see Outside decisions
@@ -210,22 +211,15 @@ run gave, newest first, each entry carrying that reply's live `nextSteps` when i
 every thread a listed or snoozed decision belongs to onto its title as that thread's own read
 shows it, redacted the same way, or null when it cannot be shown.
 Reading creates no decision. All derive from the same stored threads and questions as
-`GET /threads/{threadId}`. The web app's Today offers Peek thread in each opened decision card, and
-`P` on a focused card, open or not (never while typing in a field): it reads that thread with
-`GET /threads/{threadId}` only when opened and shows its latest 20 messages and decisions,
-read only, with a link to the full thread, in a side drawer on screens wider than 720px and
-under the card on narrower ones. Escape first cancels an answer's undo window, then closes the
-peek and returns focus to its card; Today's scroll and unsent answers stay as they were.
+`GET /threads/{threadId}`. In `decisions`, `earlier`
+is the decision last answered in the same thread before that one was asked; it is absent when
+that answer is withheld, on a decision with `follows` and on a Notice. The web app's Today shows it under
+the card's title as "Earlier: you chose …" with the day, linked to that decision in the thread.
 Today groups two or more decisions from one thread under that thread's title, its decision
 count and a link to the thread; a thread with one decision shows no group. A thread with a
 decision at risk comes first, by its earliest deadline, with its at-risk decisions first;
 the rest keep the service's order. Grouping is presentation only: each decision is still
-answered, dismissed or snoozed on its own. Discuss in thread, on an open decision's card and
-in its peek, opens the thread's follow-up composer on the card (the same draft as the thread
-page's) and sends with `POST /threads/{threadId}/messages`, which starts a follow-up and
-leaves the decision open. Its Open full thread link goes to
-`/threads/{threadId}?discuss={decisionId}`, where the thread's follow-up composer takes focus
-with its draft unchanged and a note naming the decision.
+answered, dismissed or snoozed on its own.
 
 `GET /search?q=` finds threads by what a read shows. `q` is required and is the only
 query key; it is trimmed and must then be 1 to 200 characters, otherwise `400

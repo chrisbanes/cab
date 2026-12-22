@@ -36,6 +36,7 @@ import {
   decisionChip,
   collapsedFacts,
   draftClearedNote,
+  earlierNote,
   evidenceStatusLabels,
   type Fact,
   groupDecisions,
@@ -60,8 +61,6 @@ import { NextSteps } from "./next-steps.js";
 import { onIos } from "./platform.js";
 import { answerSummary } from "./question-response-state.js";
 import { useResource } from "./resource.js";
-import { ThreadComposer } from "./thread-composer.js";
-import { ThreadPeek } from "./thread-peek.js";
 import { Alert } from "./ui/alert.js";
 import { Badge } from "./ui/badge.js";
 import { Textarea } from "./ui/textarea.js";
@@ -391,10 +390,6 @@ export function DecisionCard({
   threadLink,
   highlighted,
   keys,
-  peeking,
-  onPeek,
-  discussing,
-  onDiscuss,
   expanded,
   onExpand,
 }: {
@@ -416,14 +411,6 @@ export function DecisionCard({
   highlighted?: boolean;
   /** J and K move between this card and its neighbours (Today's list handles them). */
   keys?: boolean;
-  /** Whether the card shows its thread's peek. */
-  peeking?: boolean;
-  /** Opens or closes the peek; without it the card offers none. */
-  onPeek?: (open: boolean) => void;
-  /** Whether the card shows its "Discuss in thread" composer. */
-  discussing?: boolean;
-  /** Opens or closes that composer; without it the card offers none. */
-  onDiscuss?: (open: boolean) => void;
   /** Whether Today's card shows everything below its body. */
   expanded?: boolean;
   /**
@@ -489,8 +476,6 @@ export function DecisionCard({
   useEffect(() => {
     if (notice) noticeRef.current?.scrollIntoView({ block: "nearest" });
   }, [notice]);
-  // A follow-up sent from this card; the decision stays open.
-  const [discussed, setDiscussed] = useState(false);
   // The whole request whose outcome is unknown: only its own retry is offered, and it resends
   // exactly this, whatever the decision now shows.
   const [unconfirmed, setUnconfirmed] = useState<{
@@ -654,26 +639,6 @@ export function DecisionCard({
     undo.cancel();
     card.current?.focus();
   };
-  // Focus returns to the card, never to the page, when the peek holding it goes; without
-  // scrolling, so Today stays where it was.
-  const closePeek = () => {
-    onPeek?.(false);
-    card.current?.focus({ preventScroll: true });
-  };
-  const peekId = `decision-${decision.id}-peek`;
-  const discussId = `decision-${decision.id}-discuss`;
-  const closeDiscuss = () => {
-    onDiscuss?.(false);
-    card.current?.focus({ preventScroll: true });
-  };
-  const discuss = () => {
-    // Opening Discuss opens the card; rendered at once, so an open composer can take focus.
-    flushSync(() => onExpand?.(true));
-    // Already open (asked again from the peek): its field takes focus again.
-    if (discussing) document.getElementById(`${discussId}-message`)?.focus();
-    setDiscussed(false);
-    onDiscuss?.(true);
-  };
   // Today's card shows its frame, title, main element, context line and action row; the rest
   // stays mounted but hidden until it opens, so drafts and the form survive.
   const today = onExpand !== undefined;
@@ -692,36 +657,10 @@ export function DecisionCard({
       ?.focus();
   };
   const title = cardTitle(decision);
-  const threadLinks = (
-    <>
-      {threadLink && (
-        <a href={`/threads/${decision.threadId}?decision=${decision.id}`}>
-          Open in thread
-        </a>
-      )}
-      {onPeek && (
-        <Button
-          type="button"
-          variant="secondary"
-          aria-expanded={!!peeking}
-          aria-controls={peeking ? peekId : undefined}
-          onClick={() => (peeking ? closePeek() : onPeek(true))}
-        >
-          Peek thread
-        </Button>
-      )}
-      {open && onDiscuss && (
-        <Button
-          type="button"
-          variant="secondary"
-          aria-expanded={!!discussing}
-          aria-controls={discussing ? discussId : undefined}
-          onClick={() => (discussing ? closeDiscuss() : discuss())}
-        >
-          Discuss in thread
-        </Button>
-      )}
-    </>
+  const threadLinks = threadLink && (
+    <a href={`/threads/${decision.threadId}?decision=${decision.id}`}>
+      Open in thread
+    </a>
   );
   const outsideLine = decision.outside && (
     <p className="metadata muted decision-lineage">
@@ -875,48 +814,6 @@ export function DecisionCard({
       {snooze.notice}
     </>
   );
-  const discussSection = open && discussing && (
-    <section
-      id={discussId}
-      className="decision-discuss"
-      aria-label="Discuss in thread"
-    >
-      <p id={`${discussId}-cue`} className="metadata muted">
-        Sending starts a follow-up in the thread; this{" "}
-        {cardNoun(decision, "decision")} stays open.
-      </p>
-      <ThreadComposer
-        client={client}
-        session={session}
-        threadId={decision.threadId}
-        id={`${discussId}-message`}
-        autoFocus
-        describedBy={`${discussId}-cue`}
-        onStarted={() => {
-          setDiscussed(true);
-          closeDiscuss();
-        }}
-      />
-      <p className="decision-discuss-actions metadata">
-        <a href={`/threads/${decision.threadId}?discuss=${decision.id}`}>
-          Open full thread
-        </a>
-        <Button type="button" variant="secondary" onClick={closeDiscuss}>
-          Close
-        </Button>
-      </p>
-    </section>
-  );
-  const discussedStatus = (
-    <p className="metadata decision-discussed" role="status">
-      {open && discussed && (
-        <>
-          Sent to the thread.{" "}
-          <a href={`/threads/${decision.threadId}`}>Open thread</a>
-        </>
-      )}
-    </p>
-  );
   const form = decision.form && (
     <form
       id={formId}
@@ -1017,7 +914,6 @@ export function DecisionCard({
       aria-keyshortcuts={
         [
           keys && "J K",
-          onPeek && "P",
           (onRecommended || (collapsed && needsInput)) && "Enter",
           keyed?.options.map((_, i) => i + 1).join(" "),
         ]
@@ -1026,30 +922,14 @@ export function DecisionCard({
       }
       onKeyDown={(event) => {
         const target = event.target as HTMLElement;
-        // Keys typed into a field are text, never a peek shortcut.
-        const typing =
-          !!target.closest("input, textarea, select") ||
-          target.isContentEditable;
         if (event.key === "Escape" && undo.pending) undoAction();
-        else if (event.key === "Escape" && peeking && !typing) closePeek();
         else if (
-          event.key === "p" &&
-          onPeek &&
-          !typing &&
-          !event.ctrlKey &&
-          !event.altKey &&
-          !event.metaKey
-        ) {
-          event.preventDefault();
-          if (peeking) closePeek();
-          else onPeek(true);
-        } else if (
           /^[1-9]$/.test(event.key) &&
           keyed &&
-          // A digit on one of the card's options chooses; in a text field, an open menu or the
-          // peek it does nothing.
+          // A digit on one of the card's options chooses; in a text field or an open
+          // menu it does nothing.
           !target.closest(
-            "input:not([type=radio]):not([type=checkbox]), textarea, select, details[open], .thread-peek",
+            "input:not([type=radio]):not([type=checkbox]), textarea, select, details[open]",
           ) &&
           !target.isContentEditable &&
           !event.ctrlKey &&
@@ -1089,6 +969,15 @@ export function DecisionCard({
               <span className="decision-title-text">{title}</span>
             </button>
           </h3>
+          {decision.earlier && (
+            <p className="metadata decision-earlier">
+              <a
+                href={`/threads/${decision.threadId}?decision=${decision.earlier.decisionId}`}
+              >
+                {earlierNote(decision.earlier, shownDay)}
+              </a>
+            </p>
+          )}
           <FactsTable facts={facts} />
           {context && (
             // Describes the lone question's field, as its description would.
@@ -1104,12 +993,10 @@ export function DecisionCard({
             {outsideLine}
             {lineage}
             {notes}
-            {discussSection}
             <OtherEvidence rest={rest} />
             {form}
             <ContinueInSource decision={decision} />
           </div>
-          {discussedStatus}
           {notices}
           {actions}
         </>
@@ -1138,22 +1025,9 @@ export function DecisionCard({
           {context && <p className="decision-context">{context}</p>}
           {actions}
           {notices}
-          {discussSection}
-          {discussedStatus}
           <EvidenceList evidence={decision.evidence} />
           {form}
         </>
-      )}
-      {peeking && (
-        <ThreadPeek
-          id={peekId}
-          threadId={decision.threadId}
-          decisionId={decision.id}
-          client={client}
-          scope={session.csrfToken}
-          onClose={closePeek}
-          onDiscuss={onDiscuss && discuss}
-        />
       )}
     </article>
   );
@@ -1392,7 +1266,7 @@ function moveBetweenDecisions(event: KeyboardEvent<HTMLElement>) {
     event.altKey ||
     event.metaKey ||
     target.closest(
-      "textarea, select, dialog, [role=dialog], [contenteditable], details[open], input:not([type=radio]):not([type=checkbox]), .thread-peek",
+      "textarea, select, dialog, [role=dialog], [contenteditable], details[open], input:not([type=radio]):not([type=checkbox])",
     )
   )
     return;
@@ -1622,10 +1496,6 @@ export function Today({
   const [elsewhere, setElsewhere] = useState<AssistantDecision | null>(null);
   // Decisions a conflict reread found no longer open; one never reopens (assistant-api.md, Decisions).
   const [closed, setClosed] = useState<ReadonlySet<string>>(new Set());
-  // The decision whose thread is peeked at; one at a time.
-  const [peek, setPeek] = useState<string | null>(null);
-  // The decision whose "Discuss in thread" composer is open; one at a time.
-  const [discussing, setDiscussing] = useState<string | null>(null);
   // The decision whose card is open; opening one closes any other.
   const [expanded, setExpanded] = useState<string | null>(null);
   useEffect(() => {
@@ -1733,9 +1603,8 @@ export function Today({
           <>
             <p className="body today-batch">{cardCount(listed.decisions)}</p>
             <p className="metadata muted today-keys">
-              J and K move between decisions; P peeks at a decision's thread;
-              Enter answers with the recommended option or opens a card that
-              needs more, 1 to 9 with that option.
+              J and K move between decisions; Enter answers with the recommended
+              option or opens a card that needs more, 1 to 9 with that option.
             </p>
           </>
         )}
@@ -1802,12 +1671,6 @@ export function Today({
                           session={session}
                           threadLink
                           keys
-                          peeking={peek === decision.id}
-                          onPeek={(open) => setPeek(open ? decision.id : null)}
-                          discussing={discussing === decision.id}
-                          onDiscuss={(open) =>
-                            setDiscussing(open ? decision.id : null)
-                          }
                           expanded={expanded === decision.id}
                           onExpand={(open) =>
                             setExpanded((prior) =>

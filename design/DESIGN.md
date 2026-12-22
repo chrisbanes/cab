@@ -168,7 +168,7 @@ fixed application dimensions.
   top bar. This shell breakpoint does not qualify task-row, Inbox or reading
   layouts by itself. Phone controls accommodate touch, keyboard and safe-area space
   without covering content: the viewport is `viewport-fit=cover`, and the shell nav, the
-  shell's sides, the page's end, the action row and the peek sheet honour
+  shell's sides, the page's end and the action row honour
   `env(safe-area-inset-*)`.
 - **Settings navigation:** global Settings uses a stable nine-link section
   navigation. Desktop content keeps the 176px local column within the existing
@@ -263,17 +263,11 @@ fixed application dimensions.
   open when any custom text is already filled in. In Today only, at every width, J and K
   move focus to the next and previous decision card while focus is in the Decisions
   section (`aria-keyshortcuts` "J K"; K from a control inside a card first returns to that
-  card), and P on a focused card or a control in it opens or closes its thread peek;
-  Escape closes an open peek and returns focus to the card. The peek is a side drawer on
-  wide screens and, at 720px and below, a bottom sheet over a dimmed backdrop: Close, a
-  backdrop tap and Escape dismiss it, and "Discuss in thread" from the sheet closes it
-  first so the composer in the card takes focus. J, K, P and the digits do
-  nothing with Ctrl, Alt or Meta held or in a text field (text input, textarea, select,
-  contenteditable). J, K and the digits also do nothing in an open menu or inside the
-  peek, and J and K in dialogs. On a focused option the digits, J and K still work, but P
-  does not. The caption under the Decisions heading says so from 761px; phones have no
-  keys. J and K follow the cards in the order shown, across thread groups. The "Discuss in
-  thread" composer sits inside its card, so J, K, P, Enter and the digits are text there.
+  card). J, K and the digits do nothing with Ctrl, Alt or Meta held, in a text field (text
+  input, textarea, select, contenteditable) or in an open menu, and J and K do nothing in
+  dialogs. On a focused option they still work. The caption under the Decisions heading says so
+  from 761px; phones have no keys. J and K follow the cards in the order shown, across thread
+  groups.
 - **Today thread groups:** two or more cards, decisions or Notices, from one thread sit under one
   header (the thread's title in semibold, a muted count such as "1 decision, 1 Notice" and an
   Open thread link), set off by a 2px line at the inline start. A thread with one card shows it
@@ -283,12 +277,16 @@ fixed application dimensions.
   at most 352px wide (`--today-card-width`) and narrower when less space is available, on
   the phone, in a menu-bar popover and in Today on desktop, which shows a single column of
   cards. The card has 8px radius, a 1px `--line` border on `--surface`, 12px block and
-  14px inline padding, and 8px gaps. Every card has the same four parts in every state:
+  14px inline padding, and 8px gaps. Every card has these parts in every state:
   - **Frame (cab's):** one 20px row with the asker's 20px avatar (`AgentChip` hues, from the
     credential name), the credential name, which links to the source with a trailing ↗ or
     reads "no link here" when nothing opens on this device, the time asked (or "Updated" and
     the time of its latest update) in Geist Mono 11 `--fg-3`, and one state chip at the
     row's end.
+  - **Earlier line (cab's):** under the title, 12px metadata linking to the last answer given in
+    the card's thread before it was asked: "Earlier: you chose Retry same key, 12 Dec". The
+    answer is cut at 60 characters. A card with no such answer, and a Notice, has no line. It is the only
+    history on the card; the rest is in the thread.
   - **Body (the agent's):** the title, 14/500, clamped to two lines while collapsed; one main
     element; and one context line, 13 `--fg-2`, cut with an ellipsis while collapsed. The main
     element is a figure with its change, a countdown, one image, or a table of at most four

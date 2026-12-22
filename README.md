@@ -101,8 +101,8 @@ other developers, after a two-week own-use pilot
   option is answered with it by one key (Enter, or its labelled button), and a
   single-choice decision by key 1 to 9 for that option, each after a 5-second Undo, as
   Snooze and Dismiss are; custom text sits behind "Answer in your own words". Decisions from one thread group under its
-  title, threads with a decision at risk first; J and K move between decisions and P
-  peeks at a decision's thread.
+  title, threads with a decision at risk first; J and K move between decisions. A card says
+  what you last answered in its thread.
 - **Check-in windows.** With named check-in times (`attention.checkIns` in
   `config.json`), a decision is measured against your next check-in, and an empty Today
   shows when your next check-in is.
@@ -146,8 +146,7 @@ evidence of something only a cab-run agent can do.
   root task) and misfiled tasks can be moved to another thread with links left behind. A
   running task shows how long it has run, and you can stop it from its thread. Agents ask
   through `cab_ask_question` (or native runtime questions) and set or move deadlines with
-  `cab_set_deadline`. The thread composer, with its preserved drafts, sends follow-ups;
-  Discuss in thread sends one from a decision's card or peek.
+  `cab_set_deadline`. The thread composer, with its preserved drafts, sends follow-ups.
   An agent's reply can offer up to three next steps, each with the prompt the agent wrote;
   one tap sends it after a 5-second Undo.
 - **Watches and Automations.** Recurring watches run from their home thread on a fixed

@@ -358,10 +358,6 @@ test("a Notice's card shows its body and when it expires, with Dismiss alone, wh
     );
   }
   await page.getByText("1 Notice", { exact: true }).waitFor();
-  await card.getByRole("heading").getByRole("button").click();
-  await card.getByRole("button", { name: "Peek thread" }).click();
-  await card.getByText("Notice · Open", { exact: true }).waitFor();
-  await card.getByRole("button", { name: "Close" }).click();
 
   const dismiss = card.getByRole("button", { name: "Dismiss" });
   await dismiss.click();

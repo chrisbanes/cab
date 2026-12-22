@@ -84,9 +84,8 @@ export function ThreadWorkspace({
   const collapsed = collapsedChoice && !narrow;
   const listId = useId();
   const linked = useMemo(() => new URLSearchParams(search), [search]);
-  // A linked decision or task, or a decision to discuss, places and focuses the thread itself.
-  const placed =
-    linked.has("decision") || linked.has("task") || linked.has("discuss");
+  // A linked decision or task places and focuses the thread itself.
+  const placed = linked.has("decision") || linked.has("task");
   const reading = useRef<HTMLElement>(null);
   const scroller = useCallback(
     () => (narrow ? document.scrollingElement : reading.current),
@@ -263,7 +262,6 @@ export function ThreadWorkspace({
             signedIn={signedIn}
             decision={linked.get("decision")}
             task={linked.get("task")}
-            discuss={linked.get("discuss")}
             visit={visit}
             onTitle={onTitle}
             onShown={shown}

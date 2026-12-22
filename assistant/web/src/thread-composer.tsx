@@ -32,6 +32,9 @@ const refusalCopy = (followUp: boolean): Record<string, string> => ({
   "body-too-large": "The message is too large to send.",
 });
 
+/** The message field's id. */
+const id = "thread-message";
+
 /**
  * Starts a subject thread: no project or agent to choose; the built-in project takes the work.
  * Given `threadId`, it adds a message to that thread instead, kept under the thread's own key,
@@ -42,20 +45,11 @@ export function ThreadComposer({
   session,
   threadId,
   onStarted,
-  id = "thread-message",
-  autoFocus,
-  describedBy,
 }: {
   client: AssistantClient;
   session: Session;
   threadId?: string;
   onStarted: (thread: AssistantThreadResponse["thread"]) => void;
-  /** The message field's id, unique on the page. */
-  id?: string;
-  /** Focuses the message field once shown, leaving its draft as it is. */
-  autoFocus?: boolean;
-  /** The id of a note that describes what sending does here. */
-  describedBy?: string | undefined;
 }) {
   const followUp = threadId !== undefined;
   const key = followUp
@@ -73,10 +67,6 @@ export function ThreadComposer({
     },
     [],
   );
-  // Focus only: the draft stays exactly as saved.
-  useEffect(() => {
-    if (autoFocus) document.getElementById(id)?.focus();
-  }, [autoFocus, id]);
   const update = (next: ThreadDraft) => {
     saveDraft(storage, next, key);
     setDraft(next);
@@ -153,11 +143,7 @@ export function ThreadComposer({
           value={unknown ? draft.sent?.text : draft.text}
           readOnly={unknown || sending}
           maxLength={assistantMessageLimit}
-          aria-describedby={
-            [describedBy, unknown && `${id}-unknown`]
-              .filter(Boolean)
-              .join(" ") || undefined
-          }
+          aria-describedby={unknown ? `${id}-unknown` : undefined}
           onChange={(event) => update({ version: 1, text: event.target.value })}
         />
       </label>

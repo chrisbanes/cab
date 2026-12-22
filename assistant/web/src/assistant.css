@@ -172,14 +172,6 @@
   margin: 0;
 }
 
-.decision-discuss {
-  display: grid;
-  gap: var(--space-8);
-  padding-block-start: var(--space-8);
-  border-block-start: 1px solid var(--line);
-}
-
-.decision-discussed:empty,
 .decision-cleared:empty {
   display: none;
 }
@@ -208,11 +200,13 @@
   margin: 0;
 }
 
+.decision-earlier {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
 .decision-meta,
 .decision-lineage,
-.decision-discuss > p,
-.decision-discuss-actions,
-.thread-peek-actions,
 .thread-row {
   display: flex;
   flex-wrap: wrap;
@@ -300,90 +294,6 @@
   color: var(--muted-foreground);
   font: 11px / 18px var(--font-mono);
   text-align: center;
-}
-
-/* A decision's thread peek: a side drawer beside Today on wide screens, a bottom sheet over a dimmed page on narrow ones. */
-.thread-peek {
-  display: grid;
-  align-content: start;
-  gap: var(--space-12);
-  padding: var(--space-16);
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--raised);
-}
-
-@media (max-width: 720px) {
-  .thread-peek {
-    position: fixed;
-    inset: auto 0 0 0;
-    z-index: 11;
-    max-height: 80dvh;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    border-width: 1px 0 0;
-    border-radius: 8px 8px 0 0;
-    padding-bottom: max(var(--space-16), env(safe-area-inset-bottom));
-  }
-
-  .thread-peek-backdrop {
-    position: fixed;
-    inset: 0;
-    z-index: 10;
-    background: rgb(0 0 0 / 0.4);
-  }
-}
-
-@media (min-width: 721px) {
-  .thread-peek-backdrop {
-    display: none;
-  }
-
-  .thread-peek {
-    position: fixed;
-    inset: 0 0 0 auto;
-    z-index: 10;
-    width: min(400px, 40vw);
-    overflow-y: auto;
-    padding-right: max(var(--space-16), env(safe-area-inset-right));
-    border-width: 0 0 0 1px;
-    border-radius: 0;
-  }
-
-  /* Today keeps its column clear of the drawer. */
-  .shell:has(.thread-peek) {
-    padding-right: min(400px, 40vw);
-  }
-}
-
-.thread-peek-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-8);
-}
-
-.thread-peek-title {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-
-.thread-peek-entries {
-  display: grid;
-  gap: var(--space-12);
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-
-.thread-peek-entry {
-  display: grid;
-  gap: var(--space-4);
-}
-
-.thread-peek-entry p {
-  margin: 0;
-  overflow-wrap: anywhere;
 }
 
 /* The answer's undo window: its notice and Undo; outside the window the live region stays in the tree, hidden visually only. */

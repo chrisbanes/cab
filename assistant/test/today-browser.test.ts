@@ -881,7 +881,7 @@ test("Enter answers a decision with its recommended option after an undo window,
   await one.getByRole("button", { name: "Merge it" }).waitFor();
   await two.getByRole("button", { name: "Merge it" }).waitFor();
   await page.getByText("J and K move between decisions").waitFor();
-  assert.equal(await one.getAttribute("aria-keyshortcuts"), "J K P Enter 1 2");
+  assert.equal(await one.getAttribute("aria-keyshortcuts"), "J K Enter 1 2");
 
   // J and K move between the cards, and stop at the ends.
   await one.focus();
@@ -1056,12 +1056,12 @@ test("Enter does not answer a decision without one recommended option, or one wh
   const card = page.locator(`#decision-${plain}`);
   // Collapsed, a decision that needs a choice opens on Enter, keeping focus on its card.
   await card.getByRole("button", { name: "Answer…" }).waitFor();
-  assert.equal(await card.getAttribute("aria-keyshortcuts"), "J K P Enter 1 2");
+  assert.equal(await card.getAttribute("aria-keyshortcuts"), "J K Enter 1 2");
   await card.focus();
   await page.keyboard.press("Enter");
   await card.getByRole("button", { name: "Answer", exact: true }).waitFor();
   assert.equal(await focusedId(page), `decision-${plain}`);
-  assert.equal(await card.getAttribute("aria-keyshortcuts"), "J K P 1 2");
+  assert.equal(await card.getAttribute("aria-keyshortcuts"), "J K 1 2");
   await page.keyboard.press("Enter");
   // Chromium submits a form from Enter on a radio; the card must not.
   await card.getByLabel("Merge it").check();
@@ -1300,7 +1300,7 @@ test("keys 1 to 9 answer a lone single-choice decision with that option after th
   // Multiple choice and several questions have no keys; Enter opens them.
   for (const id of [multiple, several]) {
     const card = page.locator(`#decision-${id}`);
-    assert.equal(await card.getAttribute("aria-keyshortcuts"), "J K P Enter");
+    assert.equal(await card.getAttribute("aria-keyshortcuts"), "J K Enter");
     assert.equal(await card.locator("label[data-key]").count(), 0);
     await card.focus();
     await page.keyboard.press("1");
@@ -1312,7 +1312,7 @@ test("keys 1 to 9 answer a lone single-choice decision with that option after th
   assert.equal(recorded(f, several).status, "open");
 });
 
-test("digits typed into a decision's field or pressed in its peek are never an answer", async (t, browser) => {
+test("digits typed into a decision's field are never an answer", async (t, browser) => {
   const { f, page } = await signedInPage(t, browser);
   const [id] = await askedThree(f, page, [tall("typed")]);
   assert.ok(id);
@@ -1324,12 +1324,6 @@ test("digits typed into a decision's field or pressed in its peek are never an a
   const field = card.getByLabel("Your own words");
   await page.keyboard.type("Wait 2 days");
   assert.equal(await field.inputValue(), "Wait 2 days");
-  // Nor are digits pressed inside the card's thread peek.
-  await card.focus();
-  await page.keyboard.press("p");
-  const peek = card.getByRole("region", { name: "Plan the trip" });
-  await peek.getByRole("link", { name: "Open full thread" }).focus();
-  await page.keyboard.press("2");
   await page.waitForTimeout(5500);
   assert.equal(await page.getByText(/Answering/).count(), 0);
   assert.deepEqual(sent, []);
@@ -1524,6 +1518,40 @@ test("a stored link that is not http or https never becomes an anchor", async (t
   assert.equal(await page.getByText("Timetable").count(), 0);
 });
 
+test("a Today card links what was last answered in its thread, collapsed or open", async (t, browser) => {
+  const { f, page } = await signedInPage(t, browser);
+  const [hotel] = await askedThree(f, page);
+  assert.ok(hotel);
+  const earlier = crypto.randomUUID();
+  // What the service sends; the API tests cover when it does.
+  await page.route("**/today", async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    for (const decision of body.decisions)
+      if (decision.id === hotel)
+        decision.earlier = {
+          decisionId: earlier,
+          disposedAt: Date.parse("2026-12-12T12:00:00Z"),
+          form: decision.form,
+          answers: { hotel: { optionIds: ["harbour"], text: "" } },
+        };
+    await route.fulfill({ response, json: body });
+  });
+  await page.getByRole("link", { name: "Today" }).click();
+  const card = page.locator(`#decision-${hotel}`);
+  const line = card.getByRole("link", {
+    name: /^Earlier: you chose Harbour Inn, /,
+  });
+  await line.waitFor();
+  assert.equal(
+    await line.getAttribute("href"),
+    `/threads/${threadOf(f)}?decision=${earlier}`,
+  );
+  await openCard(card);
+  assert.equal(await line.isVisible(), true);
+  assert.equal(await page.locator(".decision-earlier").count(), 1);
+});
+
 test("a decision's lineage line names the choice it replaces and the watch that raised it, or only that it replaces one", async (t, browser) => {
   const { f, page } = await signedInPage(t, browser);
   const [hotel, train] = await askedThree(f, page);
@@ -1594,169 +1622,6 @@ test("a decision's lineage line names the choice it replaces and the watch that 
   await withheld.getByRole("link", { name: "From a watch" }).waitFor();
   // A decision with neither has no lineage line.
   assert.equal(await page.locator(".decision-lineage").count(), 2);
-});
-
-/** Counts reads of one thread, as the browser sends them. */
-function threadReads(page: Page, threadId: string) {
-  const reads: string[] = [];
-  page.on("request", (r) => {
-    if (new URL(r.url()).pathname.endsWith(`/threads/${threadId}`))
-      reads.push(r.url());
-  });
-  return reads;
-}
-
-for (const { name, width } of [
-  { name: "a side drawer", width: 1366 },
-  { name: "a bottom sheet on a narrow screen", width: 700 },
-])
-  test(`Peek thread shows the thread in ${name}, read only when opened, and closing it returns focus to its card with the draft and scroll kept`, async (t, browser) => {
-    const { f, page } = await signedInPage(t, browser);
-    const [hotel, train, day] = await askedThree(f, page);
-    assert.ok(hotel && train && day);
-    await page.setViewportSize({ width, height: 600 });
-    await page.getByRole("link", { name: "Today" }).click();
-    const card = page.locator(`#decision-${train}`);
-    await card.waitFor();
-    // Recorded once Today shows: the thread page just left may still read on a change event.
-    const reads = threadReads(page, threadOf(f));
-    await openCard(card);
-    await card.getByLabel("Answer").fill("The 9:15");
-    await card.scrollIntoViewIfNeeded();
-    const scrolled = await page.evaluate(() => window.scrollY);
-    assert.deepEqual(reads, []);
-
-    // By pointer: the button opens it beside Today or under the card, without leaving Today.
-    const button = card.getByRole("button", { name: "Peek thread" });
-    await button.click();
-    const peek = card.getByRole("region", { name: "Plan the trip" });
-    await peek.getByText("Three choices before I book.").waitFor();
-    await peek.getByText("Which day should I return?").waitFor();
-    assert.equal(await button.getAttribute("aria-expanded"), "true");
-    assert.equal(reads.length, 1);
-    assert.match(page.url(), /\/today$/);
-    assert.equal(
-      await peek.evaluate((e) => getComputedStyle(e).position),
-      "fixed",
-    );
-    if (width <= 720) {
-      const sheet = await peek.boundingBox();
-      assert.ok(sheet);
-      assert.ok(
-        Math.abs(sheet.y + sheet.height - 600) < 1,
-        "sheet at the bottom",
-      );
-    }
-    assert.equal(
-      await page.locator(".thread-peek-backdrop").isVisible(),
-      width <= 720,
-    );
-    assert.equal(
-      await peek
-        .getByRole("link", { name: "Open full thread" })
-        .getAttribute("href"),
-      `/threads/${threadOf(f)}?decision=${train}`,
-    );
-    // Escape from the button closes it and returns to the card that opened it.
-    await page.keyboard.press("Escape");
-    await peek.waitFor({ state: "detached" });
-    assert.equal(await focusedId(page), `decision-${train}`);
-    assert.equal(await button.getAttribute("aria-expanded"), "false");
-
-    // By keyboard: P on the focused card opens it, P again closes it, as does Escape.
-    await page.keyboard.press("p");
-    await peek.getByText("Three choices before I book.").waitFor();
-    await page.keyboard.press("p");
-    await peek.waitFor({ state: "detached" });
-    await page.keyboard.press("p");
-    await peek.waitFor();
-    await page.keyboard.press("Escape");
-    await peek.waitFor({ state: "detached" });
-    assert.equal(await focusedId(page), `decision-${train}`);
-
-    // Typed into a field, P is text: the peek stays shut.
-    await card.getByLabel("Answer").press("End");
-    await card.getByLabel("Answer").press("p");
-    assert.equal(await card.getByLabel("Answer").inputValue(), "The 9:15p");
-    assert.equal(await peek.count(), 0);
-    assert.equal(await page.evaluate(() => window.scrollY), scrolled);
-    assert.equal(
-      await page.locator(`#decision-${day}`).getByLabel("Answer").inputValue(),
-      "",
-    );
-
-    // Escape from inside the peek, too, returns to the card that opened it.
-    await card.focus();
-    await page.keyboard.press("p");
-    await peek.getByRole("link", { name: "Open full thread" }).focus();
-    await page.keyboard.press("Escape");
-    await peek.waitFor({ state: "detached" });
-    assert.equal(await focusedId(page), `decision-${train}`);
-  });
-
-test("on a phone the peek is a bottom sheet that Close, a backdrop tap and Escape dismiss, and Discuss in thread hands over to the composer", async (t, browser) => {
-  const { f, page } = await signedInPage(t, browser);
-  const [, train] = await askedThree(f, page);
-  assert.ok(train);
-  await page.setViewportSize({ width: 390, height: 700 });
-  await page.getByRole("link", { name: "Today" }).click();
-  const card = page.locator(`#decision-${train}`);
-  await openCard(card);
-  const peek = card.getByRole("region", { name: "Plan the trip" });
-  const open = async () => {
-    await card.getByRole("button", { name: "Peek thread" }).click();
-    await peek.getByText("Three choices before I book.").waitFor();
-  };
-  const closed = async () => {
-    await peek.waitFor({ state: "detached" });
-    assert.equal(await focusedId(page), `decision-${train}`);
-  };
-
-  await open();
-  await peek.getByRole("button", { name: "Close" }).click();
-  await closed();
-
-  await open();
-  await page.mouse.click(195, 5);
-  await closed();
-
-  await open();
-  await page.keyboard.press("Escape");
-  await closed();
-
-  await open();
-  await peek.getByRole("button", { name: "Discuss in thread" }).click();
-  await peek.waitFor({ state: "detached" });
-  await until(
-    async () => (await focusedId(page)) === `decision-${train}-discuss-message`,
-  );
-});
-
-test("Escape during an answer's undo window cancels the answer before it closes the peek", async (t, browser) => {
-  const { f, page } = await signedInPage(t, browser);
-  const [id] = await askedThree(f, page, [
-    recommended("only", "Merge the release branch?", "merge"),
-  ]);
-  assert.ok(id);
-  const sent = answersSent(page);
-  await page.getByRole("link", { name: "Today" }).click();
-  const card = page.locator(`#decision-${id}`);
-  await card.focus();
-  await page.keyboard.press("p");
-  const peek = card.getByRole("region", { name: "Plan the trip" });
-  await peek.getByText("Three choices before I book.").waitFor();
-
-  await page.keyboard.press("Enter");
-  await card.getByText("Answering Merge it…").waitFor();
-  await page.keyboard.press("Escape");
-  await card.getByText("Answering Merge it…").waitFor({ state: "detached" });
-  assert.equal(await peek.isVisible(), true);
-  await page.keyboard.press("Escape");
-  await peek.waitFor({ state: "detached" });
-  assert.equal(await focusedId(page), `decision-${id}`);
-  await page.waitForTimeout(5500);
-  assert.deepEqual(sent, []);
-  assert.equal(recorded(f, id).status, "open");
 });
 
 /** Starts a thread titled `text` whose agent asks each of `asks` in one turn, then replies. */
@@ -1883,97 +1748,6 @@ test("a thread's decisions group under its title, at-risk threads first, each se
   );
 });
 
-test("Discuss in thread sends a follow-up from the decision's card or peek, leaves the decision open, and carries its draft to the full thread", async (t, browser) => {
-  const { f, page } = await signedInPage(t, browser);
-  const {
-    threadId,
-    ids: [merge],
-  } = await askedIn(f, "Plan the trip", [
-    recommended("only", "Merge the release branch?", "merge"),
-  ]);
-  assert.ok(merge);
-  const sent = answersSent(page);
-  await page.reload();
-  const card = page.locator(`#decision-${merge}`);
-  const field = card.getByLabel("Message");
-  const fieldId = `decision-${merge}-discuss-message`;
-  const composer = card.getByRole("region", { name: "Discuss in thread" });
-
-  // Opened from the card, its field takes focus; J, K, P, digits and Enter are only text there.
-  await openCard(card);
-  await card.getByRole("button", { name: "Discuss in thread" }).click();
-  await until(async () => (await focusedId(page)) === fieldId);
-  await page.keyboard.type("Why 1 not 2? jkp");
-  await page.keyboard.press("Enter");
-  await page.keyboard.type("Thanks");
-  assert.equal(await field.inputValue(), "Why 1 not 2? jkp\nThanks");
-  assert.equal(await focusedId(page), fieldId);
-  await card.getByRole("button", { name: "Send" }).click();
-  await until(() => f.runtime.turns === 2);
-  await card.getByRole("status").getByText("Sent to the thread.").waitFor();
-  assert.equal(
-    await card
-      .getByRole("status")
-      .getByRole("link", { name: "Open thread" })
-      .getAttribute("href"),
-    `/threads/${threadId}`,
-  );
-  await page.waitForTimeout(5500);
-  assert.deepEqual(sent, []);
-  assert.equal(recorded(f, merge).status, "open");
-  assert.equal(await card.getAttribute("data-status"), "open");
-  const { thread } = await f.service.assistant.read(
-    threadId,
-    f.service.access(),
-  );
-  assert.deepEqual(
-    thread.messages.filter((m) => m.author === "operator").map((m) => m.text),
-    ["Plan the trip", "Why 1 not 2? jkp\nThanks"],
-  );
-
-  // From the peek it opens the same composer; a draft survives closing it.
-  await card.focus();
-  await page.keyboard.press("p");
-  await card
-    .getByRole("region", { name: "Plan the trip" })
-    .getByRole("button", { name: "Discuss in thread" })
-    .click();
-  await until(async () => (await focusedId(page)) === fieldId);
-  await page.keyboard.type("And the hotel?");
-  // Asked again from the peek while open, its field takes focus again.
-  const peekDiscuss = card
-    .getByRole("region", { name: "Plan the trip" })
-    .getByRole("button", { name: "Discuss in thread" });
-  await card.focus();
-  await peekDiscuss.click();
-  await until(async () => (await focusedId(page)) === fieldId);
-  await composer.getByRole("button", { name: "Close" }).click();
-  await field.waitFor({ state: "detached" });
-  await card.getByRole("button", { name: "Discuss in thread" }).first().click();
-  assert.equal(await field.inputValue(), "And the hotel?");
-
-  // Open full thread keeps the draft and focuses the thread's composer, with a quiet cue.
-  const full = composer.getByRole("link", { name: "Open full thread" });
-  assert.equal(
-    await full.getAttribute("href"),
-    `/threads/${threadId}?discuss=${merge}`,
-  );
-  await full.click();
-  const followUp = page.getByRole("region", { name: "Follow up" });
-  await followUp
-    .getByText(
-      "Discussing: Merge the release branch? Sending starts a follow-up; the decision stays open.",
-    )
-    .waitFor();
-  await until(async () => (await focusedId(page)) === "thread-message");
-  assert.equal(
-    await followUp.getByLabel("Message").inputValue(),
-    "And the hotel?",
-  );
-  assert.equal(recorded(f, merge).status, "open");
-  assert.equal(new URL(page.url()).search, `?discuss=${merge}`);
-});
-
 for (const width of [390, 1366])
   test(`at ${width}px each Today card shows cab's frame and its body collapsed, and opens in place one at a time`, async (t, browser) => {
     const { f, page } = await signedInPage(t, browser);
@@ -2009,15 +1783,12 @@ for (const width of [390, 1366])
     assert.equal(await title(hotelCard).getAttribute("aria-expanded"), "false");
     await hotelCard.getByText("Both have rooms on the 14th.").waitFor();
     assert.equal(await hotelCard.getByRole("radio").count(), 0);
-    for (const hidden of [
-      "Answer in your own words",
-      "Peek thread",
-      "Discuss in thread",
-    ])
-      assert.equal(
-        await hotelCard.getByRole("button", { name: hidden }).count(),
-        0,
-      );
+    assert.equal(
+      await hotelCard
+        .getByRole("button", { name: "Answer in your own words" })
+        .count(),
+      0,
+    );
     assert.equal(
       await hotelCard.getByRole("link", { name: "Open in thread" }).count(),
       0,
@@ -2037,7 +1808,6 @@ for (const width of [390, 1366])
     await title(hotelCard).click();
     assert.equal(await title(hotelCard).getAttribute("aria-expanded"), "true");
     await hotelCard.getByRole("radio", { name: "Harbour Inn" }).waitFor();
-    await hotelCard.getByRole("button", { name: "Peek thread" }).waitFor();
     await hotelCard.getByRole("link", { name: "Open in thread" }).waitFor();
     await hotelCard
       .getByRole("button", { name: "Answer in your own words" })
@@ -2058,20 +1828,6 @@ for (const width of [390, 1366])
     assert.equal(await title(trainCard).getAttribute("aria-expanded"), "false");
     await title(trainCard).click();
     assert.equal(await trainCard.getByLabel("Answer").inputValue(), "The 9:15");
-
-    // Discuss from the peek of a collapsed card opens it, with the composer focused.
-    const dayCard = page.locator(`#decision-${day}`);
-    await dayCard.focus();
-    await page.keyboard.press("p");
-    await dayCard
-      .getByRole("region", { name: "Plan the trip" })
-      .getByRole("button", { name: "Discuss in thread" })
-      .click();
-    await until(
-      async () => (await focusedId(page)) === `decision-${day}-discuss-message`,
-    );
-    assert.equal(await title(dayCard).getAttribute("aria-expanded"), "true");
-    assert.equal(await title(trainCard).getAttribute("aria-expanded"), "false");
   });
 
 test("an update to an open Today card keeps it open, focused and the same element", async (t, browser) => {

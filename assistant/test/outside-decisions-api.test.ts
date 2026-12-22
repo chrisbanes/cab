@@ -2279,3 +2279,60 @@ test("an outside decision asked before Notices existed survives the migration as
     [{ ...row, notice: 0 }],
   );
 });
+
+test("Today names what was last answered in a decision's thread before it was asked, never a later, dismissed or withheld one", async (t) => {
+  const { fixture, clock, operator, outside } = await clocked(t);
+  const ask = (question: string) =>
+    asked(outside, { question, subject: "Nightly" });
+  const settle = async (
+    decision: { id: string; revision: number },
+    text: string | null,
+  ) => {
+    const response = await operator.post(
+      `${api}/decisions/${decision.id}/${text === null ? "dismiss" : "answer"}`,
+      {
+        commandId: randomUUID(),
+        expectedRevision: decision.revision,
+        ...(text === null
+          ? {}
+          : { answers: { answer: { optionIds: [], text } } }),
+      },
+    );
+    assert.equal(response.status, 200);
+  };
+  const earlier = async (id: string) =>
+    assistantTodayResponseSchema
+      .parse(await (await operator.get(`${api}/today`)).json())
+      .decisions.find((d) => d.id === id)?.earlier;
+
+  const first = await ask("Publish Monday's build?");
+  const beside = await ask("Tag Monday's build?");
+  clock.now += hour;
+  await settle(first, "Yes, publish");
+  // Asked before that answer: it did not come earlier.
+  assert.equal(await earlier(beside.id), undefined);
+  clock.now += hour;
+  await settle(beside, null);
+  clock.now += hour;
+  const next = await ask("Publish Tuesday's build?");
+  const shown = await earlier(next.id);
+  assert.equal(shown?.decisionId, first.id);
+  assert.equal(shown?.disposedAt, clock.now - 2 * hour);
+  assert.deepEqual(shown?.answers, {
+    answer: { optionIds: [], text: "Yes, publish" },
+  });
+  // A Notice asks nothing, and another thread has its own history.
+  const notice = await asked(outside, {
+    notice: "Tuesday's build passed",
+    subject: "Nightly",
+  });
+  assert.equal(notice.threadId, first.threadId);
+  assert.equal(await earlier(notice.id), undefined);
+  const elsewhere = await asked(outside, { question: "Restart the database?" });
+  assert.equal(await earlier(elsewhere.id), undefined);
+
+  fixture.db
+    .prepare("UPDATE questions SET withheld = 1 WHERE id = ?")
+    .run(first.id);
+  assert.equal(await earlier(next.id), undefined);
+});
