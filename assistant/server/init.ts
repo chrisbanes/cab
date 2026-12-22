@@ -1,6 +1,5 @@
 import { spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
-import { mkdir, readFile, rename, rm, stat } from "node:fs/promises";
+import { mkdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { renderUnicodeCompact } from "uqr";
@@ -579,15 +578,8 @@ async function init(
   else if (weekdays === null && existingCheckIns)
     out("Removed check-ins; cab uses the check interval.");
   if (password) {
-    // initialize() never replaces a file, so stage the record and rename it into place.
-    const staged = `${authFile}.${randomBytes(6).toString("hex")}.new`;
-    try {
-      await PasswordAuth.initialize(staged, password);
-      await rename(staged, authFile);
-    } catch (error) {
-      await rm(staged, { force: true });
-      throw error;
-    }
+    // A first password is created exclusively, so a racing setup's password survives.
+    await PasswordAuth.initialize(authFile, password, { replace: hasAuth });
     out(
       hasAuth
         ? "Changed the sign-in password; restart a running service to apply it."

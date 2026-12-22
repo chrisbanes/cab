@@ -84,14 +84,15 @@ again every credential revoked after the snapshot with
 still need with
 `cab-assistant credential issue --name <name> --scope read|read-write --data-dir <data dir>`.
 The sign-in password's verifier lives in `auth.json`, not the database
-(`assistant/server/cli.ts:67`, `assistant/server/auth.ts:260-282`), so keep the current
-`auth.json` rather than the copy's, or remove `auth.json` and then set the password with
+(`assistant/server/cli.ts:245`, `assistant/server/auth.ts:352-377`), so keep the current
+`auth.json` rather than the copy's, or change the password with
 `cab-assistant password --data-dir <data dir>`, naming the service's data directory (without
-it the command writes to `~/.cab-assistant`, `assistant/server/cli.ts:58-60`), before
-starting the restored service. The command refuses to replace an existing `auth.json`
-(`assistant/server/auth.ts:201`), and reads the password from standard input until it ends,
-without a prompt (`assistant/server/cli.ts:28-34`): pipe it in from a password manager, or
-type it and end the input with Ctrl-D, never on the command line.
+it the command writes to `~/.cab-assistant`, `assistant/server/cli.ts:236-238`), before
+starting the restored service. The command replaces an existing `auth.json` in one step
+(`assistant/server/auth.ts:242`). It asks for the password at a masked prompt, or reads it
+from standard input until it ends when that is not a terminal
+(`assistant/server/cli.ts:249-260`): pipe it in from a password manager, never on the
+command line.
 
 Once the new build has served, do not restore. Its startup alone runs every watch whose
 slot is due and evaluates alerts at once (`assistant/server/service.ts:149-151`,

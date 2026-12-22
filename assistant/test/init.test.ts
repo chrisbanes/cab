@@ -241,6 +241,82 @@ test("init keeps other config keys and replaces the agent only with --runtime", 
   });
 });
 
+// Signals on stderr when the command first reads stdin: past its check for auth.json.
+const stdinHook = `data:text/javascript,${encodeURIComponent(
+  `const input = process.stdin, read = input[Symbol.asyncIterator];
+input[Symbol.asyncIterator] = function () { process.stderr.write("reading stdin\\n"); return read.call(this); };`,
+)}`;
+
+/** Starts `cab-assistant <args>`, resolving once it reads stdin; `finish` sends it and waits. */
+async function readingStdin(t: TestContext, args: string[], path = "") {
+  const home = await temp(t, "cab-init-home-");
+  const child = spawn(process.execPath, ["--import", stdinHook, cli, ...args], {
+    env: { HOME: home, PATH: path },
+  });
+  t.after(() => child.kill());
+  let stdout = "";
+  let stderr = "";
+  child.stdout.on("data", (c) => {
+    stdout += c;
+  });
+  const reading = new Promise<void>((resolve) =>
+    child.stderr.on("data", (c) => {
+      stderr += c;
+      if (stderr.includes("reading stdin")) resolve();
+    }),
+  );
+  await Promise.race([
+    reading,
+    once(child, "close").then(() => assert.fail(stderr)),
+  ]);
+  return {
+    async finish(input: string) {
+      child.stdin.end(input);
+      const [code] = (await once(child, "close")) as [number];
+      return { code, stdout, stderr };
+    },
+  };
+}
+
+/** The data directory's auth files: only auth.json itself, never a staged copy. */
+const authFiles = async (dir: string) =>
+  (await readdir(dir)).filter((name) => name.includes("auth.json"));
+
+test("password sets a first password, then changes it in place", async (t) => {
+  const dir = await temp(t);
+  const first = await (
+    await readingStdin(t, ["password", "--data-dir", dir])
+  ).finish(password);
+  assert.equal(first.code, 0, first.stderr);
+  assert.match(first.stdout, /^Set the sign-in password\.$/m);
+  const changed = await (
+    await readingStdin(t, ["password", "--data-dir", dir])
+  ).finish("second password");
+  assert.equal(changed.code, 0, changed.stderr);
+  assert.match(
+    changed.stdout,
+    /Changed the sign-in password; restart a running service to apply it\./,
+  );
+  assert.ok(await accepts(dir, "second password"));
+  assert.ok(!(await accepts(dir, password)));
+  assert.equal((await stat(join(dir, "auth.json"))).mode & 0o777, 0o600);
+  assert.deepEqual(await authFiles(dir), ["auth.json"]);
+});
+
+test("a first password fails, leaving the other's, when another setup sets one meanwhile", async (t) => {
+  const path = await fakes(t, { claude: "in" });
+  for (const args of [["password"], ["init"]]) {
+    const dir = await temp(t);
+    const command = await readingStdin(t, [...args, "--data-dir", dir], path);
+    await PasswordAuth.initialize(join(dir, "auth.json"), "other setup's");
+    const result = await command.finish(password);
+    assert.notEqual(result.code, 0, `${args[0]}: ${result.stdout}`);
+    assert.ok(await accepts(dir, "other setup's"));
+    assert.ok(!(await accepts(dir, password)));
+    assert.deepEqual(await authFiles(dir), ["auth.json"]);
+  }
+});
+
 test("init leaves an invalid config untouched and does not echo its text", async (t) => {
   const path = await fakes(t, { claude: "in" });
   for (const text of [

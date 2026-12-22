@@ -76,7 +76,7 @@ Commands:
   disconnect claude|codex|antigravity
                                     Remove them and revoke the agent's credential; with no
                                     cab database here, delete its token file only
-  password                          Set the sign-in password: a masked prompt, or stdin when piped
+  password                          Set or change the sign-in password: a masked prompt, or stdin when piped
   credential issue --name NAME --scope read|read-write [--app t3|github|web]...
                                     --app: an app its asks may name with ask --from
   credential revoke --id ID
@@ -242,6 +242,9 @@ async function main(argv: string[]): Promise<number> {
   // which `credential` and `watch` apply only while holding the data-directory lock.
   if (command === "password") {
     await mkdir(dataDir, { recursive: true, mode: 0o700 });
+    const authFile = join(dataDir, "auth.json");
+    // Decided before asking, so a setup that races a first password fails instead of replacing it.
+    const replace = existsSync(authFile);
     let password: string;
     if (process.stdin.isTTY) {
       const prompter = new Prompter(process.stdin, process.stdout);
@@ -255,8 +258,12 @@ async function main(argv: string[]): Promise<number> {
         prompter.close();
       }
     } else password = await readText(process.stdin);
-    await PasswordAuth.initialize(join(dataDir, "auth.json"), password);
-    console.log("Password set.");
+    await PasswordAuth.initialize(authFile, password, { replace });
+    console.log(
+      replace
+        ? "Changed the sign-in password; restart a running service to apply it."
+        : "Set the sign-in password.",
+    );
     return 0;
   }
   if (command === "init") {

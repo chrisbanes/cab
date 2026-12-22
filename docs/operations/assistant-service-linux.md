@@ -22,7 +22,7 @@ install, status, upgrade and uninstall against a real `systemd --user` manager.
 Install the package from a tarball with `npm i -g`, as on macOS, then:
 
 ```sh
-cab-assistant password                 # set the sign-in password, read from stdin
+cab-assistant password                 # set or change the sign-in password, read from stdin
 cab-assistant service install          # http://127.0.0.1:8788, unit cab-assistant.service
 cab-assistant service status
 cab-assistant service upgrade          # after npm i -g of the new tarball
