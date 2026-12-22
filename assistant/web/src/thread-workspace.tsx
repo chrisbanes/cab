@@ -12,6 +12,7 @@ import {
 import type { Session } from "../../server/contracts.js";
 import type { AssistantClient } from "./assistant-api.js";
 import { Button } from "./components.js";
+import { store, stored } from "./safe-storage.js";
 import { ThreadList } from "./thread-list.js";
 import { ThreadView } from "./thread-view.js";
 import "./assistant.css";
@@ -30,22 +31,6 @@ function useNarrow() {
     },
     () => window.matchMedia(narrowQuery).matches,
   );
-}
-
-/** Storage that may refuse: a refusal loses only the remembered place. */
-function stored(storage: () => Storage, key: string): string | null {
-  try {
-    return storage().getItem(key);
-  } catch {
-    return null;
-  }
-}
-function store(storage: () => Storage, key: string, value: string) {
-  try {
-    storage().setItem(key, value);
-  } catch {
-    // The place is a convenience; the page works without it.
-  }
 }
 
 /**

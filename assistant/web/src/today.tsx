@@ -15,6 +15,7 @@ import {
   type Evidence,
   type QuestionAnswers,
   type QuestionForm,
+  questionAnswersSchema,
 } from "../../server/questions.js";
 import type {
   AssistantDecision,
@@ -61,10 +62,13 @@ import { NextSteps } from "./next-steps.js";
 import { onIos } from "./platform.js";
 import { answerSummary } from "./question-response-state.js";
 import { useResource } from "./resource.js";
+import { store, stored } from "./safe-storage.js";
 import { Alert } from "./ui/alert.js";
 import { Badge } from "./ui/badge.js";
+import { buttonVariants } from "./ui/button.js";
 import { Textarea } from "./ui/textarea.js";
 import { UndoNotice, useUndoWindow } from "./undo-window.js";
+import { cn } from "./lib/utils.js";
 import { useChanges } from "./changes.js";
 import "./assistant.css";
 
@@ -100,6 +104,36 @@ function initialAnswers(form: QuestionForm): QuestionAnswers {
     ]),
   );
 }
+
+const sameAnswers = (a: QuestionAnswers, b: QuestionAnswers) =>
+  Object.entries(a).every(
+    ([id, { optionIds, text }]) =>
+      text === b[id]?.text && optionIds.join() === b[id]?.optionIds.join(),
+  );
+
+// An answer typed or chosen but not sent, kept in this tab per decision until it is settled.
+const draftKey = (decisionId: string) =>
+  `cab.assistant.decision-draft.v1:${decisionId}`;
+
+/** The unsent answer kept for a decision; `stale` when the decision was updated since. */
+function keptDraft(
+  decision: AssistantDecision,
+): { answers: QuestionAnswers; stale: boolean } | null {
+  const raw = stored(() => sessionStorage, draftKey(decision.id));
+  if (!raw || !decision.form || decision.status !== "open") return null;
+  try {
+    const { revision, answers } = JSON.parse(raw);
+    return {
+      answers: questionAnswersSchema.parse(answers),
+      stale: revision !== decision.revision,
+    };
+  } catch {
+    return null;
+  }
+}
+
+// The Today card left open, so coming back finds it as it was.
+const openCardKey = "cab.assistant.today-open.v1";
 
 type Settled = "answered" | "dismissed";
 
@@ -255,7 +289,13 @@ export function SnoozeMenu({
   const menu = useRef<HTMLDetailsElement>(null);
   return (
     <details ref={menu} className="snooze-menu">
-      <summary className="snooze-summary" aria-label={label}>
+      <summary
+        className={cn(
+          buttonVariants({ variant: "outline" }),
+          "control snooze-summary",
+        )}
+        aria-label={label}
+      >
         Snooze
       </summary>
       <div className="snooze-choices">
@@ -435,9 +475,24 @@ export function DecisionCard({
     );
   const chip = decisionChip(decision, Date.now(), null);
   const preparation = preparationNote(decision);
-  const [answers, setAnswers] = useState<QuestionAnswers>(() =>
+  const [kept] = useState(() => keptDraft(decision));
+  // What the form starts on; kept across an update until the new revision's own.
+  const [initial, setInitial] = useState<QuestionAnswers>(() =>
     decision.form ? initialAnswers(decision.form) : {},
   );
+  const [answers, setAnswers] = useState(
+    kept && !kept.stale ? kept.answers : initial,
+  );
+  useEffect(() => {
+    if (decision.status !== "open" || !decision.form) return;
+    store(
+      () => sessionStorage,
+      draftKey(decision.id),
+      sameAnswers(answers, initial)
+        ? null
+        : JSON.stringify({ revision: decision.revision, answers }),
+    );
+  }, [decision, answers, initial]);
   // "Answer in your own words": hides the custom text fields, never their text.
   const customQuestions = (decision.form?.questions ?? []).flatMap(
     (q, index) =>
@@ -470,7 +525,9 @@ export function DecisionCard({
   const [notice, setNotice] = useState<{
     text: string;
     variant: "default" | "warning" | "destructive";
-  } | null>(null);
+  } | null>(
+    kept?.stale ? { text: draftClearedNote, variant: "default" } : null,
+  );
   // A failed answer's alert comes into view, even from the top of a tall open card.
   const noticeRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -486,16 +543,9 @@ export function DecisionCard({
   } | null>(null);
   // Kept across an update, so an open card stays open; a new revision starts from its own form.
   const [revision, setRevision] = useState(decision.revision);
-  const [initial, setInitial] = useState(answers);
   if (revision !== decision.revision) {
     const fresh = decision.form ? initialAnswers(decision.form) : {};
-    const entered =
-      cleared !== null ||
-      Object.entries(answers).some(
-        ([id, { optionIds, text }]) =>
-          text !== initial[id]?.text ||
-          optionIds.join() !== initial[id]?.optionIds.join(),
-      );
+    const entered = cleared !== null || !sameAnswers(answers, initial);
     setRevision(decision.revision);
     setAnswers(fresh);
     setInitial(fresh);
@@ -554,6 +604,7 @@ export function DecisionCard({
               session.csrfToken,
             );
       setUnconfirmed(null);
+      store(() => sessionStorage, draftKey(decision.id), null);
       onSettled(settled, command.action);
     } catch (error) {
       const code =
@@ -607,6 +658,23 @@ export function DecisionCard({
   };
   const answerWithin = (label: string, chosen: QuestionAnswers) =>
     within(`Answering ${label}…`, () => void send("answered", chosen));
+  // Any other answer waits out the same window, once it is complete enough to send.
+  const answerEntered = () => {
+    if (!decision.form) return;
+    if (answerSummary(decision.form, answers).missing.length > 0) {
+      setNotice({
+        text: refusalCopy["invalid-input"]!,
+        variant: "destructive",
+      });
+      return;
+    }
+    const answer = keyed && answers[keyed.questionId];
+    const option =
+      answer?.text === "" &&
+      keyed?.options.find((o) => o.id === answer.optionIds[0]);
+    if (option) answerWithin(option.label, answers);
+    else within("Sending your answer…", () => void send("answered"));
+  };
   const answerRecommended = () => {
     if (!onRecommended || settling) return;
     answerWithin(recommended.label, answers);
@@ -822,8 +890,9 @@ export function DecisionCard({
       onSubmit={(event) => {
         event.preventDefault();
         if (!open || settling || retrying === "dismissed") return;
-        if (onRecommended) answerRecommended();
-        else void send("answered");
+        if (retrying) void send("answered");
+        else if (onRecommended) answerRecommended();
+        else answerEntered();
       }}
       onKeyDown={(event) => {
         // Enter on an option must not answer by implicit submission; only a recommended
@@ -974,7 +1043,12 @@ export function DecisionCard({
               <a
                 href={`/threads/${decision.threadId}?decision=${decision.earlier.decisionId}`}
               >
-                {earlierNote(decision.earlier, shownDay)}
+                <span className="decision-earlier-answer">
+                  {earlierNote(decision.earlier)}
+                </span>{" "}
+                <span className="decision-earlier-day">
+                  {shownDay(decision.earlier.disposedAt)}
+                </span>
               </a>
             </p>
           )}
@@ -1497,7 +1571,13 @@ export function Today({
   // Decisions a conflict reread found no longer open; one never reopens (assistant-api.md, Decisions).
   const [closed, setClosed] = useState<ReadonlySet<string>>(new Set());
   // The decision whose card is open; opening one closes any other.
-  const [expanded, setExpanded] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState(() =>
+    stored(() => sessionStorage, openCardKey),
+  );
+  useEffect(
+    () => store(() => sessionStorage, openCardKey, expanded),
+    [expanded],
+  );
   useEffect(() => {
     const timer = setInterval(() => void poll(), pollMs);
     return () => clearInterval(timer);
@@ -1608,7 +1688,8 @@ export function Today({
             </p>
           </>
         )}
-        {!today && (
+        {/* A failed refresh says so above what it last fetched. */}
+        {(!today || state.error) && (
           <ResourceStatus
             state={state}
             retry={() => void refresh()}

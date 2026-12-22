@@ -148,29 +148,25 @@ test("a decision that replaces another says what was chosen there, or only that 
     );
 });
 
-test("a Today card's earlier line says what was chosen or written, cut to one short line, and the day", () => {
+test("a Today card's earlier line says what was chosen or written, cut to one short line", () => {
   const earlier = {
     decisionId: "00000000-0000-4000-8000-000000000004",
     disposedAt: 2_000,
     form: choiceForm,
     answers: { choice: { optionIds: ["owners"], text: "" } },
   };
-  const day = (at: number) => `day ${at}`;
-  assert.equal(
-    earlierNote(earlier, day),
-    "Earlier: you chose Team owners, day 2000",
-  );
+  assert.equal(earlierNote(earlier), "Earlier: you chose “Team owners”,");
   const words = `${"a".repeat(70)}\nmore`;
   assert.equal(
-    earlierNote(
-      { ...earlier, answers: { choice: { optionIds: [], text: words } } },
-      day,
-    ),
-    `Earlier: you answered ${"a".repeat(59)}…, day 2000`,
+    earlierNote({
+      ...earlier,
+      answers: { choice: { optionIds: [], text: words } },
+    }),
+    `Earlier: you answered “${"a".repeat(59)}…”,`,
   );
   assert.equal(
-    earlierNote({ ...earlier, answers: {} }, day),
-    "Earlier: you answered, day 2000",
+    earlierNote({ ...earlier, answers: {} }),
+    "Earlier: you answered,",
   );
 });
 

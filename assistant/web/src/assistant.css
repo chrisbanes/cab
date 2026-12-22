@@ -200,9 +200,52 @@
   margin: 0;
 }
 
+/* History, so quieter than the question it sits under. */
 .decision-earlier {
+  min-width: 0;
   margin: 0;
   overflow-wrap: anywhere;
+}
+
+.decision-earlier a {
+  color: var(--fg-3);
+  text-decoration: none;
+}
+
+/* The day alone is underlined: the answer is cut, underline and all, while collapsed. */
+.decision-earlier-day {
+  text-decoration: underline;
+}
+
+.today .resource-status {
+  margin-block-end: var(--space-16);
+}
+
+.decision-earlier a:hover {
+  color: var(--fg);
+}
+
+/* Collapsed, it keeps to one line: the answer gives way, never the day. */
+.decision[data-today]:not([data-expanded]) .decision-earlier a {
+  display: flex;
+  gap: 0.5ch;
+  width: fit-content;
+  max-width: 100%;
+  white-space: nowrap;
+}
+
+.decision[data-today]:not([data-expanded]) .decision-earlier-answer {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 44px to touch, taking the gaps above and below it. */
+@media (pointer: coarse) {
+  .decision-earlier a {
+    display: block;
+    margin-block: calc(-1 * var(--space-8));
+    padding-block: 15px;
+  }
 }
 
 .decision-meta,
@@ -396,29 +439,19 @@
   gap: var(--space-8);
 }
 
-.snooze-menu {
+/* The gap only while open: closed, it would push the button out of line in its row. */
+.snooze-menu[open] {
   display: grid;
   gap: var(--space-8);
 }
 
 .snooze-summary {
-  display: inline-flex;
-  align-items: center;
-  height: 2.25rem;
-  padding: 0 var(--space-12);
-  border: 1px solid var(--input);
-  border-radius: var(--radius-md);
   cursor: pointer;
   list-style: none;
 }
 
 .snooze-summary::-webkit-details-marker {
   display: none;
-}
-
-.snooze-summary:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
 }
 
 /* The decision a link opened: the list selection edge. */

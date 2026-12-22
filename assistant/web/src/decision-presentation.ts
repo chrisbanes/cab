@@ -309,23 +309,25 @@ function firstWords(text: string): string {
 }
 
 /**
- * What was last answered in a Today decision's thread before it was asked: "Earlier: you chose
- * Retry same key, 12 Dec". `format` renders a day.
+ * What was last answered in a Today decision's thread before it was asked, up to the day the card
+ * adds: 'Earlier: you chose “Retry same key”,'.
  */
-export function earlierNote(
-  { form, answers, disposedAt }: NonNullable<AssistantDecision["earlier"]>,
-  format: (at: number) => string,
-): string {
+export function earlierNote({
+  form,
+  answers,
+}: Pick<
+  NonNullable<AssistantDecision["earlier"]>,
+  "form" | "answers"
+>): string {
   const { lines } = answerSummary(form, answers);
-  const day = format(disposedAt);
   // An optional question may have been left blank.
-  if (!lines.length) return `Earlier: you answered, ${day}`;
+  if (!lines.length) return "Earlier: you answered,";
   const summary =
     form.questions.length === 1
       ? lines[0]!.replace(/^Q1 · /, "")
       : lines.join("; ");
   const chose = Object.values(answers).every((a) => a.text === "");
-  return `Earlier: you ${chose ? "chose" : "answered"} ${firstWords(summary)}, ${day}`;
+  return `Earlier: you ${chose ? "chose" : "answered"} “${firstWords(summary)}”,`;
 }
 
 /** The watch that raised a decision, by its instruction's first 60 characters; null for none. */

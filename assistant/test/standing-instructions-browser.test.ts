@@ -27,7 +27,10 @@ test("a standing instruction given in Today is listed in Automations, where with
   await card.getByRole("heading").getByRole("button").click();
   await card.getByLabel("Give it", { exact: true }).check();
   await card.getByRole("button", { name: "Answer" }).click();
-  await page.getByText("Answer recorded. No decisions left.").waitFor();
+  // Once the answer's 5-second Undo window ends.
+  await page
+    .getByText("Answer recorded. No decisions left.")
+    .waitFor({ timeout: 10_000 });
 
   await page.goto(`${web.origin}/automations`);
   const section = page.getByRole("region", { name: "Standing instructions" });

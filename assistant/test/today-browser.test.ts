@@ -10,12 +10,21 @@ import {
   until,
   untilTaskWorkSettles,
 } from "./fixtures.js";
+import { draftClearedNote } from "../web/src/decision-presentation.js";
 
 /** Opens a collapsed Today card by its title, as a person does before using what it hides. */
 async function openCard(card: Locator) {
   const title = card.getByRole("heading").getByRole("button");
   if ((await title.getAttribute("aria-expanded")) === "false")
     await title.click();
+}
+
+/** Presses Answer and waits until its 5-second Undo window has ended. */
+async function answerPastUndo(card: Locator) {
+  await card.getByRole("button", { name: "Answer", exact: true }).click();
+  const undoing = card.getByText(/^(Answering .*|Sending your answer)…/);
+  await undoing.waitFor();
+  await undoing.waitFor({ state: "detached", timeout: 10_000 });
 }
 
 /** Starts a thread from the composer whose agent asks three questions in one turn, then ends it. */
@@ -145,7 +154,11 @@ test("when a decision leaves Today, focus moves to the next, then the previous, 
   await trainCard.getByLabel("Answer").fill("The 9:15");
   await trainCard.getByRole("button", { name: "Answer", exact: true }).focus();
   await page.keyboard.press("Enter");
-  await until(async () => (await focusedId(page)) === `decision-${day}`);
+  // Once the answer's Undo window ends.
+  await until(
+    async () => (await focusedId(page)) === `decision-${day}`,
+    10_000,
+  );
   await page
     .getByText("Answer recorded. Moved to the next decision.")
     .waitFor();
@@ -186,7 +199,7 @@ test("when a decision leaves Today, focus moves to the next, then the previous, 
   assert.equal(await other.inputValue(), "");
   await other.fill("The Harbour, late checkout");
   assert.equal(await harbourOption.isChecked(), false);
-  await hotelCard.getByRole("button", { name: "Answer", exact: true }).click();
+  await answerPastUndo(hotelCard);
   await until(async () => (await focusedId(page)) === "today-decisions");
   await page.getByText("Answer recorded. No decisions left.").waitFor();
   await page.getByText("Nothing to decide.").waitFor();
@@ -249,7 +262,7 @@ test("answering decisions another client already answered shows each accepted an
   const refreshed = page.waitForResponse(
     (r) => new URL(r.url()).pathname.endsWith("/today") && r.ok(),
   );
-  await trainCard.getByRole("button", { name: "Answer", exact: true }).click();
+  await answerWithPollsHeld(page, trainCard);
   await elsewhere
     .getByText("Already answered elsewhere: Q1 · The 7:40.")
     .waitFor();
@@ -267,7 +280,7 @@ test("answering decisions another client already answered shows each accepted an
   await openCard(dayCard);
   await dayCard.getByLabel("Answer").fill("Monday");
   await answerElsewhere(f, day, "Sunday");
-  await dayCard.getByRole("button", { name: "Answer", exact: true }).click();
+  await answerWithPollsHeld(page, dayCard);
   await elsewhere
     .getByText("Already answered elsewhere: Q1 · Sunday.")
     .waitFor();
@@ -285,7 +298,7 @@ test("an answer whose outcome is unknown is only ever retried as that answer, ev
   await card.getByLabel("Answer").fill("The 9:15");
   // The send fails before it reaches the service, so the client cannot know its outcome.
   await page.route(`**/decisions/${train}/answer`, (route) => route.abort());
-  await card.getByRole("button", { name: "Answer", exact: true }).click();
+  await answerPastUndo(card);
   await card.getByRole("button", { name: "Retry answer" }).waitFor();
   assert.equal(await card.getByRole("button", { name: /Dismiss/ }).count(), 0);
   await page.unroute(`**/decisions/${train}/answer`);
@@ -487,6 +500,24 @@ const todayFails = (page: Page) =>
     new URL(r.url()).pathname.endsWith("/today"),
   );
 
+/**
+ * With polls held, presses Answer and runs its Undo window out. The poll due meanwhile fails
+ * before the answer goes on, so Today is still as the test left it when the answer lands.
+ */
+async function answerWithPollsHeld(page: Page, card: Locator) {
+  const answer = gate();
+  const noPoll = (route: Route) => route.abort();
+  await page.route("**/decisions/*/answer", answer.hold);
+  await page.route("**/today", noPoll);
+  const failed = todayFails(page);
+  await card.getByRole("button", { name: "Answer", exact: true }).click();
+  await page.clock.runFor(5000);
+  await failed;
+  await until(() => answer.state.held);
+  await page.unroute("**/today", noPoll);
+  answer.state.release();
+}
+
 /** A gate a route waits at until released, and whether a request reached it. */
 function gate() {
   let release!: () => void;
@@ -519,7 +550,7 @@ test("a decision answered elsewhere shows once, with its accepted answer, even w
   await failToday(page);
   await answerElsewhere(f, train, "The 7:40");
   const refreshFailed = todayFails(page);
-  await card.getByRole("button", { name: "Answer", exact: true }).click();
+  await answerWithPollsHeld(page, card);
   await refreshFailed;
   const elsewhere = page.locator(".decision-elsewhere");
   await elsewhere
@@ -553,7 +584,7 @@ test("a decision settled elsewhere at the revision Today listed still shows once
   await failToday(page);
   await answerElsewhere(f, train, "The 7:40");
   const refreshFailed = todayFails(page);
-  await card.getByRole("button", { name: "Answer", exact: true }).click();
+  await answerWithPollsHeld(page, card);
   await refreshFailed;
   const elsewhere = page.locator(".decision-elsewhere");
   await elsewhere
@@ -574,7 +605,7 @@ test("a late reread after a conflict keeps another decision's unconfirmed answer
   await openCard(dayCard);
   await dayCard.getByLabel("Answer").fill("Monday");
   await page.route(`**/decisions/${day}/answer`, (route) => route.abort());
-  await dayCard.getByRole("button", { name: "Answer", exact: true }).click();
+  await answerWithPollsHeld(page, dayCard);
   await dayCard.getByRole("button", { name: "Retry answer" }).waitFor();
 
   // The train conflicts, and its reread of the thread waits at the gate.
@@ -584,7 +615,7 @@ test("a late reread after a conflict keeps another decision's unconfirmed answer
   await openCard(trainCard);
   await trainCard.getByLabel("Answer").fill("The 9:15");
   await answerElsewhere(f, train, "The 7:40");
-  await trainCard.getByRole("button", { name: "Answer", exact: true }).click();
+  await answerWithPollsHeld(page, trainCard);
   await until(() => reread.state.held);
 
   // A poll lands first: the refreshed listing no longer has the train.
@@ -620,7 +651,7 @@ test("a snoozed decision answered elsewhere leaves Snoozed when its earlier answ
   await card.getByLabel("Answer").fill("The 9:15");
   const sent = gate();
   await page.route(`**/decisions/${train}/answer`, sent.hold);
-  await card.getByRole("button", { name: "Answer", exact: true }).click();
+  await answerWithPollsHeld(page, card);
   await until(() => sent.state.held);
 
   // Elsewhere, it is snoozed, a poll moves it to Snoozed, and then it is answered.
@@ -1367,7 +1398,7 @@ test("Answer in your own words opens from the keyboard, focuses its field and ke
   await toggle.press("Enter");
   assert.equal(await field.inputValue(), "Merge after the freeze");
   await toggle.press("Enter");
-  await card.getByRole("button", { name: "Answer", exact: true }).click();
+  await answerPastUndo(card);
   await until(() => recorded(f, id).status === "answered");
   assert.deepEqual(JSON.parse(recorded(f, id).answers ?? "null"), {
     draft: { optionIds: [], text: "Merge after the freeze" },
@@ -1408,7 +1439,7 @@ test("a hidden own-words draft shows a cue, and choosing an option offers it bac
     true,
   );
   await card.getByRole("button", { name: "draft kept" }).waitFor();
-  await card.getByRole("button", { name: "Answer", exact: true }).click();
+  await answerPastUndo(card);
   await until(() => recorded(f, id).status === "answered");
   assert.deepEqual(JSON.parse(recorded(f, id).answers ?? "null"), {
     draft: { optionIds: [], text: "Merge after the freeze" },
@@ -1540,7 +1571,7 @@ test("a Today card links what was last answered in its thread, collapsed or open
   await page.getByRole("link", { name: "Today" }).click();
   const card = page.locator(`#decision-${hotel}`);
   const line = card.getByRole("link", {
-    name: /^Earlier: you chose Harbour Inn, /,
+    name: /^Earlier: you chose “Harbour Inn”, .*12/,
   });
   await line.waitFor();
   assert.equal(
@@ -1549,7 +1580,95 @@ test("a Today card links what was last answered in its thread, collapsed or open
   );
   await openCard(card);
   assert.equal(await line.isVisible(), true);
+  // The row's buttons line up.
+  const top = (at: Locator) =>
+    at.evaluate((e) => e.getBoundingClientRect().top);
+  assert.equal(
+    await top(card.locator('summary[aria-label="Snooze decision"]')),
+    await top(card.getByRole("button", { name: "Dismiss" })),
+  );
   assert.equal(await page.locator(".decision-earlier").count(), 1);
+});
+
+test("an answer typed but not sent survives following the card's links, and an update says it was cleared", async (t, browser) => {
+  const { f, page } = await signedInPage(t, browser);
+  const [hotel, train] = await askedThree(f, page);
+  assert.ok(hotel && train);
+  await page.getByRole("link", { name: "Today" }).click();
+  const card = page.locator(`#decision-${train}`);
+  const field = card.getByLabel("Answer");
+  await openCard(card);
+  await field.fill("The 9:15");
+  await card.getByRole("link", { name: "Open in thread" }).click();
+  // The thread's card for the same decision holds it too.
+  await page.waitForURL(/\/threads\//);
+  assert.equal(await field.inputValue(), "The 9:15");
+  await page.goBack();
+  // The card is open again, with its text.
+  await field.waitFor();
+  assert.equal(await field.inputValue(), "The 9:15");
+
+  // Updated while Today is closed: the draft was for another version of the question.
+  await page.getByRole("link", { name: "Threads" }).click();
+  await page.waitForURL(/\/threads$/);
+  f.db
+    .prepare("UPDATE questions SET revision = revision + 1 WHERE id = ?")
+    .run(train);
+  await page.getByRole("link", { name: "Today" }).click();
+  await card.getByRole("alert").getByText(draftClearedNote).waitFor();
+  assert.equal(await field.inputValue(), "");
+
+  // An answered decision's draft goes with it.
+  await field.fill("The 7:40");
+  await answerPastUndo(card);
+  await until(async () => (await card.count()) === 0);
+  assert.deepEqual(
+    await page.evaluate(() =>
+      Object.keys(sessionStorage).filter((key) => key.includes("draft")),
+    ),
+    [],
+  );
+});
+
+test("any answer waits out an Undo window, which Escape ends with nothing sent and the text kept", async (t, browser) => {
+  const { f, page } = await signedInPage(t, browser);
+  const [hotel, train] = await askedThree(f, page);
+  assert.ok(hotel && train);
+  const sent = answersSent(page);
+  await page.getByRole("link", { name: "Today" }).click();
+  const typed = page.locator(`#decision-${train}`);
+  await openCard(typed);
+  await typed.getByLabel("Answer").fill("The 9:15");
+  await typed.getByRole("button", { name: "Answer", exact: true }).click();
+  await typed.getByText("Sending your answer…").waitFor();
+  await page.keyboard.press("Escape");
+  await typed.getByText("Sending your answer…").waitFor({ state: "detached" });
+  assert.equal(await typed.getByLabel("Answer").inputValue(), "The 9:15");
+
+  const chosen = page.locator(`#decision-${hotel}`);
+  await openCard(chosen);
+  await chosen.getByLabel("Harbour Inn").check();
+  await chosen.getByRole("button", { name: "Answer", exact: true }).click();
+  await chosen.getByText("Answering Harbour Inn…").waitFor();
+  assert.deepEqual(sent, []);
+  await until(() => recorded(f, hotel).status === "answered", 10_000);
+  assert.deepEqual(sent, [hotel]);
+});
+
+test("when a refresh fails, Today keeps its cards and says they may be old until one succeeds", async (t, browser) => {
+  const { f, page } = await signedInPage(t, browser);
+  await askedThree(f, page);
+  await page.getByRole("link", { name: "Today" }).click();
+  await page.locator(".decision-list .decision").first().waitFor();
+  await failToday(page);
+  const stale = page.getByText(
+    "Refresh failed. Showing the last fetched data.",
+  );
+  await stale.waitFor({ timeout: 10_000 });
+  assert.equal(await page.locator(".decision-list .decision").count(), 3);
+  await page.unroute("**/today");
+  await page.getByRole("button", { name: "Try again" }).click();
+  await stale.waitFor({ state: "detached" });
 });
 
 test("a decision's lineage line names the choice it replaces and the watch that raised it, or only that it replaces one", async (t, browser) => {
@@ -1701,7 +1820,7 @@ test("a thread's decisions group under its title, at-risk threads first, each se
   const trainCard = page.locator(`#decision-${train}`);
   await openCard(trainCard);
   await trainCard.getByLabel("Answer").fill("The 9:15");
-  await trainCard.getByRole("button", { name: "Answer", exact: true }).click();
+  await answerPastUndo(trainCard);
   await until(async () => (await focusedId(page)) === `decision-${day}`);
   await group.getByText("2 decisions").waitFor();
   // The card left alone keeps its element, and its draft, when its group unwraps.

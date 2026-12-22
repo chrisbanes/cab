@@ -228,14 +228,16 @@ fixed application dimensions.
   choice question allows custom text, and the Undo notice. A single-choice decision with
   exactly one recommended option starts on it (not an answer until sent) and its primary
   button reads that option's label (`aria-label` "Answer with …"); once another option or
-  custom text is chosen it reads "Answer" and sends at once. Enter on the focused card, on
+  custom text is chosen it reads "Answer". Enter on the focused card, on
   one of its options, or the labelled button starts the card's 5-second Undo window
   (`useUndoWindow`, `UndoNotice`: a polite `role="status"` region that stays in the
-  accessibility tree, hidden visually while empty; nothing is stored or sent meanwhile).
+  accessibility tree, hidden visually while empty; nothing is sent meanwhile). "Answer"
+  starts the same window: "Answering ‹option›…" for a lone choice, otherwise "Sending your
+  answer…"; an incomplete answer is refused at once instead.
   On a decision that is exactly one single-choice question, keys 1 to 9 choose the
   matching option and start the same window with it ("Answering Hold off…"); Snooze and
   Dismiss start it too ("Snoozing until …", "Dismissing…"), while End snooze and a Retry
-  dismiss after an unconfirmed outcome send at once. Each option
+  after an unconfirmed outcome send at once. Each option
   shows its key as a small badge hidden from assistive technology, and the card's
   `aria-keyshortcuts` lists the digits. A digit past the last option does nothing, and so
   does any digit while the question has custom text, shown or not. During the window the
@@ -284,8 +286,10 @@ fixed application dimensions.
     the time of its latest update) in Geist Mono 11 `--fg-3`, and one state chip at the
     row's end.
   - **Earlier line (cab's):** under the title, 12px metadata linking to the last answer given in
-    the card's thread before it was asked: "Earlier: you chose Retry same key, 12 Dec". The
-    answer is cut at 60 characters. A card with no such answer, and a Notice, has no line. It is the only
+    the card's thread before it was asked: 'Earlier: you chose “Retry same key”, 12 Dec', in
+    `--fg-3` so it stays quieter than the question. The answer is cut at 60 characters, and
+    while collapsed the line is one row on which the answer gives way before the day. On touch
+    it is 44px high. A card with no such answer, and a Notice, has no line. It is the only
     history on the card; the rest is in the thread.
   - **Body (the agent's):** the title, 14/500, clamped to two lines while collapsed; one main
     element; and one context line, 13 `--fg-2`, cut with an ellipsis while collapsed. The main
@@ -297,8 +301,14 @@ fixed application dimensions.
     option's label, or "Answer…" and opens the card when the decision needs input first; then
     Snooze and Dismiss. Each starts the 5-second Undo window ("Answering Team set…",
     "Snoozing until 13:00…", "Dismissing…" with Undo), which replaces the row's buttons at the
-    same height, so the card never moves. Nothing is stored or sent during the window. The row
+    same height, so the card never moves. Nothing is sent during the window. The row
     is 32px controls with a pointer and 44px on touch.
+  - **Unsent answer:** an answer typed or chosen but not sent is kept in the tab
+    (`sessionStorage`) until the decision is settled or updated, or an explicit Sign out, so
+    following a link from the card loses nothing. Coming back finds the open card open. If the
+    decision was updated meanwhile, the card says so.
+  - **Failed refresh:** Today shows "Refresh failed. Showing the last fetched data." with the
+    time and Try again above the cards until a read succeeds.
   - **Expanded:** activating the title (a disclosure with `aria-expanded`) opens the card in
     place, closing any other open card. It shows the whole title and context, every evidence
     item, the options with their key badges, "Answer in your own words", and "Continue in
