@@ -451,6 +451,70 @@ test("ask --expires sets an expiry, and ask --withdraw takes the decision back w
   assert.match(unknown.stderr, /not-found/);
 });
 
+test("ask --update replaces an open decision in place, and exits 1 once it is settled", async (t) => {
+  const { web, ask } = await started(t);
+  const asked = await ask(["Ship 4.2?", "--fact", "Tests=411 passed"]);
+  const decision = decisionOf(asked.stdout);
+  const args = [
+    "Ship 4.3?",
+    "--update",
+    "--id",
+    decision.id,
+    "--option",
+    "Ship=Releases 4.3 now",
+    "--option",
+    "Hold=Keeps 4.1 live",
+    "--recommended",
+    "Ship",
+    "--fact",
+    "Tests=412 passed",
+    "--command-id",
+    randomUUID(),
+  ];
+  const result = await ask(args);
+  assert.equal(result.code, 0, result.stderr);
+  const updated = decisionOf(result.stdout);
+  assert.deepEqual(
+    [updated.id, updated.threadId, updated.status, updated.question],
+    [decision.id, decision.threadId, "open", "Ship 4.3?"],
+  );
+  assert.deepEqual(updated.evidence, [
+    { kind: "fact", label: "Tests", value: "412 passed" },
+  ]);
+  assert.ok(updated.updatedAt);
+  assert.deepEqual(decisionOf((await ask(args)).stdout), updated);
+
+  for (const usage of [
+    ["Ship it?", "--update"],
+    ["--update", "--id", decision.id],
+    ["Ship it?", "--update", "--id", decision.id, "--wait"],
+    ["Ship it?", "--update", "--id", decision.id, "--withdraw"],
+    ["Ship it?", "--update", "--id", decision.id, "--subject", "Release"],
+    ["Ship it?", "--update", "--id", decision.id, "--thread", randomUUID()],
+    ["Ship it?", "--update", "--id", decision.id, "--from", "web:https://a.b"],
+    ["Ship it?", "--update", "--id", decision.id, "--recommended", "Ship"],
+    ["--list", "--update"],
+  ]) {
+    const refused = await ask(usage);
+    assert.equal(refused.code, 2, `${usage.join(" ")}: ${refused.stderr}`);
+    assert.equal(refused.stdout, "");
+  }
+
+  await ask(["--withdraw", "--id", decision.id]);
+  const settled = await ask(["Ship 4.4?", "--update", "--id", decision.id]);
+  assert.equal(settled.code, 1);
+  assert.match(settled.stderr, /was withdrawn.*Ask a new decision instead/);
+
+  await web.close();
+  const commandId = randomUUID();
+  const lost = await ask([
+    ...["Ship 4.4?", "--update", "--id", decision.id],
+    ...["--command-id", commandId],
+  ]);
+  assert.equal(lost.code, 1);
+  assert.match(lost.stderr, new RegExp(`retry with --command-id ${commandId}`));
+});
+
 test("ask --list prints this credential's decisions, refusing other modes' flags with 2", async (t) => {
   const { ask } = await started(t);
   const asked = decisionOf(

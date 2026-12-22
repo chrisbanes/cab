@@ -18,6 +18,7 @@ cab-assistant ask QUESTION [--context TEXT] [--option "LABEL=WHAT CHOOSING IT CA
                   [--from t3:ENV/THREAD|github:URL|web:URL [--reply-webhook URL]]
                   [--wait [--timeout SECONDS]] [--url URL] [--token-file FILE]
 cab-assistant ask --wait --id DECISION_ID [--timeout SECONDS] [--url URL] [--token-file FILE]
+cab-assistant ask --update --id DECISION_ID QUESTION [the question's options, as above]
 ```
 
 ## Credential and address
@@ -75,8 +76,8 @@ the request.
   `--evidence '{"kind":"fact","label":"Tests","value":"412 passed","status":"ok"}'`. The three
   flags repeat and mix; items keep command-line order. Malformed JSON, a missing `=`, an empty
   side, or an item the evidence rules refuse is a usage error naming the problem and the field,
-  such as `evidence.0.url`, before any request. Evidence applies to a new question only, not
-  `--wait --id`. The assistant checks it again, and refuses a secret in it.
+  such as `evidence.0.url`, before any request. Evidence applies to a new question or an
+  [update](#updating), not `--wait --id`. The assistant checks it again, and refuses a secret in it.
 - `--deadline` is an ISO 8601 time with a UTC offset, such as `2026-12-16T17:00:00Z`.
   `--preparation-minutes` (0 to 10080, needs `--deadline`) is how long before the deadline
   you need to act.
@@ -161,6 +162,32 @@ survives a restart. Any other failure, such as a revoked credential, stops it.
 `ask --wait --id DECISION_ID` resumes waiting on a decision this credential asked, such as
 after a timeout.
 
+## Updating
+
+`ask --update --id DECISION_ID QUESTION` replaces an open decision this credential asked, when
+what it asks has changed, and prints it. Its card in Today shows the new content in place, with
+"Updated" and the time, instead of a second card. It takes `--context`, `--option`,
+`--recommended`, `--fact`, `--source`, `--evidence`, `--deadline`, `--preparation-minutes` and
+`--expires`, under the same rules as an ask.
+
+- **It replaces everything.** Send the whole question again: whatever you leave out is cleared,
+  the deadline and expiry included.
+- **It stays the same decision.** Its id, thread, subject, source and any snooze are kept, so
+  `--subject`, `--thread`, `--from` and `--reply-webhook` are usage errors, as is `--wait`.
+- **An answer to the old content is refused.** If you were answering, snoozing or dismissing it in
+  Today, the Undo window ends, nothing is sent, and the card says why. An answer typed or chosen
+  there but not sent is cleared, and the card says that too.
+- **Its source must still be allowed.** If the credential may no longer name the decision's app,
+  the update is refused with `source-not-allowed`, as [an ask](#the-source) is.
+- **It alerts again only for a new risk:** a deadline or preparation time not alerted before that
+  you would otherwise miss. No [reply](#replies) is sent.
+- **Only an open decision can be updated.** One already answered, dismissed, withdrawn or expired
+  is refused as `conflict`, with exit code 1 and what happened to it: ask a new decision instead.
+
+To undo an update, send another one with the earlier content. `--command-id` keys the request as
+it does for an ask: rerunning it with the same arguments changes nothing and prints the decision
+as it now stands, and an unclear outcome prints `retry with --command-id ID`.
+
 ## Withdrawing
 
 `ask --withdraw --id DECISION_ID [--reason TEXT] [--command-id UUID]` withdraws a decision
@@ -176,7 +203,7 @@ question, `--wait` or other question flags.
 When you answer or dismiss a decision whose ask named a T3 source, or a web source with a
 `--reply-webhook`, or it expires unanswered, cab owes the asking agent a reply. It is recorded
 in the same commit as your answer (an expiry within 30 seconds of it) and survives a restart.
-Nothing is sent when you snooze, when the agent withdraws its own ask, for a GitHub source, or
+Nothing is sent when you snooze, when the agent updates or withdraws its own ask, for a GitHub source, or
 for an ask with no source or no webhook.
 
 cab writes every reply in one fixed frame. Each value is a JSON string on its own line, so a
@@ -239,13 +266,13 @@ is true when more match than `--limit` (1 to 100, default 50). Without `--all`, 
 decisions still open (snoozed ones included) are listed. `--subject` and `--thread` keep
 only those asked with that subject or now in that thread. Decisions other credentials or cab tasks asked are
 never listed, and a `read` credential may list too. It takes no question, `--id`, `--wait`,
-`--withdraw` or other question flags, and `--all` and `--limit` need `--list`.
+`--update`, `--withdraw` or other question flags, and `--all` and `--limit` need `--list`.
 
 ## Exit codes
 
 | Code | Meaning                                                                       |
 | ---- | ----------------------------------------------------------------------------- |
-| 0    | Asked (without `--wait`), answered, withdrawn with `--withdraw`, or listed with `--list`. |
+| 0    | Asked (without `--wait`), answered, updated with `--update`, withdrawn with `--withdraw`, or listed with `--list`. |
 | 1    | Error: unreachable, refused by the assistant, or a bad reply. An ask still unrecorded when `--timeout` passes is an error too. |
 | 2    | Usage: a missing or malformed credential, or a wrong option.                  |
 | 3    | Dismissed or withdrawn.                                                       |

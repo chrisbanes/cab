@@ -207,6 +207,8 @@ export const assistantDecisionSchema = z
     /** What the agent checked before asking; empty when it gave none or the decision is withheld. */
     evidence: evidenceSchema,
     createdAt: timestamp,
+    /** When its outside asker last updated it in place; absent until it does. */
+    updatedAt: timestamp.optional(),
     disposedAt: timestamp.nullable(),
     /** When the decision's own snooze ends; null when it has none in force. */
     snoozedUntil: timestamp.nullable(),
@@ -318,6 +320,18 @@ export type AssistantOutsideDecisionCreate = z.infer<
 /** An outside ask as sent, before its source URLs are canonicalised. */
 export type AssistantOutsideDecisionCreateInput = z.input<
   typeof assistantOutsideDecisionCreateSchema
+>;
+
+/**
+ * An agent outside cab replaces the content of an open decision it asked: every field an ask
+ * takes for its question, so one left out is cleared. Its thread, subject and source never change.
+ */
+export const assistantOutsideDecisionUpdateSchema = z.union([
+  askedQuestion.extend({ commandId: uuid }).strict(),
+  askedForm.extend({ commandId: uuid }).strict(),
+]);
+export type AssistantOutsideDecisionUpdate = z.infer<
+  typeof assistantOutsideDecisionUpdateSchema
 >;
 
 /** Default and largest page of an outside agent's decision list. */

@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import {
   assistantDecisionListResponseSchema,
@@ -7,6 +11,7 @@ import {
   assistantThreadResponseSchema,
   assistantTodayResponseSchema,
 } from "../server/contracts.js";
+import { migrations, openDatabase, schemaVersion } from "../server/db.js";
 import {
   createFixture,
   type Fixture,
@@ -1323,6 +1328,379 @@ test("only the asking read-write credential withdraws; every other decision is t
     await outside.get(`${api}/decisions/${decision.id}`),
   );
   assert.equal(read.status, "open");
+});
+
+/** Posts an update of decision `id` under a fresh command id unless `body` names one. */
+const update = (
+  client: Pick<Agent, "post">,
+  id: string,
+  body: Record<string, unknown> = { question: "Changed?" },
+) =>
+  client.post(`${api}/decisions/${id}/update`, {
+    commandId: randomUUID(),
+    ...body,
+  });
+
+/** The decision's stored row, to show that a refusal wrote nothing. */
+const stored = (fixture: Fixture, id: string) => ({
+  ...fixture.db.prepare("SELECT * FROM questions WHERE id = ?").get(id),
+});
+
+test("an outside agent updates its open decision in place: one card, the same thread, and a new revision that refuses the old one's answers", async (t) => {
+  const { fixture, clock, web, operator } = await clocked(t);
+  const outside = agent(fixture, web.origin, "Build bot", "read-write", [
+    "web",
+  ]);
+  const decision = await asked(outside, {
+    question: "Ship 4.2 tonight?",
+    context: "Staging is clean.",
+    subject: "Release",
+    source: { app: "web", url: "https://example.com/release" },
+    deadline: iso(clock.now + 48 * hour),
+    preparationMinutes: 30,
+    expiresAt: iso(clock.now + 72 * hour),
+    evidence: [{ kind: "fact", label: "Tests", value: "411 passed" }],
+  });
+  assert.equal(decision.updatedAt, undefined);
+
+  clock.now += hour;
+  const commandId = randomUUID();
+  const body = {
+    commandId,
+    form: {
+      version: 1,
+      questions: [
+        {
+          id: "answer",
+          kind: "single-choice",
+          label: "Ship 4.3 tonight?",
+          description: "4.3 replaces 4.2.",
+          required: true,
+          customAllowed: false,
+          options: [
+            { id: "ship", label: "Ship 4.3", description: "Releases it now." },
+            { id: "hold", label: "Hold it", description: "Keeps 4.1 live." },
+          ],
+        },
+      ],
+    },
+    evidence: [{ kind: "fact", label: "Tests", value: "412 passed" }],
+  };
+  const response = await update(outside, decision.id, body);
+  assert.equal(response.status, 200);
+  const updated = await decisionOf(response);
+  // Every content field is replaced, so the deadline and expiry left out are cleared.
+  assert.deepEqual(updated, {
+    ...decision,
+    revision: updated.revision,
+    question: "Ship 4.3 tonight?",
+    form: updated.form,
+    evidence: body.evidence,
+    updatedAt: clock.now,
+    deadline: null,
+    preparationMinutes: 0,
+    expiresAt: null,
+  });
+  assert.deepEqual(
+    updated.form?.questions.map((q) => q.kind === "single-choice" && q.options),
+    [body.form.questions[0]!.options],
+  );
+  assert.notEqual(updated.revision, decision.revision);
+  const today = assistantTodayResponseSchema.parse(
+    await (await operator.get(`${api}/today`)).json(),
+  );
+  assert.deepEqual(today.decisions, [updated]);
+
+  // A replay changes nothing; another body, decision or kind of command under its key conflicts.
+  clock.now += hour;
+  const row = stored(fixture, decision.id);
+  const replay = await update(outside, decision.id, body);
+  assert.equal(replay.status, 200);
+  assert.deepEqual(await decisionOf(replay), updated);
+  assert.equal(
+    (await update(outside, decision.id, { commandId, question: "Other?" }))
+      .status,
+    409,
+  );
+  assert.equal(
+    (
+      await outside.post(`${api}/decisions/${decision.id}/withdraw`, {
+        commandId,
+      })
+    ).status,
+    409,
+  );
+  assert.deepEqual(stored(fixture, decision.id), row);
+
+  // What the operator saw before the update can be neither answered nor dismissed.
+  const answers = { answer: { optionIds: ["ship"], text: "" } };
+  for (const [action, extra] of [
+    ["answer", { answers }],
+    ["dismiss", {}],
+  ] as const)
+    assert.equal(
+      (
+        await operator.post(`${api}/decisions/${decision.id}/${action}`, {
+          commandId: randomUUID(),
+          expectedRevision: decision.revision,
+          ...extra,
+        })
+      ).status,
+      409,
+      action,
+    );
+  assert.deepEqual(stored(fixture, decision.id), row);
+  assert.equal(
+    (
+      await operator.post(`${api}/decisions/${decision.id}/answer`, {
+        commandId: randomUUID(),
+        expectedRevision: updated.revision,
+        answers,
+      })
+    ).status,
+    200,
+  );
+  // The update's replay still answers once the decision is settled, as it now stands.
+  assert.equal(
+    (await decisionOf(await update(outside, decision.id, body))).status,
+    "answered",
+  );
+  // The subject was kept: the next ask with it goes in the same thread.
+  assert.equal(
+    (await asked(outside, { question: "Tag it?", subject: "Release" }))
+      .threadId,
+    decision.threadId,
+  );
+});
+
+test("an update keeps the operator's snooze", async (t) => {
+  const { clock, operator, outside } = await clocked(t);
+  const decision = await asked(outside, { question: "Book the venue?" });
+  const until = clock.now + 2 * hour;
+  assert.equal(
+    (
+      await operator.post(`${api}/decisions/${decision.id}/snooze`, {
+        commandId: randomUUID(),
+        until,
+      })
+    ).status,
+    200,
+  );
+  assert.equal(
+    (await decisionOf(await update(outside, decision.id))).snoozedUntil,
+    until,
+  );
+});
+
+test("updating an answered, dismissed, withdrawn or expired decision is refused, saying why, and changes nothing", async (t) => {
+  const { fixture, clock, operator, outside } = await clocked(t);
+  const [answered, dismissed, withdrawn, expired] = await Promise.all(
+    [
+      "Approve the invoice?",
+      "Renew the domain?",
+      "Retry the job?",
+      "Book it?",
+    ].map((question) =>
+      asked(outside, { question, expiresAt: iso(clock.now + hour) }),
+    ),
+  );
+  for (const [client, id, action, body] of [
+    [
+      operator,
+      answered!.id,
+      "answer",
+      {
+        expectedRevision: answered!.revision,
+        answers: { answer: { optionIds: [], text: "Approved" } },
+      },
+    ],
+    [
+      operator,
+      dismissed!.id,
+      "dismiss",
+      { expectedRevision: dismissed!.revision },
+    ],
+    [outside, withdrawn!.id, "withdraw", {}],
+  ] as const)
+    assert.equal(
+      (
+        await client.post(`${api}/decisions/${id}/${action}`, {
+          commandId: randomUUID(),
+          ...body,
+        })
+      ).status,
+      200,
+    );
+  clock.now += hour;
+  for (const [decision, why] of [
+    [answered!, "was answered"],
+    [dismissed!, "was dismissed"],
+    [withdrawn!, "was withdrawn"],
+    [expired!, "has expired"],
+  ] as const) {
+    const row = stored(fixture, decision.id);
+    assert.deepEqual(await errorOf(await update(outside, decision.id)), {
+      status: 409,
+      body: {
+        error: {
+          code: "conflict",
+          message: `This decision ${why}, so it can't be updated. Ask a new decision instead.`,
+        },
+      },
+    });
+    assert.deepEqual(stored(fixture, decision.id), row);
+  }
+});
+
+test("an update follows the ask's rules, takes no thread, subject or source, and a refused one changes nothing", async (t) => {
+  const { fixture, clock, outside } = await clocked(t);
+  await fixture.secret("hunter2-private");
+  const decision = await asked(outside, { question: "Rotate the key?" });
+  const row = stored(fixture, decision.id);
+  for (const body of [
+    {},
+    { question: "Two\nlines?" },
+    { question: "x".repeat(121) },
+    { question: "Rotate it?", preparationMinutes: 5 },
+    { question: "Rotate it?", expiresAt: iso(clock.now) },
+    {
+      question: "Rotate it?",
+      deadline: iso(clock.now + 2 * hour),
+      expiresAt: iso(clock.now + hour),
+    },
+    { question: "Rotate hunter2-private?" },
+    {
+      question: "Rotate it?",
+      evidence: [{ kind: "fact", label: "Key", value: "hunter2-private" }],
+    },
+    { question: "Rotate it?", subject: "Keys" },
+    { question: "Rotate it?", threadId: decision.threadId },
+    {
+      question: "Rotate it?",
+      source: { app: "web", url: "https://example.com" },
+    },
+  ])
+    assert.equal(
+      (await update(outside, decision.id, body)).status,
+      400,
+      JSON.stringify(body),
+    );
+  assert.deepEqual(stored(fixture, decision.id), row);
+
+  // A form over the 64 KiB other commands may take is accepted, as the ask accepts it.
+  const form = {
+    version: 1,
+    questions: Array.from({ length: 10 }, (_, n) => ({
+      id: `q${n}`,
+      kind: "free-text",
+      label: `Question ${n}?`,
+      required: false,
+      description: "x".repeat(9_000),
+    })),
+  };
+  assert.ok(JSON.stringify(form).length > 64 * 1024);
+  await asked(outside, { form });
+  assert.equal((await update(outside, decision.id, { form })).status, 200);
+});
+
+test("an update is refused once its credential may no longer name the decision's source app, and changes nothing", async (t) => {
+  const { fixture, web } = await started(t);
+  const bot = agent(fixture, web.origin, "Bot", "read-write", ["github"]);
+  const decision = await asked(bot, {
+    question: "Approve the PR?",
+    source: { app: "github", url: "https://github.com/o/r/pull/1" },
+  });
+  const row = stored(fixture, decision.id);
+  fixture.service.credentials.setApps(bot.id, ["web"]);
+  assert.deepEqual(await errorOf(await update(bot, decision.id)), {
+    status: 403,
+    body: {
+      error: {
+        code: "source-not-allowed",
+        message:
+          "This credential may not name github as a source. Let it name github in cab's Settings › Connected agents.",
+      },
+    },
+  });
+  assert.deepEqual(stored(fixture, decision.id), row);
+  fixture.service.credentials.setApps(bot.id, ["github"]);
+  assert.equal((await update(bot, decision.id)).status, 200);
+});
+
+test("only the asking read-write credential updates, checked as it writes; every other decision is the same not-found", async (t) => {
+  const { fixture, web, operator, outside } = await started(t);
+  const decision = await asked(outside, { question: "Rotate the key?" });
+  const row = stored(fixture, decision.id);
+  await operator.post(`${api}/threads`, {
+    commandId: randomUUID(),
+    text: "Plan the trip",
+  });
+  await until(() => fixture.runtime.turns === 1);
+  assert.equal(
+    fixture.runtime.ask(1, { question: "Which train should I take?" }).success,
+    true,
+  );
+  const cabDecision = fixture.db
+    .prepare("SELECT id FROM questions WHERE id != ?")
+    .get(decision.id)!.id as string;
+  const notFound = {
+    status: 404,
+    body: { error: { code: "not-found", message: "Not found." } },
+  };
+  const other = agent(fixture, web.origin, "Other bot");
+  for (const [client, id] of [
+    [other, decision.id],
+    [outside, randomUUID()],
+    [outside, cabDecision],
+  ] as const)
+    assert.deepEqual(await errorOf(await update(client, id)), notFound);
+  const reader = agent(fixture, web.origin, "Reader", "read");
+  assert.equal((await update(reader, decision.id)).status, 403);
+  assert.equal((await update(operator, decision.id)).status, 403);
+
+  // Revoked between the request's check and its write: nothing is written.
+  const assistant = fixture.service.assistant;
+  const apply = assistant.updateFromOutside.bind(assistant);
+  assistant.updateFromOutside = (id, credentialId, input, access, authorized) =>
+    apply(id, credentialId, input, access, () => {
+      fixture.service.credentials.revoke(outside.id);
+      authorized();
+    });
+  assert.equal((await update(outside, decision.id)).status, 401);
+  assert.deepEqual(stored(fixture, decision.id), row);
+});
+
+test("a decision asked before updates existed survives the migration, never updated", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "cab-assistant-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, "assistant.sqlite");
+  const before = migrations.findIndex((m) =>
+    m.includes("ALTER TABLE questions ADD COLUMN updatedAt"),
+  );
+  const old = new DatabaseSync(file);
+  for (const migration of migrations.slice(0, before)) old.exec(migration);
+  old.exec(`INSERT INTO threads (id, title, createdAt) VALUES ('th', 'Release', 1);
+    INSERT INTO tasks (id, threadId, title, state, createdAt) VALUES ('ta', 'th', 'Release', 'open', 1);
+    INSERT INTO runs (id, taskId, state, prompt, createdAt) VALUES ('r', 'ta', 'done', '', 1);
+    INSERT INTO questions (id, taskId, runId, kind, prompt, status, revision, createdAt, deadline)
+      VALUES ('q', 'ta', 'r', 'plain', 'Ship it?', 'open', 3, 1, 5);
+    PRAGMA user_version = ${before};`);
+  const read = "SELECT * FROM questions";
+  const row = { ...old.prepare(read).get() };
+  old.close();
+  const db = openDatabase(file);
+  t.after(() => db.close());
+  assert.equal(
+    db.prepare("PRAGMA user_version").get()!.user_version,
+    schemaVersion,
+  );
+  assert.deepEqual(
+    db
+      .prepare(read)
+      .all()
+      .map((r) => ({ ...r })),
+    [{ ...row, updatedAt: null }],
+  );
 });
 
 async function listed(client: Agent, query = "") {

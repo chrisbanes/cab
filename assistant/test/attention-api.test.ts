@@ -1500,3 +1500,54 @@ test("only a Time-Sensitive credential's at-risk asks alert; switching one back 
   await s.evaluate();
   assert.deepEqual(s.alerted(), [urgent.decisionId, summary.decisionId]);
 });
+
+test("an update alerts once for each new risk, and never for an unchanged one", async (t) => {
+  const s = await setup(t);
+  await s.subscribe();
+  const { credential } = s.f.service.credentials.issue({
+    name: "Build bot",
+    scope: "read-write",
+  });
+  const { assistant } = s.f.service,
+    access = s.f.service.access();
+  const { response } = await assistant.askFromOutside(
+    credential.id,
+    {
+      commandId: randomUUID(),
+      question: "Ship it?",
+      deadline: iso(start + 10 * hour),
+    },
+    access,
+    () => {},
+  );
+  const { id } = response.decision;
+  /** Updates the decision, then waits for the evaluation the update itself asked for. */
+  const update = async (question: string, deadline?: string) => {
+    await assistant.updateFromOutside(
+      id,
+      credential.id,
+      { commandId: randomUUID(), question, ...(deadline ? { deadline } : {}) },
+      access,
+      () => {},
+    );
+    await s.evaluate();
+  };
+  await s.evaluate();
+  // Not at risk yet, and still not: its next check comes first.
+  await update("Ship 4.3?", iso(start + 9 * hour));
+  assert.deepEqual(s.alerted(), []);
+  await update("Ship 4.3?", iso(start + hour));
+  assert.deepEqual(s.alerted(), [id]);
+  // New words, same deadline: the same risk.
+  await update("Ship 4.3 to everyone?", iso(start + hour));
+  await s.evaluate();
+  assert.deepEqual(s.alerted(), [id]);
+  // Still at risk, but its deadline moved: a new risk, alerted once.
+  await update("Ship 4.3 to everyone?", iso(start + hour / 2));
+  await s.evaluate();
+  assert.deepEqual(s.alerted(), [id, id]);
+  // Its deadline is gone, and so is its risk.
+  await update("Ship 4.4?");
+  assert.deepEqual(s.alerted(), [id, id]);
+  assert.equal((await s.today()).decisions[0]?.atRisk, false);
+});

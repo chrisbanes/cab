@@ -96,6 +96,7 @@ test("mcp lists its tools", async (t) => {
     "cab_ask",
     "cab_list_open",
     "cab_next_check_in",
+    "cab_update",
     "cab_wait",
     "cab_withdraw",
   ]);
@@ -399,6 +400,39 @@ test("cab_ask takes an expiry and cab_withdraw takes the decision back, which ca
   const unknown = await call("cab_withdraw", { decisionId: decision.taskId });
   assert.equal(unknown.isError, true);
   assert.match(unknown.text, /not-found/);
+});
+
+test("cab_update replaces an open decision in place, and is refused once it is settled", async (t) => {
+  const { connect } = await started(t);
+  const { call } = await connect();
+  const decision = resultOf(
+    (await call("cab_ask", { question: "Ship 4.2?" })).text,
+  ).decision!;
+  const updated = await call("cab_update", {
+    decisionId: decision.id,
+    question: "Ship 4.3?",
+    options: [
+      { label: "Ship", effect: "Releases 4.3 now" },
+      { label: "Hold", effect: "Keeps 4.1 live" },
+    ],
+    evidence: [{ kind: "fact", label: "Tests", value: "412 passed" }],
+  });
+  assert.equal(updated.isError, false, updated.text);
+  const listed = JSON.parse((await call("cab_list_open", {})).text) as {
+    decisions: AssistantDecision[];
+  };
+  assert.deepEqual(listed.decisions, [resultOf(updated.text).decision]);
+  assert.deepEqual(
+    [listed.decisions[0]?.id, listed.decisions[0]?.question],
+    [decision.id, "Ship 4.3?"],
+  );
+  await call("cab_withdraw", { decisionId: decision.id });
+  const settled = await call("cab_update", {
+    decisionId: decision.id,
+    question: "Ship 4.4?",
+  });
+  assert.equal(settled.isError, true);
+  assert.match(settled.text, /was withdrawn.*Ask a new decision instead/);
 });
 
 test("cab_list_open lists this credential's open decisions, or all of them with includeSettled", async (t) => {

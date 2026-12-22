@@ -242,7 +242,10 @@ fixed application dimensions.
   notice takes the place of the row's buttons at the same height, the card's other controls
   are disabled and focus stays on it; Enter or a digit again does nothing, and Undo
   (reachable by Tab) or Escape cancels, returns focus to the card and leaves the chosen
-  option selected. Leaving the page, the card remounting or a new revision sends nothing.
+  option selected. Leaving the page, the card remounting or a new revision sends nothing. When a
+  new revision ends the window, or clears an answer typed or chosen but not sent, a neutral
+  alert on the card says that the decision was updated and nothing was sent, until the next
+  choice.
   On the Today card, Enter on a collapsed card
   answers with its recommended option, as on an expanded one; a decision that needs input
   opens instead.
@@ -275,7 +278,7 @@ fixed application dimensions.
   thread's title in semibold, a muted decision count and an Open thread link), set off by a
   2px line at the inline start. A thread with one decision shows its card alone. A group
   that drops to one decision unwraps without moving focus or remounting the card.
-- **Today cards:** not yet built: the "Updated" time (#2230). Snoozed cards and replies not delivered sit in their own
+- **Today cards:** snoozed cards and replies not delivered sit in their own
   sections under the Decisions list. Each Today decision is one card,
   at most 352px wide (`--today-card-width`) and narrower when less space is available, on
   the phone, in a menu-bar popover and in Today on desktop, which shows a single column of

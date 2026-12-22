@@ -365,6 +365,8 @@ export const migrations: readonly string[] = [
     CHECK ((status = 'failed') = (failedAt IS NOT NULL AND failure IS NOT NULL))
   );
   CREATE INDEX replies_due ON replies(nextAttemptAt) WHERE status = 'pending';`,
+  // When its outside asker last replaced the question in place; null until it does.
+  `ALTER TABLE questions ADD COLUMN updatedAt INTEGER;`,
 ];
 
 /** The newest schema this build writes. */

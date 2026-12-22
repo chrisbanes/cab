@@ -6,6 +6,7 @@ import {
   type AssistantDecision,
   type AssistantDecisionListResponse,
   type AssistantOutsideDecisionCreate,
+  type AssistantOutsideDecisionUpdate,
   apiErrorSchema,
   assistantApiPrefix,
   assistantDecisionListResponseSchema,
@@ -186,6 +187,25 @@ export async function withdrawDecision(
         commandId: withdraw.commandId,
         ...(withdraw.reason === undefined ? {} : { reason: withdraw.reason }),
       },
+    ),
+  );
+}
+
+/**
+ * Replaces the content of an open decision this credential asked, in place. A settled one is
+ * refused; a replay under the same `commandId` returns it as it now stands.
+ */
+export async function updateDecision(
+  connection: OutsideConnection,
+  id: string,
+  update: AssistantOutsideDecisionUpdate,
+): Promise<AssistantDecision> {
+  return decisionOf(
+    request(
+      connection,
+      `/decisions/${encodeURIComponent(id)}/update`,
+      assistantDecisionResponseSchema,
+      update,
     ),
   );
 }

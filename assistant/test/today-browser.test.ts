@@ -2169,6 +2169,109 @@ test("an update during a dismissal's Undo window ends it and sends nothing", asy
   assert.equal(dismissedAt(f, train), null);
 });
 
+test("an outside agent's update changes its open card in place, and ends the Undo window running on it or clears its unsent answer, saying why", async (t, browser) => {
+  const { f, page } = await signedInPage(t, browser);
+  const { credential } = f.service.credentials.issue({
+    name: "Fantasy football league captain bot",
+    scope: "read-write",
+  });
+  const { assistant } = f.service;
+  const { response } = await assistant.askFromOutside(
+    credential.id,
+    { commandId: randomUUID(), question: "Ship 4.2?", context: "Tests pass." },
+    f.service.access(),
+    () => {},
+  );
+  const { id } = response.decision;
+  const posted: string[] = [];
+  page.on("request", (r) => {
+    if (r.method() === "POST" && r.url().includes(`/decisions/${id}/`))
+      posted.push(r.url());
+  });
+  await todayWithPollsHeld(page);
+  const card = page.locator(`#decision-${id}`);
+  await openCard(card);
+
+  // Half a poll on, so the poll within the window brings the update.
+  await page.clock.runFor(2500);
+  await card.getByRole("button", { name: "Dismiss" }).click();
+  const undoing = card.getByText("Dismissing…");
+  await undoing.waitFor();
+  await assistant.updateFromOutside(
+    id,
+    credential.id,
+    {
+      commandId: randomUUID(),
+      question: "Ship 4.3?",
+      context: "4.3 replaces 4.2.",
+      deadline: new Date(Date.now() + 60 * 60_000).toISOString(),
+    },
+    f.service.access(),
+    () => {},
+  );
+  await page.clock.runFor(2500);
+  await card
+    .getByRole("alert")
+    .getByText(
+      "This decision was updated, so your choice was cancelled and nothing was sent.",
+    )
+    .waitFor();
+  await undoing.waitFor({ state: "detached" });
+  // The same one card, still open, with the new content and when it changed.
+  assert.equal(await page.locator(".decision-list .decision").count(), 1);
+  const title = card.getByRole("heading").getByRole("button");
+  assert.equal(await title.innerText(), "Ship 4.3?");
+  assert.equal(await title.getAttribute("aria-expanded"), "true");
+  await card.getByText("4.3 replaces 4.2.").waitFor();
+  const frame = card.locator(".decision-frame");
+  await frame.getByText(/^Updated /).waitFor();
+  // Even an update from another day fits a phone's card beside the At risk chip.
+  const time = frame.locator("time");
+  const today = await time.innerText();
+  f.db
+    .prepare("UPDATE questions SET updatedAt = ? WHERE id = ?")
+    .run(Date.now() - 3 * 24 * 60 * 60_000, id);
+  await page.clock.runFor(5000);
+  await until(async () => (await time.innerText()) !== today);
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 800 });
+    const [chip, edge] = await Promise.all([
+      frame.locator(".decision-chip").boundingBox(),
+      card.boundingBox(),
+    ]);
+    assert.ok(chip && edge && chip.x + chip.width <= edge.x + edge.width);
+  }
+
+  // Past where the window would have ended: nothing was sent.
+  await page.clock.runFor(5000);
+  assert.deepEqual(posted, []);
+  assert.equal(recorded(f, id).status, "open");
+  assert.equal(dismissedAt(f, id), null);
+  // A new choice starts a new window, without the old reason.
+  await card.getByRole("button", { name: "Dismiss" }).click();
+  await undoing.waitFor();
+  assert.equal(await card.getByRole("alert").count(), 0);
+  await card.getByRole("button", { name: "Undo" }).click();
+
+  // An answer typed but not sent goes with the content it answered, and the card says so.
+  const field = card.locator(".decision-form textarea");
+  await field.fill("After the freeze");
+  await assistant.updateFromOutside(
+    id,
+    credential.id,
+    { commandId: randomUUID(), question: "Ship 4.4?" },
+    f.service.access(),
+    () => {},
+  );
+  await page.clock.runFor(5000);
+  await card
+    .getByRole("alert")
+    .getByText("This decision was updated, so what you entered was cleared")
+    .waitFor();
+  assert.equal(await field.inputValue(), "");
+  assert.deepEqual(posted, []);
+});
+
 test("Retry dismiss after an unconfirmed dismissal resends the same command at once, with no new Undo window", async (t, browser) => {
   const { f, page } = await signedInPage(t, browser);
   const [, train] = await askedThree(f, page);

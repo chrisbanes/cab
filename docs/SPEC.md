@@ -3698,6 +3698,13 @@ shown on one line with the full text in the request pane. Background in a cab fo
 question's description or a plain question's context sits behind a collapsed Details
 disclosure; a native question's text and option descriptions stay visible.
 
+An agent cab does not run asks through `cab-assistant` with a bearer credential
+([ADR-1044](adr/1044-outside-decisions.md)). While its decision is open, only that credential
+can update it, by the decision's id: the new content replaces the old in place, on the same card
+and thread, and an answer to the old content is refused. An update alerts again only for a new
+risk and sends no reply. A settled or expired decision cannot be updated; the agent asks a new
+one. The rules are in [assistant API v1](design/assistant-api.md#outside-decisions).
+
 Support a single question or a related set, free-text answers, single-choice and
 multiple-choice answers. Preserve question text, option labels and descriptions,
 selection constraints, and an explicit recommended option when supplied. Allow

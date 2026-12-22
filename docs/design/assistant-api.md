@@ -48,6 +48,7 @@ and `/api/logout`.
 | `POST /decisions` | `{commandId, question, context?}` or `{commandId, form}`, with `evidence?`, `deadline?`, `preparationMinutes?`, `expiresAt?`, `threadId?`, `subject?`, `source?`; bearer only | `201` with the outside decision; `200` with it on the same credential's replay |
 | `GET /decisions` | `status?`, `subject?`, `threadId?`, `limit?`; bearer only | `200` with `{apiVersion: 1, decisions, hasMore}`: the credential's own outside decisions, newest first |
 | `GET /decisions/{decisionId}` | no query; bearer only | `200` with the decision, for the credential that asked it |
+| `POST /decisions/{decisionId}/update` | `{commandId, question, context?}` or `{commandId, form}`, with `evidence?`, `deadline?`, `preparationMinutes?`, `expiresAt?`; bearer only | `200` with the decision, updated in place; `409 conflict` once it is settled |
 | `POST /decisions/{decisionId}/withdraw` | `{commandId, reason?}`; bearer only | `200` with the decision, withdrawn or as it already stood |
 | `POST /threads/{threadId}/archive` | `{commandId}` | `200` with the thread |
 | `POST /threads/{threadId}/restore` | `{commandId}` | `200` with the thread |
@@ -144,7 +145,7 @@ others alone.
 ```ts
 decision = {
   id, threadId, taskId,
-  revision,                           // opaque; compare for equality. Changes when the decision is answered, dismissed or withdrawn
+  revision,                           // opaque; compare for equality. Changes when the decision is updated, answered, dismissed or withdrawn
   status: "open" | "answered" | "dismissed" | "withdrawn",
   kind: "plain" | "form" | "native",
   question,                           // the question as shown
@@ -152,6 +153,7 @@ decision = {
   answers,                            // the recorded answer, or null
   evidence,                           // what the agent checked, see Evidence; [] when none or withheld
   createdAt, disposedAt,              // disposedAt: when it was answered, dismissed or withdrawn (its expiresAt when it expired), when known
+  updatedAt?,                         // when its outside asker last updated it in place; absent until it does
   snoozedUntil,                       // when its own snooze ends, or null when none is in force
   deadline, preparationMinutes,       // when it must be settled by (or null), and how long before it the operator needs
   atRisk,                             // open, with a deadline the operator would miss before next seeing it
@@ -347,6 +349,22 @@ Decisions are newest first by `createdAt`, the later-asked first within the same
 `hasMore` is `true` when more decisions match than `limit`. An unknown, repeated or malformed
 parameter is `400 invalid-input`. Decisions cab tasks or other credentials asked are never listed.
 
+`POST /decisions/{decisionId}/update` replaces the content of one it asked, with `read-write`
+scope, matched by the decision's id alone. The body is strict: `POST /decisions`' fields without
+`threadId`, `subject` and `source`, under the same limits, headline rules, expiry rules and secret
+refusal. It replaces every content field, so an omitted `deadline`, `preparationMinutes`,
+`expiresAt`, `context` or `evidence` is cleared. The decision keeps its id, thread, subject,
+source, `createdAt` and snooze, and takes `updatedAt` now and a new `revision`, so an answer or
+dismissal sent at an earlier `expectedRevision` is `409 conflict`. It answers `200` with
+`{apiVersion: 1, decision}` and owes no reply. Attention is evaluated at once under the usual
+rule: a deadline and preparation time already alerted for this decision never alert again. A
+decision already answered, dismissed, withdrawn or expired is `409 conflict`, its message naming
+which, and is unchanged: the agent asks a new one. One whose kept `source` names an app the
+credential no longer lists is `403 source-not-allowed`, as an ask is, and is unchanged. Another update is the way back from an update.
+Any decision the credential did not ask is the same `404 not-found` as a read, checked again,
+with the credential, inside the write transaction. `commandId` keys the request as it does for a
+withdrawal: a replay answers with the decision as it now stands.
+
 `POST /decisions/{decisionId}/withdraw` withdraws one it asked, with `read-write` scope. The
 body is strict: `{commandId, reason?}`, `reason` one line of 1 to 200 characters once trimmed,
 shown to the operator as the decision's `withdrawReason`. An open decision becomes
@@ -370,7 +388,7 @@ to it.
 
 Answering or dismissing an outside decision whose `source` is `t3`, or `web` with a
 `replyWebhook`, records the reply its asker is owed in the same transaction; one that expires
-unsettled is recorded within 30 seconds. A snooze, a withdrawal, a `github` source or no
+unsettled is recorded within 30 seconds. A snooze, an update, a withdrawal, a `github` source or no
 webhook records none. Reads show it as `reply: {status, failure, text}`: `status` is
 `pending` while cab retries it, `delivered`, or `failed`, with `failure` cab's short reason
 (never the provider's text) and `text` the reply as cab would send it, redacted at read time
@@ -1618,11 +1636,11 @@ Errors use the body `{error: {code, message, fieldPaths?}}`.
 | 403 | `forbidden` | A wrong `Origin` or CSRF token |
 | 403 | `forbidden` | Answering a decision whose question cannot be shown safely; choosing a next step whose label or prompt cannot be shown safely |
 | 403 | `insufficient-scope` | A `read` credential sending any `POST` |
-| 403 | `source-not-allowed` | An outside decision whose `source` names an app its credential does not list; the message names the app and where to allow it |
+| 403 | `source-not-allowed` | Asking or updating an outside decision whose `source` names an app its credential does not list; the message names the app and where to allow it |
 | 403 | `forbidden` | A bearer credential on a push or Settings route; a browser session on `POST /decisions` or `GET /decisions/{decisionId}` |
 | 404 | `not-found` | An unknown thread, decision, watch, occurrence, link or credential, a next step not in the thread it is chosen in, a task not in the thread it is moved from, or a context link or watch to an unknown thread; a watch thread-link command naming no kept link of its home thread |
 | 405 | `method-not-allowed` | Another method on a known path |
-| 409 | `conflict` | A `commandId` reused with a different request; a decision that changed since `expectedRevision` or is no longer open; a `request` link with no open task, or meant for a task it would no longer bind to; snoozing a decision that is not open; a 21st active push subscription, or any subscribe while `attention.vapidSubject` is unset; a watch edit or removal at a stale `revision` or on a removed watch; cancelling an occurrence no longer pending; linking a removed watch, or revoking or restoring a thread link for one; revoking for a watch a kept link the thread already revoked; choosing a next step that is no longer live; moving a task at a stale `revision`, with a run queued or running, or that is a watch occurrence's or an outside task; an outside decision's `commandId` already used by another credential; setting the apps of a revoked or expired credential |
+| 409 | `conflict` | A `commandId` reused with a different request; a decision that changed since `expectedRevision` or is no longer open; a `request` link with no open task, or meant for a task it would no longer bind to; snoozing a decision that is not open; a 21st active push subscription, or any subscribe while `attention.vapidSubject` is unset; a watch edit or removal at a stale `revision` or on a removed watch; cancelling an occurrence no longer pending; linking a removed watch, or revoking or restoring a thread link for one; revoking for a watch a kept link the thread already revoked; choosing a next step that is no longer live; moving a task at a stale `revision`, with a run queued or running, or that is a watch occurrence's or an outside task; an outside decision's `commandId` already used by another credential; updating an outside decision that is no longer open; setting the apps of a revoked or expired credential |
 | 409 | `config-invalid` | A Settings check-in read or write while `config.json` is unreadable or invalid |
 | 413 | `body-too-large` | A body over 64 KiB; for `POST /decisions/{decisionId}/answer`, over the structured-answer allowance (256 KiB of answers plus the command fields); for `POST /decisions`, over 320 KiB (the 256 KiB question payload plus 64 KiB); for `POST /watch-files/preview` and `POST /watch-files/import`, over 6 × 64 KiB plus 64 KiB, so a 64 KiB file fits with every character JSON-escaped (a file over 64 KiB is refused by the parser, naming the limit) |
 | 415 | `unsupported-media` | A body that is not JSON |

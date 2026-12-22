@@ -18,6 +18,7 @@ import {
   sourceLink,
   settledElsewhereNote,
   snoozeChoices,
+  undoCancelledNote,
   evidenceStatusLabels,
   groupDecisions,
   keyedOptions,
@@ -415,6 +416,24 @@ test("a card's frame names its asker, links to the source it opens, or says no l
     note: null,
     asked: "09:05",
   });
+});
+
+test("an updated decision's frame says so with the update's time, and a cancelled Undo window says why", () => {
+  const now = new Date(2026, 11, 15, 10, 0).getTime();
+  const createdAt = new Date(2026, 11, 14, 9, 5).getTime();
+  const updatedAt = new Date(2026, 11, 15, 9, 40).getTime();
+  assert.equal(
+    cardFrame({ createdAt, updatedAt }, false, now, "en-GB").asked,
+    "Updated 09:40",
+  );
+  assert.equal(
+    undoCancelledNote("open"),
+    "This decision was updated, so your choice was cancelled and nothing was sent. Check it and choose again.",
+  );
+  assert.equal(
+    undoCancelledNote("answered"),
+    "This decision is no longer open, so your choice was cancelled and nothing was sent.",
+  );
 });
 
 test("a card's context line is a lone question's description, never a repeat of its title", () => {

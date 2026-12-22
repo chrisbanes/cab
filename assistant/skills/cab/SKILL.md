@@ -1,6 +1,6 @@
 ---
 name: cab
-description: Ask the operator a decision through cab (the cab_ask tool) when you cannot go on without them. Use before calling cab_ask, cab_wait, cab_withdraw or cab_list_open.
+description: Ask the operator a decision through cab (the cab_ask tool) when you cannot go on without them. Use before calling cab_ask, cab_wait, cab_update, cab_withdraw or cab_list_open.
 ---
 
 # Asking through cab
@@ -16,7 +16,9 @@ or a deadline will pass. Otherwise decide yourself, say what you decided, and go
 ask to confirm something you can check, to report progress, or to say you are done.
 
 Before asking again about the same work, call `cab_list_open`: a decision you asked earlier
-may still be open. Withdraw one that no longer matters with `cab_withdraw`.
+may still be open. If what it asks has changed, call `cab_update` with its id and the whole
+question again, rather than asking a second time: anything you leave out is cleared. A settled
+one cannot be updated; ask a new one. Withdraw one that no longer matters with `cab_withdraw`.
 
 ## How to ask
 
