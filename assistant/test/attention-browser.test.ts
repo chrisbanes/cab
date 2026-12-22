@@ -148,6 +148,12 @@ test("a decision is snoozed and woken in Today, and its thread's snooze hides it
     .click();
   await decisions(page).first().waitFor();
 
+  // Open in thread is in the opened card.
+  await decisions(page)
+    .first()
+    .getByRole("heading")
+    .getByRole("button")
+    .click();
   await decisions(page)
     .first()
     .getByRole("link", { name: "Open in thread" })
@@ -501,6 +507,7 @@ test("while a decision's snooze is in flight it can't be answered or dismissed, 
   const { decisionId } = await askedOnce(f);
   await page.reload();
   const card = page.locator(`#decision-${decisionId}`);
+  await card.getByRole("heading").getByRole("button").click();
   await card.getByRole("textbox").fill("The 9:15");
   const answers: unknown[] = [];
   await page.route(/\/decisions\/[^/]+\/(answer|dismiss)$/, (route) => {

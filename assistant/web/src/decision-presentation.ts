@@ -164,6 +164,57 @@ export function sourceLink(
 }
 
 /**
+ * The frame row of a Today card: who asked (the credential, or cab for its own), the avatar's
+ * initials and hue (0 to 8, from the name), the link to the source, or
+ * "no link here" when an outside decision has nothing to open on this device, and when it was
+ * asked, as `closureNote` words times.
+ */
+export function cardFrame(
+  decision: Pick<AssistantDecision, "outside" | "source" | "createdAt">,
+  ios: boolean,
+  now: number,
+  locales?: Intl.LocalesArgument,
+): {
+  name: string;
+  initials: string;
+  hue: number;
+  link: { href: string; newTab: boolean } | null;
+  note: string | null;
+  asked: string;
+} {
+  const name = decision.outside?.name ?? "cab";
+  const source = sourceLink(decision, ios);
+  const words = name.match(/[\p{L}\p{N}]+/gu) ?? [name];
+  const initials = (
+    words.length > 1
+      ? [...words[0]!][0]! + [...words[1]!][0]!
+      : [...words[0]!].slice(0, 2).join("")
+  ).toUpperCase();
+  return {
+    name,
+    initials,
+    hue: [...name].reduce((sum, c) => sum + c.codePointAt(0)!, 0) % 9,
+    link: source?.href ? { href: source.href, newTab: source.newTab } : null,
+    note: decision.outside && !source?.href ? "no link here" : null,
+    asked: shortTime(decision.createdAt, now, locales),
+  };
+}
+
+/**
+ * The one context line a Today card shows under its title: a lone question's description,
+ * unless it only repeats the title; null for none.
+ */
+export function contextLine(
+  decision: Pick<AssistantDecision, "question" | "form">,
+): string | null {
+  const [question, ...others] = decision.form?.questions ?? [];
+  const description = question?.description;
+  return !others.length && description && description !== decision.question
+    ? description
+    : null;
+}
+
+/**
  * What a finding's decision says about the decision it replaces: the earlier answer with the day
  * it was recorded, when that answer can be shown; otherwise only that it replaces one. Null when
  * it replaces none. `format` renders a day.

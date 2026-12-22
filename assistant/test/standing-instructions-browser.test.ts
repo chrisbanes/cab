@@ -24,6 +24,7 @@ test("a standing instruction given in Today is listed in Automations, where with
     .waitFor();
   await card.getByText(text, { exact: true }).waitFor();
   assert.equal(await card.locator("b").count(), 0);
+  await card.getByRole("heading").getByRole("button").click();
   await card.getByLabel("Give it", { exact: true }).check();
   await card.getByRole("button", { name: "Answer" }).click();
   await page.getByText("Answer recorded. No decisions left.").waitFor();

@@ -47,6 +47,7 @@ test("without the change stream, Today still shows a change at the next poll and
   const first = await askFromOutside(f, "Which train?");
   await frozenToday(page, web.origin);
   const card = page.locator(`#decision-${first}`);
+  await card.getByRole("heading").getByRole("button").click();
   await card.getByLabel("Answer").fill("The 9:15");
 
   const second = await askFromOutside(f, "Which hotel?");

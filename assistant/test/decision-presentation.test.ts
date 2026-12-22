@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AssistantDecision } from "../server/contracts.js";
 import {
+  cardFrame,
   closureNote,
+  contextLine,
   collapsedFacts,
   decisionChip,
   decisionCount,
@@ -350,6 +352,76 @@ test("a source opens by its app link off iOS and its web address on iOS, or says
         ?.newTab,
       true,
     );
+});
+
+test("a card's frame names its asker, links to the source it opens, or says no link reaches it", () => {
+  // Local times, as the frame shows them.
+  const now = new Date(2026, 11, 15, 10, 0).getTime();
+  const createdAt = new Date(2026, 11, 15, 9, 5).getTime();
+  const outside = {
+    outside: { credentialId: "c", name: "release-bot" },
+    createdAt,
+  };
+  const linked = cardFrame(
+    {
+      ...outside,
+      source: {
+        app: "github",
+        links: { app: null, web: "https://github.com/o/r/pull/1" },
+      },
+    },
+    false,
+    now,
+    "en-GB",
+  );
+  assert.deepEqual(linked, {
+    name: "release-bot",
+    initials: "RB",
+    hue: linked.hue,
+    link: {
+      href: "https://github.com/o/r/pull/1",
+      newTab: true,
+    },
+    note: null,
+    asked: "09:05",
+  });
+  assert.ok(Number.isInteger(linked.hue) && linked.hue >= 0 && linked.hue < 9);
+  // The same name always takes the same hue.
+  assert.equal(cardFrame(outside, false, now).hue, linked.hue);
+  for (const source of [
+    undefined,
+    { app: "t3", links: { app: null, web: null } } as const,
+  ]) {
+    const plain = cardFrame({ ...outside, source }, false, now, "en-GB");
+    assert.equal(plain.link, null);
+    assert.equal(plain.note, "no link here");
+  }
+  assert.deepEqual(cardFrame({ createdAt }, false, now, "en-GB"), {
+    name: "cab",
+    initials: "CA",
+    hue: cardFrame({ createdAt }, true, now).hue,
+    link: null,
+    note: null,
+    asked: "09:05",
+  });
+});
+
+test("a card's context line is a lone question's description, never a repeat of its title", () => {
+  const form = (description?: string, more = false): QuestionForm => ({
+    version: 1,
+    questions: [
+      { ...choiceForm.questions[0]!, description },
+      ...(more ? choiceForm.questions : []),
+    ],
+  });
+  assert.equal(
+    contextLine({ question: "Pick", form: form("Both have rooms.") }),
+    "Both have rooms.",
+  );
+  assert.equal(contextLine({ question: "Pick", form: form("Pick") }), null);
+  assert.equal(contextLine({ question: "Pick", form: form() }), null);
+  assert.equal(contextLine({ question: "Pick", form: form("x", true) }), null);
+  assert.equal(contextLine({ question: null, form: null }), null);
 });
 
 test("only a lone single-choice question with one recommended option has a recommended answer", () => {
