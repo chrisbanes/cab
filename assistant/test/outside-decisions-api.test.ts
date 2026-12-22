@@ -2141,9 +2141,8 @@ test("a Notice expires 24 hours after it is posted, or when it says, at most 7 d
 
 test("only the credential that posted a Notice reads, lists, updates or withdraws it", async (t) => {
   const { fixture, web, operator, outside } = await started(t);
-  const notice = await decisionOf(
-    await post(outside, { notice: "Backup finished" }),
-  );
+  const body = { commandId: randomUUID(), notice: "Backup finished" };
+  const notice = await decisionOf(await post(outside, body));
   const other = agent(fixture, web.origin, "Other bot");
   const path = `${api}/decisions/${notice.id}`;
   const listed = async (client: Agent, query = "") =>
@@ -2159,6 +2158,14 @@ test("only the credential that posted a Notice reads, lists, updates or withdraw
     await other.post(`${path}/withdraw`, { commandId: randomUUID() }),
   ])
     assert.equal(refused.status, 404);
+  // A replay under another credential learns only that the key is taken, and posts nothing.
+  const replayed = await errorOf(await post(other, body));
+  assert.equal(replayed.status, 409);
+  assert.deepEqual(
+    replayed,
+    await errorOf(await post(outside, { ...body, notice: "Changed" })),
+  );
+  assert.deepEqual(await listed(other, "?status=all"), []);
   assert.equal((await operator.get(path)).status, 403);
   assert.equal(
     (await post(agent(fixture, web.origin, "Reader", "read"), { notice: "Hi" }))

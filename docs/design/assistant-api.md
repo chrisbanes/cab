@@ -13,8 +13,10 @@ shared by the service and the web app. The service validates every request and
 parses every response against them before sending it. Version 1 responses gain fields
 additively as features land. The service serves the web app bundled with it, so the two
 always match. Additive response fields are compatible with open tabs: the web app
-ignores fields it does not know. A change that removes, renames or changes a field bumps
-`apiVersion`.
+ignores fields it does not know. Enum values stay strict: a tab opened before an upgrade that adds
+one, such as the decision `kind` `notice`, rejects Today or a thread once the response holds it, and
+works again after a reload. A new enum value does not bump `apiVersion`. A change that removes,
+renames or changes a field does.
 
 **Implemented:** starting a thread, follow-up messages that each start a task in it,
 reading a thread, recording each finished run's reply, one Inbox row per thread, Today,
@@ -418,8 +420,10 @@ A Notice tells the operator something and asks nothing. An outside agent posts o
 }
 ```
 
-It shares the outside decision's routes, storage, outside task, `commandId` replay, secret refusal
-and asker-only access, so everything above holds for it except what follows.
+It shares the outside decision's routes, storage, outside task, `commandId` replay and secret
+refusal, and those routes' asker-only access, so everything above holds for it except what follows.
+Like a decision, it can still be read in Today and its thread by any credential with `read` scope,
+and dismissed by any with `read-write`.
 
 - `question`, `form`, `deadline`, `preparationMinutes` or any other field is `400 invalid-input`, as
   is an `expiresAt` that is past or more than 7 days ahead, or a `source` with a `replyWebhook`,

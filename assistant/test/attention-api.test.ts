@@ -1564,7 +1564,15 @@ test("a Notice never alerts, whatever its credential's delivery, even inside a c
   await s.subscribe();
   const { assistant, credentials } = s.f.service;
   const access = s.f.service.access();
-  const ids: string[] = [];
+  const silent = async () => {
+    await s.evaluate();
+    assert.deepEqual(s.alerted(), []);
+    assert.equal(
+      s.f.db.prepare("SELECT COUNT(*) AS n FROM alerts").get()!.n,
+      0,
+    );
+  };
+  const posted: { id: string; again: () => Promise<unknown> }[] = [];
   for (const delivery of [
     "time-sensitive",
     "scheduled-summary",
@@ -1582,26 +1590,38 @@ test("a Notice never alerts, whatever its credential's delivery, even inside a c
       ).status,
       200,
     );
-    const { response } = await assistant.askFromOutside(
-      credential.id,
-      {
-        commandId: randomUUID(),
-        notice: "Backup finished",
-        expiresAt: iso(s.now + hour),
+    const body = {
+      commandId: randomUUID(),
+      notice: "Backup finished",
+      expiresAt: iso(s.now + hour),
+    };
+    const post = () =>
+      assistant.askFromOutside(credential.id, body, access, () => {});
+    const { id } = (await post()).response.decision;
+    posted.push({
+      id,
+      again: async () => {
+        await assistant.updateFromOutside(
+          id,
+          credential.id,
+          { ...body, commandId: randomUUID(), notice: "Backup verified" },
+          access,
+          () => {},
+        );
+        await silent();
+        assert.equal((await post()).created, false);
+        await silent();
       },
-      access,
-      () => {},
-    );
-    ids.push(response.decision.id);
+    });
   }
-  await s.evaluate();
+  await silent();
   assert.deepEqual(
     (await s.today()).decisions.map((d) => [d.id, d.atRisk]),
-    ids.map((id) => [id, false]),
+    posted.map(({ id }) => [id, false]),
   );
+  // Nor does updating one, or replaying its first request.
+  for (const { again } of posted) await again();
   // Even a stored deadline, which no route gives a Notice, alerts nothing and records nothing.
   s.f.db.prepare("UPDATE questions SET deadline = ?").run(s.now + hour / 2);
-  await s.evaluate();
-  assert.deepEqual(s.alerted(), []);
-  assert.equal(s.f.db.prepare("SELECT COUNT(*) AS n FROM alerts").get()!.n, 0);
+  await silent();
 });

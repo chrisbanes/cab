@@ -3709,8 +3709,9 @@ The same agent can post a Notice, a card that asks nothing, such as a status or 
 in Today at once and never alerts, whatever the credential's delivery policy. It takes only a
 dismissal, with the same Undo window as a decision's: no answer and no snooze. It expires 24 hours
 after it is posted unless it names another time, at most 7 days ahead. Dismissing it or letting it
-expire sends no reply. Its poster can read, list, update and withdraw it as it can a decision; no
-other credential can. The rules are in [assistant API v1](design/assistant-api.md#notices).
+expire sends no reply. Its poster can read, list, update and withdraw it through the
+outside-decision routes, as it can a decision; no other credential can through them.
+The rules are in [assistant API v1](design/assistant-api.md#notices).
 
 Support a single question or a related set, free-text answers, single-choice and
 multiple-choice answers. Preserve question text, option labels and descriptions,

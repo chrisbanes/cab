@@ -28,6 +28,7 @@ import { Button, ResourceStatus, StatusBadge } from "./components.js";
 import {
   cardCount,
   cardFrame,
+  cardNoun,
   cardTitle,
   closedAnnouncement,
   closureNote,
@@ -882,7 +883,7 @@ export function DecisionCard({
     >
       <p id={`${discussId}-cue`} className="metadata muted">
         Sending starts a follow-up in the thread; this{" "}
-        {asksNothing ? "Notice" : "decision"} stays open.
+        {cardNoun(decision, "decision")} stays open.
       </p>
       <ThreadComposer
         client={client}
@@ -1704,7 +1705,7 @@ export function Today({
     // Why it left comes from where it is now, never from another decision's note.
     const note = settledNote.current;
     const why = listed.snoozed.some(({ decision }) => decision.id === left)
-      ? "Decision snoozed."
+      ? `${cardNoun(gone)} snoozed.`
       : (note?.id === left && note.text) || closedAnnouncement(gone);
     setAnnouncement(
       `${why} ${next ? "Moved to the next decision." : "No decisions left."}`,

@@ -274,10 +274,10 @@ fixed application dimensions.
   does not. The caption under the Decisions heading says so from 761px; phones have no
   keys. J and K follow the cards in the order shown, across thread groups. The "Discuss in
   thread" composer sits inside its card, so J, K, P, Enter and the digits are text there.
-- **Today thread groups:** two or more decisions from one thread sit under one header (the
-  thread's title in semibold, a muted decision count and an Open thread link), set off by a
-  2px line at the inline start. A thread with one decision shows its card alone. A group
-  that drops to one decision unwraps without moving focus or remounting the card.
+- **Today thread groups:** two or more cards, decisions or Notices, from one thread sit under one
+  header (the thread's title in semibold, a muted count such as "1 decision, 1 Notice" and an
+  Open thread link), set off by a 2px line at the inline start. A thread with one card shows it
+  alone. A group that drops to one card unwraps without moving focus or remounting the card.
 - **Today cards:** snoozed cards and replies not delivered sit in their own
   sections under the Decisions list. Each Today decision is one card,
   at most 352px wide (`--today-card-width`) and narrower when less space is available, on

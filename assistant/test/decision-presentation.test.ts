@@ -676,7 +676,9 @@ test("a Notice's card says what it is: its context, when it expires, who posted 
     },
   });
   assert.equal(cardNoun(notice), "Notice");
+  assert.equal(cardNoun(notice, "decision"), "Notice");
   assert.equal(cardNoun({ kind: "form" }), "Decision");
+  assert.equal(cardNoun({ kind: "form" }, "decision"), "decision");
   assert.equal(cardTitle(notice), "Nightly backup finished");
   assert.equal(contextLine(notice), "412 GB copied.");
   assert.deepEqual(decisionChip(notice, now, null, "en-GB"), {

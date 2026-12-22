@@ -80,8 +80,8 @@ A card an agent cab does not run posts with a bearer credential to tell the oper
 such as a status or a result. It asks nothing, so it is no **Decision**: it is never alerted,
 whatever the **Delivery policy**, never answered or snoozed, and never owed a **Reply**. It shows
 in **Today** at once until the operator dismisses it, its poster withdraws it or it expires, which
-every Notice does within seven days. Its poster can read it back and update it in place while it
-is open.
+every Notice does within seven days of being posted or last updated. Its poster can read it back and
+update it in place while it is open.
 _Avoid_: Notification, alert, message
 
 **Source**:
@@ -176,8 +176,8 @@ authoritative reference; cab never copies it and the agent never changes it.
 _Frozen_: removed by default after [#1982](https://github.com/chrisbanes/cab/issues/1982).
 
 **Today**:
-The view of individual **Decisions** that need the operator's attention, including
-those in archived **Threads**. Selected updates appear separately for reading.
+The view of individual **Decisions** that need the operator's attention and open **Notices**,
+including those in archived **Threads**. Selected updates appear separately for reading.
 
 **Inbox**:
 The view of selected work and updates grouped into one row per visible **Thread**.
