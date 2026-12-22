@@ -489,11 +489,11 @@ export class AssistantHttp {
       return;
     }
     // A proxy on this host may send a loopback Host and the public name in X-Forwarded-Host:
-    // exactly one value naming another served origin selects that origin instead.
+    // exactly one value naming a listed https origin selects that origin instead.
     const forwarded = request.headersDistinct["x-forwarded-host"];
     if (forwarded?.length === 1 && this.loopbackOrigins.has(origin)) {
       const named = this.originByHost.get(forwarded[0]!);
-      if (named && !this.loopbackOrigins.has(named)) origin = named;
+      if (named?.startsWith("https:")) origin = named;
     }
     const target = request.url ?? "/";
     if (

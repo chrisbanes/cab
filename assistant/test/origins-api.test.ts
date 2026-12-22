@@ -577,6 +577,36 @@ test("an X-Forwarded-Host that does not name one listed origin leaves Host picki
     }
 });
 
+test("an X-Forwarded-Host naming a listed http loopback origin leaves Host picking", async (t) => {
+  const listed = ["http://127.0.0.1:9", "http://localhost:9"];
+  const s = await started(t, [a, ...listed]);
+  for (const host of proxyHosts(s.port))
+    for (const other of listed) {
+      const headers = { "x-forwarded-host": new URL(other).host };
+      const session = await call(s.port, host, "GET", "/api/session", headers);
+      const signIn = (origin: string) =>
+        call(
+          s.port,
+          host,
+          "POST",
+          "/api/login",
+          {
+            ...headers,
+            cookie: session.cookie ?? "",
+            origin,
+            "x-csrf-token": (JSON.parse(session.body) as { csrfToken: string })
+              .csrfToken,
+            "content-type": "application/json",
+          },
+          { password: s.fixture.password },
+        );
+      assert.equal((await signIn(other)).status, 403, `${host} ${other}`);
+      const own = await signIn(`http://${host}`);
+      assert.equal(own.status, 200, `${host} ${other}`);
+      assert.equal(own.secure, false, `${host} ${other}`);
+    }
+});
+
 test("a listed Host is not overridden by an X-Forwarded-Host naming another", async (t) => {
   const s = await started(t, [a, b]);
   const headers = { "x-forwarded-host": new URL(b).host };

@@ -154,7 +154,7 @@ when it is reached through a proxy, as an `https:` origin with no path. A reques
 picks its origin, so two origins with the same host, such as `https://localhost:8788`
 beside the loopback one, are refused at start. A proxy that sends cab a loopback `Host`
 (`127.0.0.1:PORT` or `localhost:PORT`) can name the public one in `X-Forwarded-Host`: with
-exactly one value equal to the host of a listed origin, the request is served as that
+exactly one value equal to the host of a listed `https:` origin, the request is served as that
 origin. Otherwise the header has no effect, and no other forwarding header is read. Each
 origin has its own sign-in session: a session cookie from one works through no other. A
 `Host` or `Origin` that is neither loopback nor listed is refused.
