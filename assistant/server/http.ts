@@ -369,8 +369,10 @@ function listen(server: Server, port: number, host: string): Promise<void> {
 
 /** The assistant's HTTP surface on 127.0.0.1 and [::1]: the web app, sign-in and assistant API v1. */
 export class AssistantHttp {
-  /** Each origin by its host: a request's Host picks one. */
+  /** Each origin by its host: a request's Host picks one, or a proxy's X-Forwarded-Host. */
   private readonly originByHost: ReadonlyMap<string, string>;
+  /** `http://127.0.0.1:PORT` and `http://localhost:PORT`: only their Host may be overridden. */
+  private readonly loopbackOrigins: ReadonlySet<string>;
   /** Each origin's session cookie name. */
   private readonly cookieNames: ReadonlyMap<string, string>;
 
@@ -386,6 +388,11 @@ export class AssistantHttp {
   ) {
     this.originByHost = new Map(
       origins.map((origin) => [new URL(origin).host, origin]),
+    );
+    this.loopbackOrigins = new Set(
+      [loopback, loopback.replace("127.0.0.1", "localhost")].map(
+        (origin) => new URL(origin).origin,
+      ),
     );
     this.cookieNames = cookieNames(origins);
   }
@@ -475,11 +482,18 @@ export class AssistantHttp {
   ): Promise<void> {
     // The Host selects the origin: its session, CSRF scope, cookie and Origin check.
     const host = request.headers.host;
-    const origin = host === undefined ? undefined : this.originByHost.get(host);
+    let origin = host === undefined ? undefined : this.originByHost.get(host);
     if (!origin) {
       request.resume();
       response.writeHead(403, RESPONSE_HEADERS).end("Request denied");
       return;
+    }
+    // A proxy on this host may send a loopback Host and the public name in X-Forwarded-Host:
+    // exactly one value naming a listed https origin selects that origin instead.
+    const forwarded = request.headersDistinct["x-forwarded-host"];
+    if (forwarded?.length === 1 && this.loopbackOrigins.has(origin)) {
+      const named = this.originByHost.get(forwarded[0]!);
+      if (named?.startsWith("https:")) origin = named;
     }
     const target = request.url ?? "/";
     if (

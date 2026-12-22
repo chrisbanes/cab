@@ -22,7 +22,7 @@ function call(
   host: string,
   method: "GET" | "POST",
   path: string,
-  headers: Record<string, string> = {},
+  headers: Record<string, string | string[]> = {},
   body?: unknown,
 ): Promise<Reply> {
   const { address, port } =
@@ -50,9 +50,15 @@ function call(
   });
 }
 
-/** A browser at `origin`, reaching the server on loopback `port`. */
-function browser(port: Listener, origin: string) {
-  const host = new URL(origin).host;
+/**
+ * A browser at `origin`, reaching the server on loopback `port`: directly, or through a proxy
+ * that sends `proxy.host` as Host and the browser's own host as X-Forwarded-Host.
+ */
+function browser(port: Listener, origin: string, proxy?: { host: string }) {
+  const host = proxy?.host ?? new URL(origin).host;
+  const forwarded: Record<string, string> = proxy
+    ? { "x-forwarded-host": new URL(origin).host }
+    : {};
   let cookie = "";
   let csrf = "";
   const post = (path: string, body: unknown, from = origin) =>
@@ -62,6 +68,7 @@ function browser(port: Listener, origin: string) {
       "POST",
       path,
       {
+        ...forwarded,
         cookie,
         origin: from,
         "x-csrf-token": csrf,
@@ -78,7 +85,7 @@ function browser(port: Listener, origin: string) {
     },
     /** Starts an anonymous session, then signs it in; returns the sign-in reply. */
     async signIn(password: string) {
-      const session = await call(port, host, "GET", "/api/session");
+      const session = await call(port, host, "GET", "/api/session", forwarded);
       cookie = session.cookie ?? "";
       csrf = (JSON.parse(session.body) as { csrfToken: string }).csrfToken;
       const signedIn = await post("/api/login", { password });
@@ -87,7 +94,8 @@ function browser(port: Listener, origin: string) {
       csrf = (JSON.parse(signedIn.body) as { csrfToken: string }).csrfToken;
       return signedIn;
     },
-    get: (path: string) => call(port, host, "GET", path, { cookie }),
+    get: (path: string) =>
+      call(port, host, "GET", path, { ...forwarded, cookie }),
     post,
     /** Same cookie and token, sent through another origin's Host. */
     via: (other: string) => ({
@@ -448,4 +456,200 @@ test("a host without IPv6 loopback serves on 127.0.0.1 alone", async (t) => {
   const port = Number(new URL(http.origin).port);
   const session = await call(port, `localhost:${port}`, "GET", "/api/session");
   assert.equal(session.status, 200);
+});
+
+/** The Host values a proxy on this host sends when it rewrites Host to cab's loopback address. */
+const proxyHosts = (port: number) => [`127.0.0.1:${port}`, `localhost:${port}`];
+
+test("a proxy's loopback Host with a listed X-Forwarded-Host is served as that origin", async (t) => {
+  const s = await started(t, [a, b]);
+  for (const host of proxyHosts(s.port)) {
+    const operator = browser(s.port, a, { host });
+    const signedIn = await operator.signIn(s.fixture.password);
+    assert.equal(signedIn.secure, true, host);
+    assert.equal(operator.cookie.split("=")[0], "cab_assistant_session", host);
+    const { decision } = await s.ask();
+    assert.equal((await operator.get(`${api}/today`)).status, 200, host);
+    const path = `${api}/decisions/${decision.id}/answer`;
+    const answer = {
+      commandId: randomUUID(),
+      expectedRevision: decision.revision,
+      answers: { answer: { optionIds: [], text: "Yes" } },
+    };
+    for (const other of [b, `http://${host}`, "https://evil.example"])
+      assert.equal(
+        (await operator.post(path, answer, other)).status,
+        403,
+        other,
+      );
+    const wrongToken = await call(
+      s.port,
+      host,
+      "POST",
+      path,
+      {
+        "x-forwarded-host": new URL(a).host,
+        cookie: operator.cookie,
+        origin: a,
+        "x-csrf-token": "wrong",
+        "content-type": "application/json",
+      },
+      answer,
+    );
+    assert.equal(wrongToken.status, 403, host);
+    assert.equal((await operator.post(path, answer)).status, 200, host);
+    const issued = await operator.post(`${api}/credentials`, {
+      name: `proxied via ${host}`,
+      scope: "read-write",
+    });
+    assert.equal(issued.status, 201, host);
+    const { setup } = JSON.parse(issued.body) as { setup: { claude: string } };
+    assert.ok(setup.claude.includes(`--url ${a}`), setup.claude);
+  }
+});
+
+test("a session is the same through the proxy and at the listed Host", async (t) => {
+  const s = await started(t, [a]);
+  const [host] = proxyHosts(s.port);
+  const proxied = browser(s.port, a, { host: host! });
+  await proxied.signIn(s.fixture.password);
+  assert.equal((await proxied.via(a).get(`${api}/today`)).status, 200);
+  const direct = browser(s.port, a);
+  await direct.signIn(s.fixture.password);
+  const seen = await call(s.port, host!, "GET", `${api}/today`, {
+    "x-forwarded-host": new URL(a).host,
+    cookie: direct.cookie,
+  });
+  assert.equal(seen.status, 200);
+});
+
+test("an X-Forwarded-Host that does not name one listed origin leaves Host picking", async (t) => {
+  const s = await started(t, [a]);
+  const listed = new URL(a).host;
+  for (const host of proxyHosts(s.port))
+    for (const forwarded of [
+      "evil.example",
+      `127.0.0.1:${s.port}`,
+      `localhost:${s.port}`,
+      `${listed}, ${listed}`,
+      [listed, listed],
+      "",
+      `${listed}:8443`,
+      listed.toUpperCase(),
+    ]) {
+      const headers = { "x-forwarded-host": forwarded };
+      const session = await call(s.port, host, "GET", "/api/session", headers);
+      assert.equal(session.secure, false, String(forwarded));
+      const refused = await call(
+        s.port,
+        host,
+        "POST",
+        "/api/login",
+        {
+          ...headers,
+          cookie: session.cookie ?? "",
+          origin: a,
+          "x-csrf-token": (JSON.parse(session.body) as { csrfToken: string })
+            .csrfToken,
+          "content-type": "application/json",
+        },
+        { password: s.fixture.password },
+      );
+      assert.equal(refused.status, 403, `${host} ${String(forwarded)}`);
+      const other = proxyHosts(s.port).find((name) => name !== host);
+      if (forwarded !== other) continue;
+      const own = await call(
+        s.port,
+        host,
+        "POST",
+        "/api/login",
+        {
+          ...headers,
+          cookie: session.cookie ?? "",
+          origin: `http://${host}`,
+          "x-csrf-token": (JSON.parse(session.body) as { csrfToken: string })
+            .csrfToken,
+          "content-type": "application/json",
+        },
+        { password: s.fixture.password },
+      );
+      assert.equal(own.status, 200, `${host} ${forwarded}`);
+    }
+});
+
+test("an X-Forwarded-Host naming a listed http loopback origin leaves Host picking", async (t) => {
+  const listed = ["http://127.0.0.1:9", "http://localhost:9"];
+  const s = await started(t, [a, ...listed]);
+  for (const host of proxyHosts(s.port))
+    for (const other of listed) {
+      const headers = { "x-forwarded-host": new URL(other).host };
+      const session = await call(s.port, host, "GET", "/api/session", headers);
+      const signIn = (origin: string) =>
+        call(
+          s.port,
+          host,
+          "POST",
+          "/api/login",
+          {
+            ...headers,
+            cookie: session.cookie ?? "",
+            origin,
+            "x-csrf-token": (JSON.parse(session.body) as { csrfToken: string })
+              .csrfToken,
+            "content-type": "application/json",
+          },
+          { password: s.fixture.password },
+        );
+      assert.equal((await signIn(other)).status, 403, `${host} ${other}`);
+      const own = await signIn(`http://${host}`);
+      assert.equal(own.status, 200, `${host} ${other}`);
+      assert.equal(own.secure, false, `${host} ${other}`);
+    }
+});
+
+test("a listed Host is not overridden by an X-Forwarded-Host naming another", async (t) => {
+  const s = await started(t, [a, b]);
+  const headers = { "x-forwarded-host": new URL(b).host };
+  const session = await call(
+    s.port,
+    new URL(a).host,
+    "GET",
+    "/api/session",
+    headers,
+  );
+  const signIn = (origin: string) =>
+    call(
+      s.port,
+      new URL(a).host,
+      "POST",
+      "/api/login",
+      {
+        ...headers,
+        cookie: session.cookie ?? "",
+        origin,
+        "x-csrf-token": (JSON.parse(session.body) as { csrfToken: string })
+          .csrfToken,
+        "content-type": "application/json",
+      },
+      { password: s.fixture.password },
+    );
+  assert.equal((await signIn(b)).status, 403);
+  assert.equal((await signIn(a)).status, 200);
+});
+
+test("X-Forwarded-Host rescues no unknown Host and does nothing without a listed origin", async (t) => {
+  const s = await started(t, [a]);
+  const refused = await call(s.port, "evil.example", "GET", "/api/session", {
+    "x-forwarded-host": new URL(a).host,
+  });
+  assert.deepEqual([refused.status, refused.body], [403, "Request denied"]);
+
+  const plain = await started(t);
+  for (const host of proxyHosts(plain.port)) {
+    const session = await call(plain.port, host, "GET", "/api/session", {
+      "x-forwarded-host": new URL(a).host,
+    });
+    assert.equal(session.status, 200, host);
+    assert.equal(session.secure, false, host);
+  }
 });

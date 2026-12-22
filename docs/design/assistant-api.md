@@ -1579,8 +1579,10 @@ Every operation accepts one of two:
 
 - **Browser session.** The session cookie from signing in with the password set by
   `cab-assistant password`. The service accepts `http://127.0.0.1:PORT`,
-  `http://localhost:PORT` and each `--origin`; a request's `Host` picks its origin, and any
-  other `Host` is refused. Each origin has its own sessions: a cookie from one
+  `http://localhost:PORT` and each `--origin`; a request's `Host` picks its origin (or, behind a
+  proxy sending a loopback `Host`, its
+  [`X-Forwarded-Host`](../development.md#running-the-assistant)), and any other `Host` is
+  refused. Each origin has its own sessions: a cookie from one
   authenticates nothing through another, and the cookie is `Secure` for an `https` origin.
   `POST` also requires that origin as `Origin` and the session's `x-csrf-token`.
 - **Bearer credential.** `Authorization: Bearer` with a credential from
