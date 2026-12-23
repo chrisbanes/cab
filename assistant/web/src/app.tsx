@@ -17,7 +17,8 @@ import {
 } from "react";
 import { type Session, sessionSchema } from "../../server/contracts.js";
 import { Changes } from "./changes.js";
-import { AssistantClient, lenient } from "./assistant-api.js";
+import { AssistantClient } from "./assistant-api.js";
+import { lenient } from "../../server/lenient.js";
 import { Automations, WatchCreate, WatchDetail } from "./automations.js";
 import { Button } from "./components.js";
 import { Notifications } from "./notifications.js";
