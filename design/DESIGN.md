@@ -264,6 +264,9 @@ fixed application dimensions.
   labelled for the custom text) with a round arrow icon button named "Send", kept at the bottom of what
   scrolls and, on a phone in Today, fixed above the keyboard and home indicator. On desktop
   Enter in the bar sends and Shift+Enter starts a line; Escape leaves the bar for the card.
+  Words shorter or longer than the question allows are refused at once and stay to fix. An
+  optional question may be answered blank: Send works with an empty bar, and a lone optional
+  single choice without one has an "Answer without choosing" button in the bottom bar.
   Several questions, or a multiple choice, keep their radio buttons and checkboxes with one
   Answer button in the same bottom bar; an incomplete answer is refused at once.
   Every answer, dismissal and snooze waits five seconds for Undo before it is sent (see
@@ -289,13 +292,17 @@ fixed application dimensions.
   sidebar from 1100px) says what is waiting, "Answering “Hold off”", "Snoozing until 13:00",
   'Dismissing “Ship 4.2?”', with Undo and a draining line; it follows the operator to other
   pages. Undo or Escape takes back the latest action first and reopens its question with
-  focus. Two starts within half a second count as one tap. No action is lost by leaving: a
+  focus. Two starts within half a second count as one tap. Leaving doesn't drop an action: a
   page that is hidden or closing (another app, a locked phone, a closed tab) sends every
   waiting action at once with `keepalive`, a reload or reopened tab replays each stored action
-  under its own command id, and Sign out sends them and waits for their outcomes first. An
-  action whose outcome is unknown brings its question back as Not confirmed with its answer
-  kept, for Retry (the same command, never recorded twice) or Discard; Sign out refuses while
-  one is waiting, saying so. A refusal, or an update to the decision during its window, sends
+  under its own command id, and Sign out sends them and waits for their outcomes first. The
+  store is the tab's own, so after a failed send and a closed tab the question comes back
+  unanswered, without its typed text. An action the tab can't store isn't taken: its question
+  stays, saying so. A send that takes more than 15 seconds counts as unknown. An action whose
+  outcome is unknown brings its question back as Not confirmed with its answer kept, for
+  Retry (the same command, never recorded twice) or Discard; one whose question Today no
+  longer lists keeps them in the Undo bar instead. Sign out refuses while one is waiting,
+  saying so. A refusal, or an update to the decision during its window, sends
   nothing and brings the question back with a line saying why. A sent question stays out of
   the list until Today's next read shows where it went, for at most one poll. Next steps keep
   their own Undo on the card.

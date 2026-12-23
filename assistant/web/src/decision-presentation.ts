@@ -677,6 +677,26 @@ export const retryLabel = (kind: "answer" | "dismiss" | "snooze") =>
 /** Why Sign out stopped: actions whose outcome is unknown would lose their Retry. */
 export function signOutBlockedNote(unconfirmed: number): string {
   return unconfirmed === 1
-    ? "Couldn't sign out: 1 choice isn't confirmed as recorded. Retry or discard it on Today, then sign out."
-    : `Couldn't sign out: ${unconfirmed} choices aren't confirmed as recorded. Retry or discard them on Today, then sign out.`;
+    ? "Couldn't sign out: 1 choice isn't confirmed as recorded. Retry or discard it on its question, or in the bar at the foot of the page, then sign out."
+    : `Couldn't sign out: ${unconfirmed} choices aren't confirmed as recorded. Retry or discard each on its question, or in the bar at the foot of the page, then sign out.`;
+}
+
+/** A choice this tab couldn't store, so it was neither queued nor sent. */
+export const notQueuedNote =
+  "Couldn't keep this choice in this tab, so nothing was sent. Try again.";
+
+/** The Undo bar's label for an optional question answered with nothing. */
+export const blankAnswerLabel = "Answering with no answer";
+
+/** Why own words can't be sent yet: shorter or longer than the question allows. */
+export function textBoundsNote(
+  length: number,
+  minLength: number | undefined,
+  maxLength: number | undefined,
+): string | null {
+  if (minLength !== undefined && length > 0 && length < minLength)
+    return `Write at least ${minLength} ${minLength === 1 ? "character" : "characters"}.`;
+  if (maxLength !== undefined && length > maxLength)
+    return `Keep it to ${maxLength} ${maxLength === 1 ? "character" : "characters"} or fewer.`;
+  return null;
 }

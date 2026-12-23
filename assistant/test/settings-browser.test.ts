@@ -261,19 +261,19 @@ test("without attention.vapidSubject only Settings explains how to enable alerts
   await page.reload();
   const notice =
     "Alerts need a contact address: set attention.vapidSubject in config.json to a mailto: or https: URI.";
+  // On Today, once the shell's alerts check has settled, the shell leaves the setup to Settings.
+  const nav = page.getByRole("navigation", { name: "Main" });
+  await nav.locator(".notifications").waitFor({ state: "attached" });
+  assert.equal(
+    await nav.getByRole("status").filter({ hasText: notice }).count(),
+    0,
+  );
   await page.getByRole("link", { name: "Settings" }).click();
   await page
     .getByRole("region", { name: "Notifications" })
     .getByRole("status")
     .filter({ hasText: notice })
     .waitFor();
-  // The shell, rendered, leaves the setup to Settings.
-  const nav = page.getByRole("navigation", { name: "Main" });
-  await nav.getByRole("link", { name: "Settings" }).waitFor();
-  assert.equal(
-    await nav.getByRole("status").filter({ hasText: notice }).count(),
-    0,
-  );
   assert.equal(await page.getByRole("button", { name: /alerts/ }).count(), 0);
   assert.equal(
     await page.evaluate(() => sessionStorage.getItem("permission-requested")),

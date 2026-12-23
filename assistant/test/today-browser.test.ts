@@ -2241,15 +2241,6 @@ test("on a phone the header stays pinned at the top, and is as high on New threa
 test("on touch every control in Today is at least 44px high, and the asker's name shows whole", async (t, browser) => {
   const f = await createFixture(t);
   const web = await f.startWeb();
-  const context = await browser.newContext({
-    viewport: { width: 390, height: 844 },
-    isMobile: true,
-    hasTouch: true,
-  });
-  t.after(() => context.close());
-  const page = await context.newPage();
-  page.setDefaultTimeout(5000);
-  await signIn(page, web, "/today");
   const { credential } = f.service.credentials.issue({
     name: "Claude Code",
     scope: "read-write",
@@ -2287,34 +2278,47 @@ test("on touch every control in Today is at least 44px high, and the asker's nam
     f.service.access(),
     () => {},
   );
-  await page.reload();
-  const row = page.locator(`#today-row-${response.decision.id}`);
-  await row.tap();
-  const card = page.locator(`#decision-${response.decision.id}`);
-  await card.getByRole("heading").waitFor();
-  const short = await page
-    .locator(
-      ".today-row, #shell-question :is(button, summary, a), .today-detail :is(button, summary, a, .decision-option)",
-    )
-    .evaluateAll((controls) =>
-      controls
-        .filter((c) => c.getClientRects().length > 0)
-        .map((c) => [c.textContent, c.getBoundingClientRect().height] as const)
-        .filter(([, height]) => height < 44),
-    );
-  assert.deepEqual(short, []);
-  const name = card.locator(".decision-asker");
-  // Measured in fractions of a pixel: any cut at all shows an ellipsis.
-  assert.ok(
-    await name.evaluate((e) => {
-      const text = document.createRange();
-      text.selectNodeContents(e);
-      return (
-        text.getBoundingClientRect().width <= e.getBoundingClientRect().width
+  // A phone, and a tablet, where the list sits beside the question.
+  for (const width of [390, 834]) {
+    const context = await browser.newContext({
+      viewport: { width, height: 844 },
+      isMobile: true,
+      hasTouch: true,
+    });
+    t.after(() => context.close());
+    const page = await context.newPage();
+    page.setDefaultTimeout(5000);
+    await signIn(page, web, "/today");
+    const row = page.locator(`#today-row-${response.decision.id}`);
+    await row.tap();
+    const card = page.locator(`#decision-${response.decision.id}`);
+    await card.getByRole("heading").waitFor();
+    const short = await page
+      .locator(
+        ".today-row, #shell-question :is(button, summary, a), .today-detail :is(button, summary, a, .decision-option)",
+      )
+      .evaluateAll((controls) =>
+        controls
+          .filter((c) => c.getClientRects().length > 0)
+          .map(
+            (c) => [c.textContent, c.getBoundingClientRect().height] as const,
+          )
+          .filter(([, height]) => height < 44),
       );
-    }),
-    "the name is whole",
-  );
+    assert.deepEqual(short, [], `at ${width}px`);
+    const name = card.locator(".decision-asker");
+    // Measured in fractions of a pixel: any cut at all shows an ellipsis.
+    assert.ok(
+      await name.evaluate((e) => {
+        const text = document.createRange();
+        text.selectNodeContents(e);
+        return (
+          text.getBoundingClientRect().width <= e.getBoundingClientRect().width
+        );
+      }),
+      "the name is whole",
+    );
+  }
 });
 
 test("an update to Today's open question keeps it open, focused and the same element", async (t, browser) => {

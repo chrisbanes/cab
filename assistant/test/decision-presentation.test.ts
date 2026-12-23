@@ -28,6 +28,7 @@ import {
   settledElsewhereNote,
   signOutBlockedNote,
   snoozeChoices,
+  textBoundsNote,
   snoozingLabel,
   unconfirmedNote,
   undoCancelledNote,
@@ -850,10 +851,23 @@ test("an unconfirmed action says what it was, and its Retry names its kind", () 
 test("a sign-out stopped by unconfirmed actions counts them", () => {
   assert.equal(
     signOutBlockedNote(1),
-    "Couldn't sign out: 1 choice isn't confirmed as recorded. Retry or discard it on Today, then sign out.",
+    "Couldn't sign out: 1 choice isn't confirmed as recorded. Retry or discard it on its question, or in the bar at the foot of the page, then sign out.",
   );
   assert.equal(
     signOutBlockedNote(3),
-    "Couldn't sign out: 3 choices aren't confirmed as recorded. Retry or discard them on Today, then sign out.",
+    "Couldn't sign out: 3 choices aren't confirmed as recorded. Retry or discard each on its question, or in the bar at the foot of the page, then sign out.",
   );
+});
+
+test("own words outside a question's length bounds say which bound, and blank words pass", () => {
+  assert.equal(textBoundsNote(1, 5, undefined), "Write at least 5 characters.");
+  assert.equal(textBoundsNote(1, 2, 1), "Write at least 2 characters.");
+  assert.equal(textBoundsNote(0, 5, undefined), null);
+  assert.equal(textBoundsNote(5, 5, 10), null);
+  assert.equal(textBoundsNote(11, 5, 10), "Keep it to 10 characters or fewer.");
+  assert.equal(
+    textBoundsNote(2, undefined, 1),
+    "Keep it to 1 character or fewer.",
+  );
+  assert.equal(textBoundsNote(3, 1, undefined), null);
 });

@@ -109,10 +109,11 @@ other developers, after a two-week own-use pilot
   rows from page load; Enter answers with a decision's one recommended option, and keys 1
   to 9 with an option on screen. Every answer, snooze and dismissal waits out a 5-second
   Undo while you carry on: the next question opens at once, and an Undo bar follows you to
-  other pages. Nothing is lost by leaving: hiding or closing the page sends what is waiting,
-  a reload replays it, and Sign out sends it first; an outcome cab can't confirm comes back
-  as Not confirmed for Retry or Discard. A question says what you last answered in its
-  thread.
+  other pages. Leaving doesn't drop it: hiding or closing the page sends what is waiting,
+  a reload replays it from the tab's storage, and Sign out sends it first; an outcome cab
+  can't confirm comes back as Not confirmed for Retry or Discard. Only after a failed send
+  and a closed tab does the question come back unanswered, without its typed text. A
+  question says what you last answered in its thread.
 - **Check-in windows.** With named check-in times (`attention.checkIns` in
   `config.json`), a decision is measured against your next check-in, and an empty Today
   says nothing needs you until your next check-in. The roof sign in the navigation is lit

@@ -1499,31 +1499,6 @@ input:checked + .decision-check {
   }
 }
 
-/* On touch, every control is at least 44px high. */
-@media (pointer: coarse) {
-  .today [data-slot="button"],
-  .today .control,
-  .today-row,
-  .decision-more > summary,
-  .decision .decision-option,
-  .decision-settled > summary,
-  .menu-item,
-  .tool,
-  .shell-nav [data-slot="button"],
-  .nav-link {
-    min-height: 44px;
-  }
-
-  .decision-more > summary {
-    display: flex;
-    align-items: center;
-  }
-
-  .decision-row-link {
-    min-height: 44px;
-  }
-}
-
 /* The roof sign: lit while a question waits, unlit grey when none does, with the count beside it. */
 .shell-sign {
   display: flex;
@@ -2254,4 +2229,29 @@ kbd {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-12);
+}
+
+/* On touch, every control is at least 44px high. Last in the file, so no base rule undoes it. */
+@media (pointer: coarse) {
+  .today [data-slot="button"],
+  .today .control,
+  .today-row,
+  .decision-more > summary,
+  .decision .decision-option,
+  .decision-settled > summary,
+  .menu-item,
+  .tool,
+  .shell-nav [data-slot="button"],
+  .nav-link {
+    min-height: 44px;
+  }
+
+  .decision-more > summary {
+    display: flex;
+    align-items: center;
+  }
+
+  .decision-row-link {
+    min-height: 44px;
+  }
 }

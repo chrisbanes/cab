@@ -228,7 +228,7 @@ test("signing out during an Undo window sends the action first, and one not conf
   await page
     .getByRole("alert")
     .getByText(
-      "Couldn't sign out: 1 choice isn't confirmed as recorded. Retry or discard it on Today, then sign out.",
+      "Couldn't sign out: 1 choice isn't confirmed as recorded. Retry or discard it on its question, or in the bar at the foot of the page, then sign out.",
     )
     .waitFor();
   assert.equal(await page.getByLabel("Password").count(), 0);
@@ -374,4 +374,75 @@ test("a replay whose outcome stays unknown brings the question back as Not confi
   );
   assert.equal(stored(f, id).status, "open");
   assert.deepEqual(await storedActions(page), [commandId]);
+});
+
+test("a sign-out that took effect late keeps an action taken meanwhile, which the new sign-in sends once", async (t, browser) => {
+  const { f, web, page } = await signedInPage(t, browser);
+  const [id] = await asked(f, ["Ship it?"]);
+  assert.ok(id);
+  await page.goto(`${web.origin}/today/${id}`);
+  // The sign-out never reaches the server, so it reports the operator still signed in.
+  await page.route("**/api/logout", (route) => route.abort(), { times: 1 });
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await page
+    .getByRole("alert")
+    .getByText("Couldn't sign out. You're still signed in. Try again.")
+    .waitFor();
+  // An answer taken since meets a 401, as if that sign-out had taken effect after all.
+  const bodies: { commandId: string }[] = [];
+  await page.route(`**/decisions/${id}/answer`, (route) => {
+    bodies.push(route.request().postDataJSON());
+    if (bodies.length === 1)
+      return route.fulfill({ status: 401, json: { error: {} } });
+    return route.continue();
+  });
+  await page
+    .locator(`#decision-${id}`)
+    .getByRole("button", { name: "Yes" })
+    .click();
+  await undoBar(page).waitFor();
+  await page.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      get: () => "hidden",
+    });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  // The late cleanup keeps its stored record, which the new sign-in sends again, once.
+  await until(() => stored(f, id).status === "answered", 10_000);
+  await until(async () => (await storedActions(page)).length === 0);
+  assert.equal(bodies.length, 2);
+  assert.equal(bodies[1]?.commandId, bodies[0]?.commandId);
+  await page.reload();
+  await page.locator(`#today-row-${id}`).waitFor({ state: "detached" });
+  assert.equal(bodies.length, 2);
+});
+
+test("a choice the tab can't store isn't taken: its question stays, saying so", async (t, browser) => {
+  const { f, web, page } = await signedInPage(t, browser);
+  const [id] = await asked(f, ["Ship it?"]);
+  assert.ok(id);
+  await page.addInitScript(() => {
+    const setItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key: string, value: string) {
+      if (key.startsWith("cab.assistant.pending-action.v1:"))
+        throw new DOMException("Full", "QuotaExceededError");
+      return setItem.call(this, key, value);
+    };
+  });
+  const sent = posted(page);
+  await page.goto(`${web.origin}/today/${id}`);
+  const card = page.locator(`#decision-${id}`);
+  await card.getByRole("button", { name: "Yes" }).click();
+  await card
+    .getByRole("alert")
+    .getByText("Couldn't keep this choice in this tab, so nothing was sent.", {
+      exact: false,
+    })
+    .waitFor();
+  assert.equal(await undoBar(page).count(), 0);
+  assert.equal(await card.getAttribute("data-status"), "open");
+  await page.waitForTimeout(5500);
+  assert.deepEqual(sent, []);
+  assert.equal(stored(f, id).status, "open");
 });

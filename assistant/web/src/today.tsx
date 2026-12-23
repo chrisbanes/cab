@@ -47,6 +47,7 @@ import { Button, ResourceStatus, When } from "./components.js";
 import { shortDate } from "./date-presentation.js";
 import {
   answeringLabel,
+  blankAnswerLabel,
   cardCount,
   cardFrame,
   cardNoun,
@@ -78,6 +79,7 @@ import {
   snoozeChoices,
   snoozingLabel,
   settledNote,
+  textBoundsNote,
   watchNote,
   webLink,
 } from "./decision-presentation.js";
@@ -859,11 +861,11 @@ export function DecisionCard({
     }
     return started;
   };
-  const answerWith = (answer: QuestionAnswers, words: string) =>
+  const answerWith = (answer: QuestionAnswers, words: string, label?: string) =>
     begin({
       kind: "answer",
       answers: answer,
-      label: answeringLabel(words),
+      label: label ?? answeringLabel(words),
     });
   const answerOption = (optionId: string) => {
     const option = tap?.options.find((o) => o.id === optionId);
@@ -877,10 +879,35 @@ export function DecisionCard({
     )
       setChosen(null);
   };
+  // An optional question may be sent blank; required ones need words.
   const sendOwnWords = () => {
-    const text = barQuestion && answers[barQuestion.id]?.text;
-    if (!barQuestion || !text?.trim() || settling) return;
-    answerWith({ ...answers, [barQuestion.id]: { optionIds: [], text } }, text);
+    if (!barQuestion || settling) return;
+    const typed = answers[barQuestion.id]?.text ?? "";
+    const text = typed.trim() ? typed : "";
+    if (!text && barQuestion.required) return;
+    // Checked here as the service checks it, so the words stay to fix rather than come back.
+    const bounds = textBoundsNote(
+      text.length,
+      barQuestion.minLength,
+      barQuestion.maxLength,
+    );
+    if (bounds) {
+      setNotice({ text: bounds, variant: "destructive" });
+      return;
+    }
+    answerWith(
+      { ...answers, [barQuestion.id]: { optionIds: [], text } },
+      text,
+      text ? undefined : blankAnswerLabel,
+    );
+  };
+  const answerBlank = () => {
+    if (!tap || tap.required || settling) return;
+    answerWith(
+      { ...answers, [tap.id]: { optionIds: [], text: "" } },
+      "",
+      blankAnswerLabel,
+    );
   };
   const answerSelected = () => {
     if (!form || settling) return;
@@ -1237,10 +1264,22 @@ export function DecisionCard({
   const barAnswer = barQuestion
     ? (answers[barQuestion.id] ?? { optionIds: [], text: "" })
     : null;
+  // A lone optional question answered by a tap can also be answered with no choice; with a
+  // message bar, its Send does that.
+  const blankTap = open && tap && !tap.required && !barQuestion ? tap : null;
   const bottom =
-    open && (barQuestion || selecting) ? (
+    open && (barQuestion || selecting || blankTap) ? (
       <BottomBar measured={today && active}>
-        {barQuestion && barAnswer ? (
+        {blankTap ? (
+          <Button
+            type="button"
+            variant="secondary"
+            disabled={settling}
+            onClick={answerBlank}
+          >
+            Answer without choosing
+          </Button>
+        ) : barQuestion && barAnswer ? (
           <MessageBar
             id={
               barQuestion.kind === "free-text"
@@ -1259,6 +1298,7 @@ export function DecisionCard({
             }
             value={barAnswer.text}
             maxLength={barQuestion.maxLength}
+            allowEmpty={!barQuestion.required}
             disabled={frozen}
             card={card}
             onChange={(text) =>
@@ -1443,6 +1483,7 @@ function MessageBar({
   placeholder,
   value,
   maxLength,
+  allowEmpty,
   disabled,
   card,
   onChange,
@@ -1453,6 +1494,8 @@ function MessageBar({
   placeholder: string;
   value: string;
   maxLength: number | undefined;
+  /** An optional question: Send sends it blank. */
+  allowEmpty: boolean;
   disabled: boolean;
   card: { current: HTMLElement | null };
   onChange: (text: string) => void;
@@ -1491,7 +1534,7 @@ function MessageBar({
         type="button"
         className="message-send"
         aria-label="Send"
-        disabled={disabled || !value.trim()}
+        disabled={disabled || (!allowEmpty && !value.trim())}
         onClick={onSend}
       >
         <ArrowUp aria-hidden="true" size={20} />

@@ -23,7 +23,7 @@ import { Automations, WatchCreate, WatchDetail } from "./automations.js";
 import { Button } from "./components.js";
 import { Notifications } from "./notifications.js";
 import { signOutBlockedNote } from "./decision-presentation.js";
-import { usePendingActions } from "./pending-actions.js";
+import { actionPrefix, usePendingActions } from "./pending-actions.js";
 import { useLooks } from "./looks.js";
 import { Settings } from "./settings.js";
 import { ThreadComposer } from "./thread-composer.js";
@@ -225,10 +225,16 @@ function SignIn({
   );
 }
 
-/** An explicit sign-out forgets every unsent draft and kept request the tab stores; expiry keeps them. */
-function forgetDrafts() {
+/**
+ * An explicit sign-out forgets every unsent draft and kept request the tab stores; expiry keeps
+ * them. `keepActions` keeps pending answers, dismissals and snoozes, for a sign-out abandoned
+ * earlier that takes effect later, after new ones were taken.
+ */
+function forgetDrafts(keepActions = false) {
   try {
-    sessionStorage.clear();
+    if (!keepActions) return sessionStorage.clear();
+    for (const key of Object.keys(sessionStorage))
+      if (!key.startsWith(actionPrefix)) sessionStorage.removeItem(key);
   } catch {
     // Storage can be unavailable; there is nothing to forget then.
   }
@@ -379,7 +385,7 @@ export function App() {
           expiredGeneration.current = generation.current;
           if (abandonedGeneration.current === generation.current) {
             generation.current++;
-            forgetDrafts();
+            forgetDrafts(true);
             setKept(null);
             setSession(null);
             load();

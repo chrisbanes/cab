@@ -19,6 +19,7 @@ import type { AssistantClient } from "./assistant-api.js";
 import { randomUUID } from "./browser-crypto.js";
 import { Button } from "./components.js";
 import {
+  notQueuedNote,
   retryLabel,
   unconfirmedNote,
   undoCancelledNote,
@@ -33,13 +34,15 @@ const undoMs = 5000;
 const doubleTapMs = 500;
 // How long a sent action stays hidden waiting for Today's refresh, so its question never flashes back.
 const settleMs = 5000;
+// How long a send may take, response included, before its outcome counts as unknown.
+const deliveryMs = 15_000;
 
 // An answer typed or chosen but not sent, kept in this tab per decision until it is settled.
 export const draftKey = (decisionId: string) =>
   `cab.assistant.decision-draft.v1:${decisionId}`;
 
 // One key per action, so a reload or reopened tab finds every action not yet confirmed.
-const actionPrefix = "cab.assistant.pending-action.v1:";
+export const actionPrefix = "cab.assistant.pending-action.v1:";
 
 export const refusalCopy: Record<string, string> = {
   conflict:
@@ -79,6 +82,8 @@ export interface PendingAction extends ActionRecord {
   phase: "window" | "sending" | "done" | "unconfirmed";
   /** Sent again by Retry, which keeps its question in view until it is confirmed. */
   retried?: boolean;
+  /** Sent before, or replayed from storage: an earlier attempt may have been recorded. */
+  resent?: boolean;
 }
 
 export type PendingStart = Omit<ActionRecord, "commandId" | "startedAt">;
@@ -105,8 +110,9 @@ interface Listener {
 interface PendingActions {
   /**
    * Starts an action's window, recording it first. False when ignored: a second tap within half
-   * a second, the decision already has an action, or sign-out is running. `defer` runs the re-render that shows it,
-   * such as inside a view transition.
+   * a second, the decision already has an action, sign-out is running, or the tab couldn't store
+   * it (its question then says so). `defer` runs the re-render that shows it, such as inside a
+   * view transition.
    */
   start: (start: PendingStart, defer?: (commit: () => void) => void) => boolean;
   of: (decisionId: string) => PendingAction | undefined;
@@ -240,6 +246,10 @@ export function PendingActionsProvider({
     const deliver = async (action: PendingAction, keepalive: boolean) => {
       const { client, scope } = latest.current;
       const { commandId, decisionId, revision } = action;
+      // A stalled send must not hold sign-out or Retry: past the deadline its outcome is unknown.
+      const deadline = new AbortController();
+      const timeout = setTimeout(() => deadline.abort(), deliveryMs);
+      const sending = { keepalive, signal: deadline.signal };
       try {
         if (!scope) throw new ClientError("unauthenticated", 401);
         const { decision } =
@@ -252,21 +262,22 @@ export function PendingActionsProvider({
                   answers: action.answers ?? {},
                 },
                 scope,
-                { keepalive },
+                sending,
               )
             : action.kind === "dismiss"
               ? await client.dismissDecision(
                   decisionId,
                   { commandId, expectedRevision: revision },
                   scope,
-                  { keepalive },
+                  sending,
                 )
               : await client.snoozeDecision(
                   decisionId,
                   { commandId, until: action.until ?? null },
                   scope,
-                  { keepalive },
+                  sending,
                 );
+        clearTimeout(timeout);
         put({ ...action, phase: "done" });
         bump();
         if (action.kind !== "snooze")
@@ -282,10 +293,19 @@ export function PendingActionsProvider({
         clearTimeout(timer);
         remove(commandId);
       } catch (error) {
+        clearTimeout(timeout);
         const code =
           error instanceof ClientError ? error.code : "command-outcome-unknown";
         // Not known to be refused: kept, stored, for Retry under the same command id or Discard.
-        if (code === "command-outcome-unknown" || code === "unauthenticated") {
+        // A resend refused for its session or token (signed in again meanwhile) says nothing
+        // about an earlier attempt, which may have been recorded.
+        if (
+          code === "command-outcome-unknown" ||
+          code === "unauthenticated" ||
+          (action.resent &&
+            error instanceof ClientError &&
+            error.status === 403)
+        ) {
           put({ ...action, phase: "unconfirmed" });
           bump();
           return;
@@ -310,9 +330,12 @@ export function PendingActionsProvider({
       timers.delete(commandId);
       put({ ...action, phase: "sending" });
       bump();
-      const sending = deliver(action, keepalive).finally(() =>
-        inFlight.delete(commandId),
-      );
+      const sending = deliver(action, keepalive).finally(() => {
+        inFlight.delete(commandId);
+        // Every later send of it may follow a recorded attempt.
+        const sent = actions.get(commandId);
+        if (sent) put({ ...sent, resent: true });
+      });
       inFlight.set(commandId, sending);
       return sending;
     };
@@ -371,12 +394,20 @@ export function PendingActionsProvider({
           phase: "window",
         };
         const { phase: _, ...record } = action;
-        // Recorded before the window starts, so a reload finds it whatever happens next.
-        store(
-          () => sessionStorage,
-          actionPrefix + action.commandId,
-          JSON.stringify(record),
-        );
+        // Recorded before the window starts, so a reload finds it whatever happens next; one the
+        // tab can't store isn't taken at all, and its question says so.
+        try {
+          sessionStorage.setItem(
+            actionPrefix + action.commandId,
+            JSON.stringify(record),
+          );
+        } catch {
+          setNote(start.decisionId, {
+            text: notQueuedNote,
+            variant: "destructive",
+          });
+          return false;
+        }
         put(action);
         timers.set(
           action.commandId,
@@ -424,7 +455,7 @@ export function PendingActionsProvider({
       replay: () => {
         for (const record of storedActions()) {
           if (actions.has(record.commandId)) continue;
-          put({ ...record, phase: "sending" });
+          put({ ...record, phase: "sending", resent: true });
           void send(record.commandId);
         }
       },
@@ -514,10 +545,30 @@ export function PendingActionsProvider({
     };
   }, [api, notes, version]);
   const shown = scope ? api.waiting().at(-1) : undefined;
+  // An unconfirmed action whose question Today no longer lists keeps its Retry and Discard here.
+  const listed = new Set(
+    [
+      ...(today?.decisions ?? []),
+      ...(today?.snoozed.map((s) => s.decision) ?? []),
+    ].map((d) => d.id),
+  );
+  const orphan =
+    scope && today && !shown
+      ? [...api.actions.values()].find(
+          (a) => a.phase === "unconfirmed" && !listed.has(a.decisionId),
+        )
+      : undefined;
   return (
     <Pending value={value}>
       {children}
-      <UndoBar action={shown ?? null} said={said} onUndo={api.undo} />
+      <UndoBar
+        action={shown ?? null}
+        orphan={orphan ?? null}
+        said={said}
+        onUndo={api.undo}
+        onRetry={api.retry}
+        onDiscard={api.discard}
+      />
     </Pending>
   );
 }
@@ -525,22 +576,43 @@ export function PendingActionsProvider({
 /**
  * The latest action's bar: what it does, Undo and a line that runs down its time left. Its polite
  * live region is always rendered, so the action and an Undo are announced; with no window
- * running it is hidden from sight.
+ * running it is hidden from sight, unless it holds an unconfirmed action Today no longer lists,
+ * with its Retry and Discard.
  */
 function UndoBar({
   action,
+  orphan,
   said,
   onUndo,
+  onRetry,
+  onDiscard,
 }: {
   action: PendingAction | null;
+  orphan: PendingAction | null;
   said: string;
   onUndo: () => void;
+  onRetry: (decisionId: string) => void;
+  onDiscard: (decisionId: string) => void;
 }) {
   return (
-    <div className="undo-bar" data-shown={action ? "" : undefined}>
+    <div className="undo-bar" data-shown={action || orphan ? "" : undefined}>
       <p role="status" className="undo-bar-text body">
-        {action ? action.label : said}
+        {action ? action.label : orphan ? unconfirmedNote(orphan.label) : said}
       </p>
+      {!action && orphan && (
+        <>
+          <Button type="button" onClick={() => onRetry(orphan.decisionId)}>
+            {retryLabel(orphan.kind)}
+          </Button>
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={() => onDiscard(orphan.decisionId)}
+          >
+            Discard
+          </Button>
+        </>
+      )}
       {action && (
         <>
           <Button type="button" variant="secondary" onClick={onUndo}>
