@@ -8,6 +8,7 @@ import {
   type AssistantInboxResponse,
   type AssistantNextStep,
   type AssistantPinResponse,
+  type AssistantPushListResponse,
   type AssistantPushSubscriptionResponse,
   type AssistantSearchResponse,
   type AssistantThreadResponse,
@@ -28,6 +29,9 @@ import {
   assistantPinSchema,
   assistantPushSubscribeSchema,
   assistantPushEndpointSchema,
+  assistantPushListResponseSchema,
+  assistantPushListSchema,
+  assistantPushSubscriptionIdSchema,
   assistantPushSubscriptionResponseSchema,
   assistantSearchExcerptLimit,
   assistantSearchResponseSchema,
@@ -794,6 +798,57 @@ export class Assistant {
           )
           .get(endpoint),
     );
+  }
+
+  /** The browsers alerts go to, newest first, marking the one whose endpoint is given. */
+  subscriptions(input: unknown): AssistantPushListResponse {
+    const { endpoint } = assistantPushListSchema.parse(input);
+    const own = endpoint === undefined ? null : pushEndpointOf({ endpoint });
+    const rows = this.db
+      .prepare(
+        "SELECT endpoint, createdAt FROM push_subscriptions WHERE revokedAt IS NULL ORDER BY createdAt DESC, endpoint",
+      )
+      .all() as { endpoint: string; createdAt: number }[];
+    return validated(assistantPushListResponseSchema, {
+      apiVersion: assistantApiVersion,
+      subscriptions: rows.map((row) => ({
+        id: subscriptionId(row.endpoint),
+        service: new URL(row.endpoint).hostname,
+        createdAt: row.createdAt,
+        thisBrowser: row.endpoint === own,
+      })),
+    });
+  }
+
+  /**
+   * Stops alerts for good to the subscription the list gave `id`. Safe to repeat; an unknown or
+   * already revoked id changes nothing and answers the same.
+   */
+  revokeSubscriptionById(
+    id: string,
+    input: unknown,
+    authorized: () => void,
+  ): AssistantPushSubscriptionResponse {
+    assistantPushSubscriptionIdSchema.parse(id);
+    z.object({}).strict().parse(input);
+    const revoked = transaction(this.db, () => {
+      authorized();
+      const active = this.db
+        .prepare(
+          "SELECT endpoint FROM push_subscriptions WHERE revokedAt IS NULL",
+        )
+        .all() as { endpoint: string }[];
+      const named = active.find((row) => subscriptionId(row.endpoint) === id);
+      if (!named) return false;
+      this.db
+        .prepare(
+          "UPDATE push_subscriptions SET revokedAt = ? WHERE endpoint = ?",
+        )
+        .run(this.now(), named.endpoint);
+      return true;
+    });
+    if (revoked) this.options.attentionChanged?.();
+    return pushState(false);
   }
 
   /**
@@ -2597,6 +2652,10 @@ function pushEndpointOf(input: unknown): string | null {
     throw error;
   }
 }
+
+/** Names a subscription to the web app without giving away its endpoint, which is secret. */
+const subscriptionId = (endpoint: string) =>
+  createHash("sha256").update(endpoint).digest("base64url");
 
 function pushState(active: boolean): AssistantPushSubscriptionResponse {
   return validated(assistantPushSubscriptionResponseSchema, {

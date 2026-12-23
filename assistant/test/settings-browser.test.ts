@@ -6,6 +6,7 @@ import {
   browserTest as test,
   createFixture,
   fakeMcpClients,
+  recordingPush,
   signedInPage,
   signIn,
   until,
@@ -298,4 +299,83 @@ test("a credential's delivery changes from its row in Settings and stays chosen 
   );
   await page.reload();
   assert.equal(await row.getByLabel("Delivery for T3").inputValue(), "muted");
+});
+
+test("Settings lists every browser with alerts on, marks this one, and turns another off", async (t, browser) => {
+  const f = await createFixture(t, {
+    agent: { runtime: "claude" },
+    attention: { vapidSubject: "mailto:operator@example.com" },
+  });
+  const web = await f.startWeb();
+  const push = recordingPush();
+  const own = push.subscription();
+  const lost = push.subscription("https://web.push.apple.com/lost-phone");
+  for (const subscription of [own, lost])
+    f.service.assistant.subscribe(subscription, () => {});
+  const context = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+  });
+  t.after(() => context.close());
+  await context.addInitScript((endpoint) => {
+    const subscription = { endpoint };
+    Object.defineProperty(navigator, "serviceWorker", {
+      value: {
+        getRegistration: async () => ({
+          pushManager: { getSubscription: async () => subscription },
+        }),
+      },
+    });
+  }, own.endpoint);
+  const page = await context.newPage();
+  page.setDefaultTimeout(5000);
+  await signIn(page, web, "/settings");
+  const section = page.getByRole("region", { name: "Notifications" });
+  const rows = section
+    .getByRole("list", { name: "Browsers with alerts on" })
+    .getByRole("listitem");
+  const mine = rows.filter({ hasText: "This browser" });
+  await mine.getByText("Google").waitFor();
+  assert.equal(await rows.count(), 2);
+  // This browser keeps its own control above the list.
+  assert.equal(await mine.getByRole("button").count(), 0);
+  await section.getByRole("button", { name: "Turn off alerts" }).waitFor();
+
+  const other = rows.filter({ hasText: "Apple" });
+  await other.getByRole("button", { name: /^Turn off Apple/ }).click();
+  await other.waitFor({ state: "detached" });
+  assert.equal(await rows.count(), 1);
+  assert.equal(
+    await section
+      .getByRole("heading", { name: "Browsers with alerts on" })
+      .evaluate((el) => el === document.activeElement),
+    true,
+  );
+  assert.deepEqual(
+    f.db
+      .prepare(
+        "SELECT endpoint FROM push_subscriptions WHERE revokedAt IS NULL",
+      )
+      .all()
+      .map((row) => row.endpoint),
+    [own.endpoint],
+  );
+});
+
+test("a browser that can't take alerts still lists the others and turns one off", async (t, browser) => {
+  const { f, web } = await signedInPage(t, browser);
+  await f.configure({
+    agent: { runtime: "claude" },
+    attention: { vapidSubject: "mailto:operator@example.com" },
+  });
+  f.service.assistant.subscribe(recordingPush().subscription(), () => {});
+  const page = await browser.newPage();
+  page.setDefaultTimeout(5000);
+  await page.addInitScript(() => {
+    Reflect.deleteProperty(window, "PushManager");
+  });
+  await signIn(page, web, "/settings");
+  const section = page.getByRole("region", { name: "Notifications" });
+  await section.getByText(/^Alerts aren't available in this browser/).waitFor();
+  await section.getByRole("button", { name: /^Turn off Google/ }).click();
+  await section.getByText("No browser has alerts on.").waitFor();
 });

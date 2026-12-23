@@ -59,6 +59,8 @@ and `/api/logout`.
 | `POST /push/subscriptions` | `{endpoint, keys: {p256dh, auth}}` | `200` with `{apiVersion: 1, subscription: {active}}`: `false` for a revoked endpoint; `409 conflict` while `attention.vapidSubject` is unset |
 | `POST /push/subscriptions/revoke` | `{endpoint}` | `200` with `{apiVersion: 1, subscription: {active: false}}` |
 | `POST /push/subscriptions/status` | `{endpoint}` | `200` with `{apiVersion: 1, subscription: {active}}` |
+| `POST /push/subscriptions/list` | `{endpoint?}`, the asking browser's own | `200` with `{apiVersion: 1, subscriptions: [{id, service, createdAt, thisBrowser}]}`: the active ones, newest first |
+| `POST /push/subscriptions/{id}/revoke` | `{}` | `200` with `{apiVersion: 1, subscription: {active: false}}`, whether or not `id` named an active one |
 | `POST /looks` | `{commandId, page, alert}` | `200` with `{apiVersion: 1, lookId}`, the same on a replay |
 | `GET /looks` | no query | `200` with `{apiVersion: 1, days: [{day, looks, alertLooks}]}` |
 | `GET /settings/check-ins` | no query; browser session only | `200` with `{apiVersion: 1, checkIns, systemTimeZone}` |
@@ -704,8 +706,13 @@ active one's keys; for a revoked endpoint it changes nothing and answers `active
 most 20 are active at once, and only a new endpoint counts against that. Revoking stops alerts
 to an endpoint for good, and records one cab has not seen, so a subscribe for it arriving late
 is refused. Status reports whether alerts go to an endpoint. A revoke or status for something
-that is no push endpoint answers `active: false` and writes nothing. No response carries an
-endpoint or keys. Push routes accept a browser session only.
+that is no push endpoint answers `active: false` and writes nothing.
+
+The list gives each active subscription's push service host, when it was turned on, whether it
+is the asking browser's, and an opaque `id`, its endpoint's SHA-256 in base64url. Revoking by
+`id` stops alerts to another browser, such as a lost device's, exactly as revoking its endpoint
+does; an unknown or already revoked `id` changes nothing and answers the same, and a malformed
+one is `400 invalid-input`. No response carries an endpoint or keys. Push routes accept a browser session only.
 
 Known limits:
 
@@ -1310,7 +1317,7 @@ beside the `Failed` badge. An operator stop keeps precedence: a stopped run is n
 
 ## Settings
 
-The web app's Settings page (`/settings`) edits check-in times, shows alerts on this browser
+The web app's Settings page (`/settings`) edits check-in times, shows alerts on this browser and the others with alerts on
 (the push routes in [Attention](#attention)) and manages the bearer credentials agents outside
 cab connect with. Its routes accept a browser session only: a bearer credential of either
 scope gets `403 forbidden`, so no credential can read the configuration, list credentials or
@@ -1584,7 +1591,7 @@ Every operation accepts one of two:
   change stream alone does not keep a sign-in. Sessions are held in memory, so restarting the
   service ends every sign-in and signs a lost device out; it does not revoke bearer
   credentials, which [Settings](#settings) revokes, or stop alerts to a device already
-  subscribed. A changed password applies from the next restart. At most 256 sessions are held; a new one evicts the oldest
+  subscribed, which Settings → Notifications turns off. A changed password applies from the next restart. At most 256 sessions are held; a new one evicts the oldest
   anonymous session, or, when all are signed in, the least recently used sign-in.
 - **Bearer credential.** `Authorization: Bearer` with a credential from
   `cab-assistant credential issue`: `GET` needs `read` scope and `POST` needs

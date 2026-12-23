@@ -16,6 +16,7 @@ import {
   hostConnectionResult,
   loopbackOriginNote,
   parseTimes,
+  pushServiceName,
   remoteConnectCommand,
   remoteDisconnectConfirmation,
   settingsRefusal,
@@ -247,6 +248,18 @@ test("alerts name the Home Screen only on an iPhone or iPad in a secure browser 
     alertsUnavailableMessage({ ...open, standalone: true }),
     generic,
   );
+});
+
+test("a push service reads as its maker, or as its host when unknown", () => {
+  for (const [host, name] of [
+    ["web.push.apple.com", "Apple"],
+    ["fcm.googleapis.com", "Google"],
+    ["updates.push.services.mozilla.com", "Mozilla"],
+    ["wns2-par02p.notify.windows.com", "Microsoft"],
+    ["push.example.com", "push.example.com"],
+    ["apple.com.example.com", "apple.com.example.com"],
+  ] as const)
+    assert.equal(pushServiceName(host), name);
 });
 
 test("a credential's delivery and interruptions read as Settings shows them", () => {

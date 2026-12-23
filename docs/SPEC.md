@@ -3830,7 +3830,12 @@ sign-in, and it never answers, approves or changes anything. Pushes go over HTTP
 browser vendors' push services, encrypted with a key kept in an owner-only file beside
 the operator auth file, with bounded concurrency, timeouts and retries; a push service
 that reports a subscription gone revokes it. The operator can send a test, turn off this
-browser, and revoke any other from Settings, and a revoked browser turns on again. Where
+browser, and revoke any other from Settings, and a revoked browser turns on again.
+Settings → Notifications lists every browser with alerts on, also in a browser that can't take
+alerts itself. A row shows the push service (Apple, Google, Mozilla or Microsoft, else its
+host) and when alerts were turned on, and marks this browser, which keeps its own control;
+each other row has "Turn off", which stops alerts to that browser, such as a lost phone's,
+until they are turned on again there. cab stores no device name, and the list never carries an endpoint or keys. Where
 the platform allows, the page closes a notification once its request leaves the Inbox.
 The push worker is `/service-worker.js` with scope `/`. A browser turned on before the app
 moved to the root still has a worker at scope `/app/`; on its first signed-in load the page

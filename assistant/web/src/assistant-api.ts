@@ -12,6 +12,7 @@ import {
   assistantLooksSchema,
   assistantPinResponseSchema,
   assistantPushKeyResponseSchema,
+  assistantPushListResponseSchema,
   assistantPushSubscriptionResponseSchema,
   assistantSearchResponseSchema,
   assistantStandingInstructionListResponseSchema,
@@ -319,6 +320,23 @@ export class AssistantClient {
       assistantPushSubscriptionResponseSchema,
       `${assistantApiPrefix}/push/subscriptions/status`,
       post({ endpoint }, csrfToken),
+    );
+  }
+
+  /** The browsers alerts go to; `endpoint` is this one's, if it has a subscription. */
+  listPush(endpoint: string | undefined, csrfToken: string) {
+    return this.request(
+      assistantPushListResponseSchema,
+      `${assistantApiPrefix}/push/subscriptions/list`,
+      post(endpoint === undefined ? {} : { endpoint }, csrfToken),
+    );
+  }
+
+  revokePushById(id: string, csrfToken: string) {
+    return this.request(
+      assistantPushSubscriptionResponseSchema,
+      `${assistantApiPrefix}/push/subscriptions/${encodeURIComponent(id)}/revoke`,
+      post({}, csrfToken),
     );
   }
 

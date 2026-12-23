@@ -9,6 +9,7 @@ import { alertTitle } from "../server/attention.js";
 import {
   assistantDecisionResponseSchema,
   assistantInboxResponseSchema,
+  assistantPushListResponseSchema,
   assistantPushSubscriptionResponseSchema,
   assistantThreadResponseSchema,
   assistantTodayResponseSchema,
@@ -538,6 +539,156 @@ test("a revoked subscription, or one its push service no longer knows, is sent n
   ]);
   await s.evaluate();
   assert.equal(s.push.sent.length, 2);
+});
+
+test("browsers with alerts on are listed without endpoints or keys, and one turned off by id is sent nothing until it subscribes afresh", async (t) => {
+  const s = await setup(t);
+  const list = async (body: unknown = {}) => {
+    const response = await s.client.post(
+      `${api}/push/subscriptions/list`,
+      body,
+    );
+    assert.equal(response.status, 200);
+    const text = await response.text();
+    return {
+      text,
+      rows: assistantPushListResponseSchema.parse(JSON.parse(text))
+        .subscriptions,
+    };
+  };
+  const revoke = async (id: string, body: unknown = {}) => {
+    const response = await s.client.post(
+      `${api}/push/subscriptions/${id}/revoke`,
+      body,
+    );
+    return { status: response.status, body: await response.json() };
+  };
+  const stored = () =>
+    s.f.db
+      .prepare("SELECT * FROM push_subscriptions ORDER BY endpoint")
+      .all()
+      .map((row) => ({ ...row }));
+  const lost = s.push.subscription(
+    "https://web.push.apple.com/secret-lost-path?token=secret-query",
+  );
+  const mine = s.push.subscription();
+  for (const subscription of [lost, mine]) {
+    assert.equal(
+      (await s.client.post(`${api}/push/subscriptions`, subscription)).status,
+      200,
+    );
+    s.advance(minute);
+  }
+
+  const { text, rows } = await list({ endpoint: mine.endpoint });
+  assert.deepEqual(
+    rows.map(({ id: _, ...row }) => row),
+    [
+      {
+        service: "fcm.googleapis.com",
+        createdAt: start + minute,
+        thisBrowser: true,
+      },
+      { service: "web.push.apple.com", createdAt: start, thisBrowser: false },
+    ],
+  );
+  for (const { endpoint, keys } of [lost, mine])
+    for (const secret of [
+      endpoint,
+      new URL(endpoint).pathname,
+      keys.p256dh,
+      keys.auth,
+    ])
+      assert.equal(text.includes(secret), false);
+  assert.equal(text.includes("secret"), false);
+  // Without an endpoint no row is this browser's.
+  assert.deepEqual(
+    (await list()).rows.map((row) => row.thisBrowser),
+    [false, false],
+  );
+
+  // An unknown id changes nothing, and answers as a real one does; a malformed one is refused.
+  const before = stored();
+  const unknown = await revoke("A".repeat(43));
+  assert.equal(unknown.status, 200);
+  assert.equal((await revoke("not-an-id")).status, 400);
+  const lostId = rows[1]?.id ?? "";
+  assert.equal((await revoke(lostId, { endpoint: lost.endpoint })).status, 400);
+  assert.deepEqual(stored(), before);
+
+  assert.deepEqual(await revoke(lostId), unknown);
+  assert.equal(await s.active(lost.endpoint), false);
+  assert.deepEqual(
+    (await list()).rows.map((row) => row.id),
+    [rows[0]?.id],
+  );
+  const after = stored();
+  s.advance(minute);
+  assert.deepEqual(await revoke(lostId), unknown);
+  assert.deepEqual(stored(), after);
+
+  await s.asked([
+    { question: "Which train should I take?", deadline: iso(s.now + hour) },
+  ]);
+  await s.evaluate();
+  assert.deepEqual(
+    s.push.sent.map((request) => request.endpoint),
+    [mine.endpoint],
+  );
+
+  // The lost browser's old endpoint stays refused; a fresh one is alerted again.
+  const again = await s.client.post(`${api}/push/subscriptions`, lost);
+  assert.deepEqual((await again.json()).subscription, { active: false });
+  const fresh = await s.subscribe();
+  await s.asked([
+    { question: "Which hotel should I book?", deadline: iso(s.now + hour) },
+  ]);
+  await s.evaluate();
+  assert.deepEqual(
+    s.push.sent
+      .slice(1)
+      .map((request) => request.endpoint)
+      .sort(),
+    [mine.endpoint, fresh].sort(),
+  );
+});
+
+test("listing browsers and turning one off by id need a signed-in browser session and its CSRF token", async (t) => {
+  const s = await setup(t);
+  const endpoint = await s.subscribe();
+  const listed = await s.client.post(`${api}/push/subscriptions/list`, {});
+  const id = assistantPushListResponseSchema.parse(await listed.json())
+    .subscriptions[0]?.id;
+  const { token } = s.f.service.credentials.issue({
+    name: "script",
+    scope: "read-write",
+  });
+  const anonymous = await fetch(`${s.web.origin}/api/session`);
+  const cookie = anonymous.headers.get("set-cookie")?.split(";")[0] ?? "";
+  const { csrfToken } = (await anonymous.json()) as { csrfToken: string };
+  for (const path of ["list", `${id}/revoke`]) {
+    const status = async (headers: Record<string, string>) =>
+      (
+        await fetch(`${s.web.origin}${api}/push/subscriptions/${path}`, {
+          method: "POST",
+          headers: {
+            origin: s.web.origin,
+            "content-type": "application/json",
+            ...headers,
+          },
+          body: "{}",
+        })
+      ).status;
+    assert.equal(await status({}), 401);
+    assert.equal(await status({ cookie, "x-csrf-token": csrfToken }), 401);
+    assert.equal(await status({ cookie: s.client.cookie }), 403);
+    assert.equal(
+      await status({ cookie: s.client.cookie, "x-csrf-token": csrfToken }),
+      403,
+    );
+    assert.equal(await status({ authorization: `Bearer ${token}` }), 403);
+  }
+  assert.equal(await s.active(endpoint), true);
 });
 
 test("a risk found with no subscription is alerted once one is added", async (t) => {

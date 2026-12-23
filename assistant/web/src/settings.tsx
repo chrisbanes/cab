@@ -22,8 +22,8 @@ import {
 import { type McpClient, mcpClients } from "../../server/mcp-setup.js";
 import { ClientError } from "./api.js";
 import type { AssistantClient } from "./assistant-api.js";
-import { Button, ResourceStatus, StatusBadge } from "./components.js";
-import { Notifications } from "./notifications.js";
+import { Button, ResourceStatus, StatusBadge, When } from "./components.js";
+import { browserSubscription, Notifications } from "./notifications.js";
 import { useResource } from "./resource.js";
 import {
   alertsUnavailableMessage,
@@ -40,6 +40,7 @@ import {
   hostConnectionResult,
   loopbackOriginNote,
   parseTimes,
+  pushServiceName,
   remoteConnectCommand,
   remoteDisconnectConfirmation,
   scopeLabels,
@@ -47,6 +48,7 @@ import {
   type WeekendMode,
   weekendMode,
 } from "./settings-presentation.js";
+import { fullDate } from "./date-presentation.js";
 import { onIos } from "./platform.js";
 import { sourceAppLabels } from "./decision-presentation.js";
 
@@ -87,27 +89,120 @@ export function Settings({
         Edits here apply at once; config.json and the CLI see the same values.
       </p>
       <CheckInSettings client={client} session={session} />
-      <section className="settings-section" aria-labelledby="alerts-heading">
-        <h2 id="alerts-heading" className="section-heading">
-          Notifications
-        </h2>
-        <p className="body muted">
-          Alerts for time-sensitive decisions on this browser.
-        </p>
-        {pushSupported() ? (
-          <Notifications client={client} session={session} />
-        ) : (
-          <p className="body" role="status">
-            {alertsUnavailableMessage({
-              secureContext: window.isSecureContext,
-              ios: onIos(),
-              standalone: standalone(),
-            })}
-          </p>
-        )}
-      </section>
+      <NotificationSettings client={client} session={session} />
       <ConnectedAgents client={client} session={session} />
     </div>
+  );
+}
+
+/** Alerts on this browser, then every browser with alerts on, each other one with Turn off. */
+function NotificationSettings({
+  client,
+  session,
+}: {
+  client: AssistantClient;
+  session: Session;
+}) {
+  const loader = useCallback(async () => {
+    // A failed lookup still lists the browsers; this one just isn't marked.
+    const own = pushSupported()
+      ? await browserSubscription().catch(() => null)
+      : null;
+    return client.listPush(own?.endpoint, session.csrfToken);
+  }, [client, session.csrfToken]);
+  const { state, refresh } = useResource(
+    `${session.csrfToken}:browsers`,
+    loader,
+  );
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+
+  const turnOff = async (id: string) => {
+    setBusy(true);
+    setNotice(null);
+    try {
+      await client.revokePushById(id, session.csrfToken);
+      // The pressed button leaves with its row.
+      heading.current?.focus();
+    } catch (error) {
+      if (codeOf(error) !== "unauthenticated")
+        setNotice("Couldn't turn alerts off for that browser. Try again.");
+    } finally {
+      setBusy(false);
+      void refresh();
+    }
+  };
+
+  const browsers = state.data?.subscriptions;
+  return (
+    <section className="settings-section" aria-labelledby="alerts-heading">
+      <h2 id="alerts-heading" className="section-heading">
+        Notifications
+      </h2>
+      <p className="body muted">
+        Alerts for time-sensitive decisions on this browser.
+      </p>
+      {pushSupported() ? (
+        <Notifications
+          client={client}
+          session={session}
+          onChange={() => void refresh()}
+        />
+      ) : (
+        <p className="body" role="status">
+          {alertsUnavailableMessage({
+            secureContext: window.isSecureContext,
+            ios: onIos(),
+            standalone: standalone(),
+          })}
+        </p>
+      )}
+      <h3 id="browsers-heading" ref={heading} tabIndex={-1}>
+        Browsers with alerts on
+      </h3>
+      <ResourceStatus
+        state={state}
+        retry={() => void refresh()}
+        label="Browsers"
+      />
+      {notice && (
+        <p className="metadata" role="alert">
+          {notice}
+        </p>
+      )}
+      {browsers &&
+        (browsers.length === 0 ? (
+          <p className="body muted">No browser has alerts on.</p>
+        ) : (
+          <ul className="settings-browsers" aria-labelledby="browsers-heading">
+            {browsers.map(({ id, service, createdAt, thisBrowser }) => (
+              <li key={id}>
+                <div>
+                  <p className="body">
+                    {pushServiceName(service)}
+                    {thisBrowser && <strong> · This browser</strong>}
+                  </p>
+                  <p className="metadata muted">
+                    Turned on <When at={createdAt} />
+                  </p>
+                </div>
+                {!thisBrowser && (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    disabled={busy}
+                    aria-label={`Turn off ${pushServiceName(service)}, turned on ${fullDate(createdAt)}`}
+                    onClick={() => void turnOff(id)}
+                  >
+                    Turn off
+                  </Button>
+                )}
+              </li>
+            ))}
+          </ul>
+        ))}
+    </section>
   );
 }
 
