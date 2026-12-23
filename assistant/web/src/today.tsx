@@ -1,7 +1,8 @@
 import {
-  type KeyboardEvent,
+  createContext,
   type ReactNode,
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -9,7 +10,19 @@ import {
   useState,
 } from "react";
 import { flushSync } from "react-dom";
-import { GitBranch, Globe, MessagesSquare } from "lucide-react";
+import {
+  AlarmClock,
+  ArrowUpRight,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  CircleAlert,
+  CircleX,
+  GitBranch,
+  Globe,
+  MessagesSquare,
+  TriangleAlert,
+} from "lucide-react";
 import {
   canSupplyCustomText,
   type Evidence,
@@ -25,7 +38,8 @@ import type { Session } from "../../server/contracts.js";
 import { ClientError } from "./api.js";
 import type { AssistantClient } from "./assistant-api.js";
 import { randomUUID } from "./browser-crypto.js";
-import { Button, ResourceStatus, StatusBadge } from "./components.js";
+import { Button, ResourceStatus, When } from "./components.js";
+import { shortDate } from "./date-presentation.js";
 import {
   cardCount,
   cardFrame,
@@ -35,12 +49,17 @@ import {
   closureNote,
   contextLine,
   decisionChip,
+  type DecisionChip,
+  notConfirmedChip,
   collapsedFacts,
   draftClearedNote,
   earlierNote,
   evidenceStatusLabels,
   type Fact,
-  groupDecisions,
+  moreEvidenceLabel,
+  type TodayItem,
+  todaySections,
+  waitingCount,
   keyedOptions,
   lineageNote,
   outsideNote,
@@ -52,8 +71,7 @@ import {
   settledAnnouncement,
   settledElsewhereNote,
   snoozeChoices,
-  statusLabel,
-  statusLabels,
+  settledNote,
   undoCancelledNote,
   watchNote,
   webLink,
@@ -64,12 +82,13 @@ import { answerSummary } from "./question-response-state.js";
 import { useResource } from "./resource.js";
 import { store, stored } from "./safe-storage.js";
 import { Alert } from "./ui/alert.js";
-import { Badge } from "./ui/badge.js";
 import { buttonVariants } from "./ui/button.js";
 import { Textarea } from "./ui/textarea.js";
 import { UndoNotice, useUndoWindow } from "./undo-window.js";
 import { cn } from "./lib/utils.js";
 import { useChanges } from "./changes.js";
+import cabSign from "./assets/cab-sign.svg";
+import cabSignUnlit from "./assets/cab-sign-unlit.svg";
 import "./assistant.css";
 
 const pollMs = 5000;
@@ -132,9 +151,6 @@ function keptDraft(
   }
 }
 
-// The Today card left open, so coming back finds it as it was.
-const openCardKey = "cab.assistant.today-open.v1";
-
 type Settled = "answered" | "dismissed";
 
 // By position: an agent's question and option ids never shape DOM ids.
@@ -142,19 +158,36 @@ const questionDomId = (decisionId: string, index: number) =>
   `decision-${decisionId}-q${index}`;
 const ownWordsId = (questionId: string) => `${questionId}-other-text`;
 
-// The Badge variant for each state chip tone (design/DESIGN.md "Today cards").
-const chipVariants = {
-  attn: "attention",
-  idle: "secondary",
-  risk: "destructive",
+const chipIcons = {
+  "at-risk": TriangleAlert,
+  "not-confirmed": CircleAlert,
+  "not-delivered": CircleX,
+  snoozed: AlarmClock,
 } as const;
 
+/** A state's words with its icon beside them; at risk and not confirmed are solid amber. */
+function StateChip({
+  chip,
+  className,
+}: {
+  chip: DecisionChip;
+  className?: string;
+}) {
+  const Icon = chip.icon && chipIcons[chip.icon];
+  return (
+    <span className={cn("decision-chip", className)} data-tone={chip.tone}>
+      {Icon && <Icon aria-hidden="true" size={14} />}
+      {chip.words}
+    </span>
+  );
+}
+
+/** Where Today's keys do nothing: text fields, dialogs and open menus (design/DESIGN.md "Today keys"). */
+const keysIgnoredIn =
+  "input:not([type=radio]):not([type=checkbox]), textarea, select, [contenteditable], dialog, [role=dialog], .snooze-menu[open], .shell-menu[data-open]";
+
 const shownTime = (at: number) => new Date(at).toLocaleString();
-const shownDay = (at: number) =>
-  new Date(at).toLocaleDateString(undefined, {
-    day: "numeric",
-    month: "short",
-  });
+const shownDay = (at: number) => shortDate(at, Date.now());
 
 /** A keyed snooze, archive or restore request: `send` puts its fixed body under `commandId`. */
 interface Command {
@@ -287,8 +320,31 @@ export function SnoozeMenu({
   onSnooze: (until: number) => void;
 }) {
   const menu = useRef<HTMLDetailsElement>(null);
+  const [open, setOpen] = useState(false);
+  // A click outside closes it, as Escape does.
+  useEffect(() => {
+    if (!open) return;
+    const outside = (event: PointerEvent) => {
+      if (menu.current && !menu.current.contains(event.target as Node))
+        menu.current.open = false;
+    };
+    document.addEventListener("pointerdown", outside);
+    return () => document.removeEventListener("pointerdown", outside);
+  }, [open]);
   return (
-    <details ref={menu} className="snooze-menu">
+    <details
+      ref={menu}
+      className="snooze-menu"
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+      onKeyDown={(event) => {
+        if (event.key !== "Escape" || !menu.current?.open) return;
+        // Escape closes the menu alone, never an Undo window as well.
+        event.stopPropagation();
+        event.nativeEvent.stopImmediatePropagation();
+        menu.current.open = false;
+        menu.current.querySelector("summary")?.focus();
+      }}
+    >
       <summary
         className={cn(
           buttonVariants({ variant: "outline" }),
@@ -316,20 +372,6 @@ export function SnoozeMenu({
         ))}
       </div>
     </details>
-  );
-}
-
-/**
- * What the agent checked: its first four facts as a label and value table, then every other
- * item. React text only, with a link just for an http(s) source.
- */
-function EvidenceList({ evidence }: { evidence: Evidence }) {
-  const { facts, rest } = collapsedFacts(evidence);
-  return (
-    <>
-      <FactsTable facts={facts} />
-      <OtherEvidence rest={rest} />
-    </>
   );
 }
 
@@ -429,9 +471,9 @@ export function DecisionCard({
   snoozing,
   threadLink,
   highlighted,
-  keys,
-  expanded,
-  onExpand,
+  today = false,
+  active = false,
+  onUnconfirmed,
 }: {
   decision: AssistantDecision;
   client: AssistantClient;
@@ -449,15 +491,16 @@ export function DecisionCard({
   threadLink?: boolean;
   /** The decision a link opened, marked until the page is left. */
   highlighted?: boolean;
-  /** J and K move between this card and its neighbours (Today's list handles them). */
-  keys?: boolean;
-  /** Whether Today's card shows everything below its body. */
-  expanded?: boolean;
+  /** Today's question pane: cab's frame, then the agent's body (design/DESIGN.md "Today"). */
+  today?: boolean;
   /**
-   * Opens or closes the card: given only in Today, whose card has cab's frame and opens in
-   * place (design/DESIGN.md "Today cards"); without it the card shows everything.
+   * The question open in Today: shown, and keys pressed outside any card reach it. Today keeps
+   * every other one mounted but hidden, so its draft, Retry and any Undo window running on it go
+   * on while another is open.
    */
-  onExpand?: (open: boolean) => void;
+  active?: boolean;
+  /** Whether an answer or dismissal's outcome is unknown, awaiting Retry or Discard. */
+  onUnconfirmed?: (unconfirmed: boolean) => void;
 }) {
   const own = useCommand(onSnoozed);
   const undo = useUndoWindow();
@@ -473,7 +516,6 @@ export function DecisionCard({
         ),
       until === null ? "Couldn't end the snooze." : "Couldn't snooze.",
     );
-  const chip = decisionChip(decision, Date.now(), null);
   const preparation = preparationNote(decision);
   const [kept] = useState(() => keptDraft(decision));
   // What the form starts on; kept across an update until the new revision's own.
@@ -542,6 +584,13 @@ export function DecisionCard({
     answers: QuestionAnswers;
   } | null>(null);
   // Kept across an update, so an open card stays open; a new revision starts from its own form.
+  const chip = unconfirmed
+    ? notConfirmedChip
+    : decisionChip(decision, Date.now(), null);
+  // Today's list marks the row too.
+  const unsettled = unconfirmed !== null;
+  useEffect(() => onUnconfirmed?.(unsettled), [onUnconfirmed, unsettled]);
+  // Kept across an update, so an open card stays open; a new revision starts from its own form.
   const [revision, setRevision] = useState(decision.revision);
   if (revision !== decision.revision) {
     const fresh = decision.form ? initialAnswers(decision.form) : {};
@@ -570,7 +619,6 @@ export function DecisionCard({
   const headingId = `decision-${decision.id}-question`;
   const formId = `decision-${decision.id}-form`;
   const open = decision.status === "open";
-  const status = statusLabels[decision.status];
   // A settled decision shows what was recorded, never the form's preselection or a draft.
   const shownAnswers = open ? answers : (decision.answers ?? {});
 
@@ -679,6 +727,21 @@ export function DecisionCard({
     if (!onRecommended || settling) return;
     answerWithin(recommended.label, answers);
   };
+  // Whether an option's card is on screen: its middle inside the scrolling pane, or the window.
+  const onScreen = (index: number) => {
+    const shown = document
+      .getElementById(`${questionDomId(decision.id, 0)}-option${index}`)
+      ?.closest(".decision-option");
+    if (!shown || !card.current?.checkVisibility()) return false;
+    const pane = card.current.closest(".today-detail");
+    const { top, bottom } =
+      pane && pane.scrollHeight > pane.clientHeight
+        ? pane.getBoundingClientRect()
+        : { top: 0, bottom: window.innerHeight };
+    const box = shown.getBoundingClientRect();
+    const middle = (box.top + box.bottom) / 2;
+    return box.height > 0 && middle > top && middle < bottom;
+  };
   const answerKeyed = (digit: number) => {
     const option = keyed?.options[digit - 1];
     // Custom text, even hidden behind the toggle, is never replaced by a key, as with Enter.
@@ -687,7 +750,8 @@ export function DecisionCard({
       !option ||
       settling ||
       frozen ||
-      answers[keyed.questionId]?.text
+      answers[keyed.questionId]?.text ||
+      !onScreen(digit - 1)
     )
       return;
     const chosen = {
@@ -707,23 +771,71 @@ export function DecisionCard({
     undo.cancel();
     card.current?.focus();
   };
-  // Today's card shows its frame, title, main element, context line and action row; the rest
-  // stays mounted but hidden until it opens, so drafts and the form survive.
-  const today = onExpand !== undefined;
-  const collapsed = today && !expanded;
-  const detailsId = `decision-${decision.id}-details`;
   // A thread's card shows a question's description in its form; a Notice has no form.
   const context = today || asksNothing ? contextLine(decision) : null;
-  // A decision whose answer needs choosing or typing first opens rather than answers.
+  // Enter on a decision whose answer needs choosing or typing goes to its first field.
   const needsInput =
     open && decision.form !== null && !onRecommended && !retrying;
-  const openToAnswer = () => {
-    flushSync(() => onExpand?.(true));
+  const toFirstField = () =>
     document
       .getElementById(formId)
       ?.querySelector<HTMLElement>("input:not(:disabled), textarea")
       ?.focus();
+  /**
+   * Escape ends an Undo window; 1 to 9 answer with that option; Enter answers with the recommended
+   * option, or goes to the first field. `onCard`: pressed inside the card, else outside any card
+   * while it is Today's open question.
+   */
+  const onKey = (
+    event: Pick<
+      globalThis.KeyboardEvent,
+      "key" | "target" | "ctrlKey" | "altKey" | "metaKey" | "preventDefault"
+    >,
+    onCard: boolean,
+  ) => {
+    const target = event.target as HTMLElement;
+    const plain = !event.ctrlKey && !event.altKey && !event.metaKey;
+    if (event.key === "Escape" && undo.pending) undoAction();
+    else if (
+      /^[1-9]$/.test(event.key) &&
+      keyed &&
+      plain &&
+      // A digit on one of the card's options chooses; in a text field or an open menu it
+      // does nothing.
+      !target.closest(keysIgnoredIn)
+    ) {
+      event.preventDefault();
+      answerKeyed(Number(event.key));
+    } else if (
+      event.key === "Enter" &&
+      plain &&
+      (onCard ? target === card.current : target === document.body)
+    ) {
+      if (onRecommended) answerRecommended();
+      else if (today && needsInput) {
+        event.preventDefault();
+        toFirstField();
+      }
+    }
   };
+  const latestKey = useRef(onKey);
+  latestKey.current = onKey;
+  // Today's open question takes keys pressed outside any card, from page load.
+  useEffect(() => {
+    if (!active) return;
+    const pressed = (event: globalThis.KeyboardEvent) => {
+      const target = event.target as Element | null;
+      if (
+        event.defaultPrevented ||
+        target?.closest?.(".decision") ||
+        !card.current?.checkVisibility()
+      )
+        return;
+      latestKey.current(event, false);
+    };
+    document.addEventListener("keydown", pressed);
+    return () => document.removeEventListener("keydown", pressed);
+  }, [active]);
   const title = cardTitle(decision);
   const threadLinks = threadLink && (
     <a href={`/threads/${decision.threadId}?decision=${decision.id}`}>
@@ -733,7 +845,7 @@ export function DecisionCard({
   const outsideLine = decision.outside && (
     <p className="metadata muted decision-lineage">
       <span>{outsideNote(decision)}</span>
-      {/* Today's frame links the source; its expanded card offers Continue. */}
+      {/* Today's frame links the source, and its question offers Continue. */}
       {!today && decision.source && <SourceOpen decision={decision} />}
       {decision.reply && <span>{replyNote(decision)}</span>}
     </p>
@@ -803,16 +915,33 @@ export function DecisionCard({
         End snooze
       </Button>
     );
+  const ownWordsToggle = customQuestions.length > 0 && (
+    <Button
+      type="button"
+      variant="secondary"
+      className="decision-other"
+      id={toggleId}
+      disabled={frozen}
+      aria-expanded={ownWords}
+      aria-controls={
+        ownWords
+          ? customQuestions.map(({ field }) => field).join(" ")
+          : undefined
+      }
+      onClick={toggleOwnWords}
+    >
+      Answer in your own words
+      {!ownWords && heldDraft && (
+        <span className="metadata muted"> · draft kept</span>
+      )}
+    </Button>
+  );
   const actions = open && (
     // During the undo window the notice covers the row's buttons, which keep its height.
     <div className="decision-actions" data-undo={undo.pending || undefined}>
       {/* An unconfirmed answer is retried even if its form is now withheld. */}
       {(retrying ? retrying === "answered" : decision.form !== null) &&
-        (collapsed && needsInput ? (
-          <Button type="button" disabled={settling} onClick={openToAnswer}>
-            Answer…
-          </Button>
-        ) : decision.form ? (
+        (decision.form ? (
           <Button
             type="submit"
             form={formId}
@@ -836,38 +965,29 @@ export function DecisionCard({
             Retry answer
           </Button>
         ))}
-      {asksNothing ? (
-        dismissButton
-      ) : today ? (
+      {retrying ? (
+        // An unknown outcome is retried or let go; nothing else starts until then.
         <>
-          {snoozeButton}
           {dismissButton}
+          <Button
+            type="button"
+            variant="secondary"
+            disabled={sending}
+            onClick={() => {
+              setUnconfirmed(null);
+              setNotice(null);
+            }}
+          >
+            Discard
+          </Button>
         </>
+      ) : asksNothing ? (
+        dismissButton
       ) : (
         <>
-          {dismissButton}
           {snoozeButton}
+          {dismissButton}
         </>
-      )}
-      {customQuestions.length > 0 && !collapsed && (
-        <Button
-          type="button"
-          variant="secondary"
-          id={toggleId}
-          disabled={frozen}
-          aria-expanded={ownWords}
-          aria-controls={
-            ownWords
-              ? customQuestions.map(({ field }) => field).join(" ")
-              : undefined
-          }
-          onClick={toggleOwnWords}
-        >
-          Answer in your own words
-          {!ownWords && heldDraft && (
-            <span className="metadata muted"> · draft kept</span>
-          )}
-        </Button>
       )}
       <UndoNotice text={undo.pending ? undoing : null} onUndo={undoAction} />
     </div>
@@ -924,6 +1044,9 @@ export function DecisionCard({
                 q.description !== decision.question) &&
               !(context && index === 0)
             }
+            labelHidden={
+              decision.form?.questions.length === 1 && q.label === title
+            }
             describedByContext={!!context && index === 0}
             answer={answer}
             showKeys={keyed !== null}
@@ -950,6 +1073,8 @@ export function DecisionCard({
           />
         );
       })}
+      {/* The Other choice, after the options. */}
+      {open && ownWordsToggle}
       <div className="body decision-cleared" role="status">
         {open && cleared && (
           <>
@@ -973,6 +1098,65 @@ export function DecisionCard({
     </form>
   );
   const { facts, rest } = collapsedFacts(decision.evidence);
+  // The same question view in Today and on the thread page, under its page's heading level.
+  const Heading = today ? "h2" : "h3";
+  const questionView = (
+    <>
+      <CardFrame
+        decision={decision}
+        chip={chip?.tone === "attn" ? null : chip}
+      />
+      <Heading id={headingId} className="decision-question decision-title">
+        {title}
+      </Heading>
+      {decision.earlier && (
+        <p className="metadata decision-earlier">
+          <a
+            href={`/threads/${decision.threadId}?decision=${decision.earlier.decisionId}`}
+          >
+            {earlierNote(decision.earlier)}{" "}
+            <span className="decision-earlier-day">
+              {shownDay(decision.earlier.disposedAt)}
+            </span>
+          </a>
+        </p>
+      )}
+      {chip?.tone === "attn" && (
+        <StateChip chip={chip} className="decision-why" />
+      )}
+      {notes}
+      {context && (
+        // Describes the lone question's field, as its description would.
+        <p
+          id={`${questionDomId(decision.id, 0)}-evidence`}
+          className="decision-context"
+        >
+          {context}
+        </p>
+      )}
+      <FactsTable facts={facts} />
+      {rest.length > 0 && (
+        <details className="decision-more">
+          <summary>
+            <ChevronRight aria-hidden="true" size={16} />
+            {moreEvidenceLabel(rest.length)}
+          </summary>
+          <OtherEvidence rest={rest} />
+        </details>
+      )}
+      {(threadLinks || outsideLine || lineage) && (
+        <div className="decision-details">
+          <p className="decision-meta metadata">{threadLinks}</p>
+          {outsideLine}
+          {lineage}
+        </div>
+      )}
+      {form}
+      <ContinueInSource decision={decision} />
+      {notices}
+      {actions}
+    </>
+  );
   return (
     <article
       ref={card}
@@ -980,128 +1164,32 @@ export function DecisionCard({
       className="decision"
       tabIndex={-1}
       aria-labelledby={headingId}
+      hidden={today && !active}
       aria-keyshortcuts={
         [
-          keys && "J K",
-          (onRecommended || (collapsed && needsInput)) && "Enter",
+          today && "J K",
+          (onRecommended || (today && needsInput)) && "Enter",
           keyed?.options.map((_, i) => i + 1).join(" "),
         ]
           .filter(Boolean)
           .join(" ") || undefined
       }
-      onKeyDown={(event) => {
-        const target = event.target as HTMLElement;
-        if (event.key === "Escape" && undo.pending) undoAction();
-        else if (
-          /^[1-9]$/.test(event.key) &&
-          keyed &&
-          // A digit on one of the card's options chooses; in a text field or an open
-          // menu it does nothing.
-          !target.closest(
-            "input:not([type=radio]):not([type=checkbox]), textarea, select, details[open]",
-          ) &&
-          !target.isContentEditable &&
-          !event.ctrlKey &&
-          !event.altKey &&
-          !event.metaKey
-        ) {
-          event.preventDefault();
-          answerKeyed(Number(event.key));
-        } else if (
-          event.key === "Enter" &&
-          event.target === event.currentTarget &&
-          !event.ctrlKey &&
-          !event.altKey &&
-          !event.metaKey
-        ) {
-          if (onRecommended) answerRecommended();
-          // A collapsed card that needs input opens, keeping focus on the card.
-          else if (collapsed && needsInput) onExpand(true);
-        }
-      }}
+      onKeyDown={(event) => onKey(event, true)}
       data-status={decision.status}
       data-highlighted={highlighted || undefined}
       data-today={today || undefined}
-      data-expanded={(today && expanded) || undefined}
     >
-      {today ? (
-        <>
-          <CardFrame decision={decision} chip={chip} />
-          <h3 id={headingId} className="decision-question">
-            <button
-              type="button"
-              className="decision-title"
-              aria-expanded={!collapsed}
-              aria-controls={detailsId}
-              onClick={() => onExpand(collapsed)}
-            >
-              <span className="decision-title-text">{title}</span>
-            </button>
-          </h3>
-          {decision.earlier && (
-            <p className="metadata decision-earlier">
-              <a
-                href={`/threads/${decision.threadId}?decision=${decision.earlier.decisionId}`}
-              >
-                <span className="decision-earlier-answer">
-                  {earlierNote(decision.earlier)}
-                </span>{" "}
-                <span className="decision-earlier-day">
-                  {shownDay(decision.earlier.disposedAt)}
-                </span>
-              </a>
-            </p>
-          )}
-          <FactsTable facts={facts} />
-          {context && (
-            // Describes the lone question's field, as its description would.
-            <p
-              id={`${questionDomId(decision.id, 0)}-evidence`}
-              className="decision-context"
-            >
-              {context}
-            </p>
-          )}
-          <div id={detailsId} className="decision-details" hidden={collapsed}>
-            <p className="decision-meta metadata">{threadLinks}</p>
-            {outsideLine}
-            {lineage}
-            {notes}
-            <OtherEvidence rest={rest} />
-            {form}
-            <ContinueInSource decision={decision} />
-          </div>
-          {notices}
-          {actions}
-        </>
+      {open || today ? (
+        questionView
       ) : (
-        <>
-          <h3 id={headingId} className="decision-question">
-            {title}
-          </h3>
-          <p className="decision-meta metadata">
-            <StatusBadge tone={status.tone}>
-              {statusLabel(decision)}
-            </StatusBadge>
-            {decision.disposedAt !== null && (
-              <span className="muted">
-                {new Date(decision.disposedAt).toLocaleString()}
-              </span>
-            )}
-            {threadLinks}
-          </p>
-          {outsideLine}
-          {lineage}
-          {open && chip && (
-            <Badge variant={chipVariants[chip.tone]}>{chip.words}</Badge>
-          )}
-          {notes}
-          {context && <p className="decision-context">{context}</p>}
-          {actions}
-          {notices}
-          <EvidenceList evidence={decision.evidence} />
-          {form}
-        </>
+        // Settled, it is one line until opened; a link to it opens it.
+        <details className="decision-settled" open={highlighted || undefined}>
+          <summary className="metadata">
+            {settledNote(decision)}{" "}
+            {decision.disposedAt !== null && <When at={decision.disposedAt} />}
+          </summary>
+          {questionView}
+        </details>
       )}
     </article>
   );
@@ -1116,7 +1204,7 @@ function CardFrame({
   chip,
 }: {
   decision: AssistantDecision;
-  chip: ReturnType<typeof decisionChip>;
+  chip: DecisionChip | null;
 }) {
   const frame = cardFrame(decision, onIos(), Date.now());
   return (
@@ -1133,7 +1221,7 @@ function CardFrame({
             : {})}
         >
           {frame.name}
-          <span aria-hidden="true"> ↗</span>
+          <ArrowUpRight aria-hidden="true" size={12} />
         </a>
       ) : (
         <span className="decision-asker">{frame.name}</span>
@@ -1149,16 +1237,12 @@ function CardFrame({
       >
         {frame.asked}
       </time>
-      {chip && (
-        <Badge className="decision-chip" variant={chipVariants[chip.tone]}>
-          {chip.words}
-        </Badge>
-      )}
+      {chip && <StateChip chip={chip} />}
     </p>
   );
 }
 
-/** "Continue in ‹source› ↗": an expanded Today card's way back to where it was asked. */
+/** "Continue in ‹source›", with an opens-elsewhere icon: the way back to where it was asked. */
 function ContinueInSource({ decision }: { decision: AssistantDecision }) {
   const link = sourceLink(decision, onIos());
   if (!link?.href) return null;
@@ -1171,7 +1255,7 @@ function ContinueInSource({ decision }: { decision: AssistantDecision }) {
           : {})}
       >
         Continue in {link.name}
-        <span aria-hidden="true"> ↗</span>
+        <ArrowUpRight aria-hidden="true" size={12} />
       </a>
     </p>
   );
@@ -1181,6 +1265,7 @@ function Question({
   id,
   question: q,
   showDescription,
+  labelHidden = false,
   describedByContext,
   answer,
   showKeys,
@@ -1191,6 +1276,8 @@ function Question({
   id: string;
   question: QuestionForm["questions"][number];
   showDescription: boolean;
+  /** Whether its label only repeats the title above, so it is kept for assistive technology alone. */
+  labelHidden?: boolean;
   answer: QuestionAnswers[string];
   /** Keys 1 to 9 choose its options, so each shows its key. */
   showKeys: boolean;
@@ -1232,7 +1319,9 @@ function Question({
   const multiple = q.kind === "multiple-choice";
   return (
     <fieldset className="decision-field" aria-describedby={describedBy}>
-      <legend className="body">{q.label}</legend>
+      <legend className="body" data-hidden={labelHidden || undefined}>
+        {q.label}
+      </legend>
       {description}
       {q.options.map((option, index) => {
         const optionId = `${id}-option${index}`;
@@ -1261,15 +1350,23 @@ function Question({
                 )
               }
             />
+            {multiple && (
+              <Check className="decision-check" aria-hidden="true" size={14} />
+            )}
+            {/* On desktop the key is the marker; it is never part of the option's name. */}
+            {showKeys && index < 9 && (
+              <span className="decision-key" aria-hidden="true">
+                {index + 1}
+              </span>
+            )}
             <label
               htmlFor={optionId}
               className="body"
-              // Its key shows as a badge that is never part of the option's name.
               data-key={showKeys && index < 9 ? index + 1 : undefined}
             >
               {option.label}
               {q.recommended?.includes(option.id) && (
-                <span className="metadata muted"> · Recommended</span>
+                <span className="decision-recommended"> Recommended</span>
               )}
             </label>
             {option.description && (
@@ -1326,43 +1423,7 @@ export function focusAfterLeaving(
   );
 }
 
-/**
- * J and K move focus to the next and previous decision card of the Decisions section. They act
- * only for focus inside it, never in an editable field, dialog or open menu, and with no Ctrl,
- * Alt or Meta held. From inside a card, K first returns to that card.
- */
-function moveBetweenDecisions(event: KeyboardEvent<HTMLElement>) {
-  const key = event.key.toLowerCase();
-  const target = event.target as Element;
-  if (
-    (key !== "j" && key !== "k") ||
-    event.ctrlKey ||
-    event.altKey ||
-    event.metaKey ||
-    target.closest(
-      "textarea, select, dialog, [role=dialog], [contenteditable], details[open], input:not([type=radio]):not([type=checkbox])",
-    )
-  )
-    return;
-  const cards = [
-    ...event.currentTarget.querySelectorAll<HTMLElement>(
-      ".decision-list .decision",
-    ),
-  ];
-  const at = cards.findIndex((card) => card.contains(target));
-  const inside = at >= 0 && cards[at] !== target;
-  const next =
-    key === "j"
-      ? cards[at < 0 ? 0 : at + 1]
-      : inside
-        ? cards[at]
-        : cards[at < 0 ? cards.length - 1 : at - 1];
-  if (!next) return;
-  event.preventDefault();
-  next.focus();
-}
-
-/** A snoozed Today card: cab's frame with when it wakes, the title, and End snooze for its own snooze. */
+/** A snoozed item in Today's question pane: cab's frame with when it wakes, the title, and End snooze for its own snooze. */
 function SnoozedDecision({
   decision,
   until,
@@ -1378,58 +1439,66 @@ function SnoozedDecision({
 }) {
   const headingId = `snoozed-${decision.id}-title`;
   return (
-    <li className="snoozed-decision">
-      <article className="decision" data-today aria-labelledby={headingId}>
-        {/* A thread's snooze hides it too, until the thread's time. */}
-        <CardFrame
-          decision={decision}
-          chip={decisionChip(
-            { ...decision, snoozedUntil: until },
-            Date.now(),
-            null,
-          )}
-        />
-        <h3 id={headingId} className="decision-question">
-          <a
-            className="decision-title"
-            href={`/threads/${decision.threadId}?decision=${decision.id}`}
+    <article
+      id={`snoozed-${decision.id}`}
+      className="decision"
+      data-today
+      tabIndex={-1}
+      aria-labelledby={headingId}
+    >
+      {/* A thread's snooze hides it too, until the thread's time. */}
+      <CardFrame
+        decision={decision}
+        chip={decisionChip(
+          { ...decision, snoozedUntil: until },
+          Date.now(),
+          null,
+        )}
+      />
+      <h2 id={headingId} className="decision-question decision-title">
+        {cardTitle(decision)}
+      </h2>
+      {contextLine(decision) && (
+        <p className="decision-context">{contextLine(decision)}</p>
+      )}
+      <p className="metadata">
+        <a href={`/threads/${decision.threadId}?decision=${decision.id}`}>
+          Open in thread
+        </a>
+      </p>
+      {command.notice}
+      <div className="decision-actions">
+        {decision.snoozedUntil === null ? (
+          <span className="metadata muted">Snoozed with its thread</span>
+        ) : (
+          <Button
+            type="button"
+            variant="secondary"
+            disabled={command.busy}
+            onClick={() =>
+              command.run(
+                (commandId) =>
+                  client.snoozeDecision(
+                    decision.id,
+                    { commandId, until: null },
+                    session.csrfToken,
+                  ),
+                "Couldn't end the snooze.",
+              )
+            }
           >
-            {cardTitle(decision)}
-          </a>
-        </h3>
-        {command.notice}
-        <div className="decision-actions">
-          {decision.snoozedUntil === null ? (
-            <span className="metadata muted">Snoozed with its thread</span>
-          ) : (
-            <Button
-              type="button"
-              variant="secondary"
-              disabled={command.busy}
-              onClick={() =>
-                command.run(
-                  (commandId) =>
-                    client.snoozeDecision(
-                      decision.id,
-                      { commandId, until: null },
-                      session.csrfToken,
-                    ),
-                  "Couldn't end the snooze.",
-                )
-              }
-            >
-              End snooze
-            </Button>
-          )}
-        </div>
-      </article>
-    </li>
+            End snooze
+          </Button>
+        )}
+      </div>
+    </article>
   );
 }
 
 /**
- * A settled decision whose reply failed, as a Today card until marked done: the recorded answer
- * and why it failed, with Copy reply to send it by hand and Done; the frame links to the source.
+ * A settled decision whose reply failed, in Today's question pane until marked done: the
+ * recorded answer and why it failed, with Copy reply to send it by hand and Done; the frame links
+ * to the source.
  */
 function UndeliveredReply({
   decision,
@@ -1437,127 +1506,276 @@ function UndeliveredReply({
   session,
   command,
   onDone,
-  onLeave,
 }: {
   decision: AssistantDecision;
   client: AssistantClient;
   session: Session;
   command: CommandHandle;
-  /** Done was recorded; the card leaves on the next read. */
+  /** Done was recorded; the reply leaves on the next read. */
   onDone: () => void;
-  /** The card is leaving while it holds focus, however it left (Done, Retry, another session). */
-  onLeave: (id: string) => void;
 }) {
   const [copied, setCopied] = useState<string | null>(null);
   const text = decision.reply?.text ?? null;
-  const card = useRef<HTMLLIElement>(null);
-  // Runs while the card is still in the document, so focus inside it can still be seen.
-  const id = decision.id;
-  useLayoutEffect(() => {
-    const li = card.current;
-    return () => {
-      if (li?.contains(document.activeElement)) onLeave(id);
-    };
-  }, [onLeave, id]);
-  const headingId = `undelivered-${id}-title`;
+  const headingId = `undelivered-${decision.id}-title`;
   return (
-    <li ref={card} className="snoozed-decision" id={`undelivered-${id}`}>
-      <article className="decision" data-today aria-labelledby={headingId}>
-        <CardFrame
-          decision={decision}
-          chip={decisionChip(decision, Date.now(), null)}
-        />
-        <h3 id={headingId} className="decision-question">
-          <a
-            className="decision-title"
-            href={`/threads/${decision.threadId}?decision=${decision.id}`}
-          >
-            {cardTitle(decision)}
-          </a>
-        </h3>
-        <p className="body decision-recorded">{recordedAnswer(decision)}</p>
-        <p className="decision-context decision-failure">
-          {replyNote(decision)}
-        </p>
-        {command.notice}
-        <div className="decision-actions">
-          {text && (
-            <Button
-              type="button"
-              variant="secondary"
-              onClick={() =>
-                // Clipboard is missing outside a secure context: that rejects too.
-                Promise.resolve()
-                  .then(() => navigator.clipboard.writeText(text))
-                  .then(
-                    () => setCopied("Reply copied."),
-                    () => setCopied("Couldn't copy the reply."),
-                  )
-              }
-            >
-              Copy reply
-            </Button>
-          )}
+    <article
+      id={`undelivered-${decision.id}`}
+      className="decision"
+      data-today
+      tabIndex={-1}
+      aria-labelledby={headingId}
+    >
+      <CardFrame
+        decision={decision}
+        chip={decisionChip(decision, Date.now(), null)}
+      />
+      <h2 id={headingId} className="decision-question decision-title">
+        {cardTitle(decision)}
+      </h2>
+      <p className="body decision-recorded">{recordedAnswer(decision)}</p>
+      <p className="decision-context decision-failure">{replyNote(decision)}</p>
+      <p className="metadata">
+        <a href={`/threads/${decision.threadId}?decision=${decision.id}`}>
+          Open in thread
+        </a>
+      </p>
+      {command.notice}
+      <div className="decision-actions">
+        {text && (
           <Button
             type="button"
-            // aria-disabled, not disabled: a disabled button drops focus, which a failure must keep.
-            aria-disabled={command.busy}
-            onClick={() => {
-              if (command.busy) return;
-              command.run(async () => {
-                const done = await client.acknowledgeReply(
-                  decision.id,
-                  session.csrfToken,
-                );
-                onDone();
-                return done;
-              }, "Couldn't mark it done.");
-            }}
+            variant="secondary"
+            onClick={() =>
+              // Clipboard is missing outside a secure context: that rejects too.
+              Promise.resolve()
+                .then(() => navigator.clipboard.writeText(text))
+                .then(
+                  () => setCopied("Reply copied."),
+                  () => setCopied("Couldn't copy the reply."),
+                )
+            }
           >
-            Done
+            Copy reply
           </Button>
-          <span className="metadata" role="status">
-            {copied}
+        )}
+        <Button
+          type="button"
+          // aria-disabled, not disabled: a disabled button drops focus, which a failure must keep.
+          aria-disabled={command.busy}
+          onClick={() => {
+            if (command.busy) return;
+            command.run(async () => {
+              const done = await client.acknowledgeReply(
+                decision.id,
+                session.csrfToken,
+              );
+              onDone();
+              return done;
+            }, "Couldn't mark it done.");
+          }}
+        >
+          Done
+        </Button>
+        <span className="metadata" role="status">
+          {copied}
+        </span>
+      </div>
+    </article>
+  );
+}
+
+type Reading = AssistantTodayResponse["reading"][number];
+type Item = TodayItem<AssistantDecision, Reading>;
+
+/** The element of Today's question pane that shows an item, which takes focus when it opens. */
+const paneId = (item: Pick<Item, "kind" | "id">) => `${item.kind}-${item.id}`;
+
+/** A row of Today's list: who asked, when, one state chip and the title; it opens the item. */
+function TodayRow({
+  item,
+  current,
+  unconfirmed,
+  onFollow,
+}: {
+  item: Item;
+  current: boolean;
+  /** Its answer or dismissal awaits Retry or Discard. */
+  unconfirmed: boolean;
+  onFollow: () => void;
+}) {
+  const now = Date.now();
+  const frame = cardFrame(
+    item.kind === "reading"
+      ? { createdAt: item.reading.createdAt }
+      : item.decision,
+    onIos(),
+    now,
+  );
+  const chip =
+    item.kind === "reading"
+      ? null
+      : unconfirmed
+        ? notConfirmedChip
+        : decisionChip(
+            item.kind === "snoozed"
+              ? { ...item.decision, snoozedUntil: item.until }
+              : item.decision,
+            now,
+            null,
+          );
+  return (
+    <li>
+      <a
+        id={`today-row-${item.id}`}
+        className="today-row"
+        href={`/today/${item.id}`}
+        aria-current={current || undefined}
+        data-quiet={item.kind === "reading" || undefined}
+        onClick={onFollow}
+      >
+        <span className="today-row-frame metadata">
+          <span
+            className="decision-avatar"
+            data-hue={frame.hue}
+            aria-hidden="true"
+          >
+            {frame.initials}
           </span>
-        </div>
-      </article>
+          <span className="decision-asker">{frame.name}</span>
+          {chip && <StateChip chip={chip} />}
+          <span className="decision-asked">{frame.asked}</span>
+        </span>
+        <span className="today-row-title">
+          {item.kind === "reading"
+            ? item.reading.title
+            : cardTitle(item.decision)}
+        </span>
+        {item.kind === "reading" && (
+          <span className="today-row-excerpt metadata muted">
+            {item.reading.text}
+          </span>
+        )}
+      </a>
     </li>
   );
 }
 
-/**
- * Today: every open decision across threads no snooze hides (and any at risk despite one),
- * each answered, dismissed or snoozed on its own; the snoozed ones, each with when it wakes;
- * the settled ones whose reply to their asker failed; and a separate reading list of each thread's latest reply. When a decision leaves, focus
- * moves to the next one, else the previous, else the Decisions heading, and a status line says
- * why.
- */
-export function Today({
+/** A thread's latest reply in Today's question pane, with any next steps it offers. */
+function ReadingDetail({
+  item,
   client,
   session,
+  hidden,
+  onChosen,
 }: {
+  item: Reading;
   client: AssistantClient;
   session: Session;
+  hidden: boolean;
+  onChosen: () => void;
+}) {
+  const headingId = `reading-${item.messageId}-title`;
+  return (
+    <article
+      id={`reading-${item.messageId}`}
+      className="decision reading-item"
+      data-today
+      hidden={hidden}
+      tabIndex={-1}
+      aria-labelledby={headingId}
+    >
+      <h2 id={headingId} className="decision-question decision-title">
+        <a href={`/threads/${item.threadId}`}>{item.title}</a>
+      </h2>
+      <p className="body thread-message-text">{item.text}</p>
+      {item.nextSteps && (
+        <NextSteps
+          steps={item.nextSteps}
+          threadId={item.threadId}
+          client={client}
+          session={session}
+          onChosen={onChosen}
+        />
+      )}
+    </article>
+  );
+}
+
+type TodayResource = ReturnType<typeof useResource<AssistantTodayResponse>>;
+const TodayRead = createContext<TodayResource | null>(null);
+const useTodayRead = () => {
+  const read = useContext(TodayRead);
+  if (!read) throw new Error("Today's read needs a TodayReadProvider.");
+  return read;
+};
+
+/**
+ * One read of Today, for the page and the navigation's sign: on sign-in, on each change and when
+ * the tab is shown, never on a timer, so an unattended page does not keep the sign-in alive. An
+ * open Today polls it as well.
+ */
+export function TodayReadProvider({
+  client,
+  scope,
+  children,
+}: {
+  client: AssistantClient;
+  /** The signed-in session's CSRF token; null reads nothing. */
+  scope: string | null;
+  children: ReactNode;
 }) {
   const loader = useCallback(
     (signal: AbortSignal) => client.readToday(signal),
     [client],
   );
-  const {
-    state,
-    refresh: read,
-    poll,
-  } = useResource<AssistantTodayResponse>(session.csrfToken, loader);
+  const read = useResource<AssistantTodayResponse>(scope, loader);
+  const { poll } = read;
+  useChanges(poll);
+  useEffect(() => {
+    const shown = () => {
+      if (document.visibilityState === "visible") void poll();
+    };
+    document.addEventListener("visibilitychange", shown);
+    return () => document.removeEventListener("visibilitychange", shown);
+  }, [poll]);
+  return <TodayRead value={read}>{children}</TodayRead>;
+}
+
+// Where the phone's list was scrolled when a row opened, so Back returns there.
+let listScroll = 0;
+
+const narrow = () => window.matchMedia("(max-width: 719px)").matches;
+
+/**
+ * Today: a list of every open decision no snooze hides (and any at risk despite one), the
+ * replies not delivered, the Notices, the snoozed and each thread's latest reply, in sections,
+ * beside the one item open at `/today/<id>` (design/DESIGN.md "Today"). Plain `/today` opens the
+ * first decision beside the list, and on a phone shows the list alone. J and K move between
+ * items from anywhere on the page. When the open decision leaves, the next one opens, else the
+ * previous, else none; focus follows it from the question pane, and a status line says why.
+ */
+export function Today({
+  client,
+  session,
+  addressed,
+  onSelect,
+}: {
+  client: AssistantClient;
+  session: Session;
+  /** The item the address opens, or null for plain `/today`. */
+  addressed: string | null;
+  /** Opens an item, or the list alone for null; `replace` keeps the history entry. */
+  onSelect: (id: string | null, replace: boolean) => void;
+}) {
+  const { state, refresh: read, poll } = useTodayRead();
   // A newer refresh aborts the read before it, yet that read still resolves; waiters follow the latest.
   const latest = useRef<Promise<void>>(Promise.resolve());
   const refresh = useCallback(() => (latest.current = read()), [read]);
   const [announcement, setAnnouncement] = useState("");
   const heading = useRef<HTMLHeadingElement>(null);
-  // The decision holding focus, and the order shown, so a departure knows where focus goes.
-  const focused = useRef<string | null>(null);
-  const shown = useRef<AssistantDecision[]>([]);
-  // What this page recorded for one decision, announced only if that decision leaves.
-  const settledNote = useRef<{ id: string; text: string | null } | null>(null);
+  const detail = useRef<HTMLDivElement>(null);
+  // What this page recorded for one item, announced only if that item leaves.
+  const leftNote = useRef<{ id: string; text: string | null } | null>(null);
   // Snoozes and reply acknowledgements by decision id, above the lists: a poll that moves a decision keeps its Retry.
   const snoozes = useCommands(async () => {
     void refresh();
@@ -1570,121 +1788,239 @@ export function Today({
   const [elsewhere, setElsewhere] = useState<AssistantDecision | null>(null);
   // Decisions a conflict reread found no longer open; one never reopens (assistant-api.md, Decisions).
   const [closed, setClosed] = useState<ReadonlySet<string>>(new Set());
-  // The decision whose card is open; opening one closes any other.
-  const [expanded, setExpanded] = useState(() =>
-    stored(() => sessionStorage, openCardKey),
+  const [unconfirmedIds, setUnconfirmedIds] = useState<ReadonlySet<string>>(
+    new Set(),
   );
-  useEffect(
-    () => store(() => sessionStorage, openCardKey, expanded),
-    [expanded],
-  );
+  // One stable callback per decision, so a card's effect runs only when its own state changes.
+  const unconfirmedCallbacks = useRef(new Map<string, (on: boolean) => void>());
+  const unconfirmedOf = (id: string) => {
+    let callback = unconfirmedCallbacks.current.get(id);
+    if (!callback) {
+      callback = (on) =>
+        setUnconfirmedIds((ids) => {
+          if (ids.has(id) === on) return ids;
+          const next = new Set(ids);
+          if (on) next.add(id);
+          else next.delete(id);
+          return next;
+        });
+      unconfirmedCallbacks.current.set(id, callback);
+    }
+    return callback;
+  };
+  // Opening Today rereads it, and only an open Today polls; elsewhere the read follows changes
+  // and the tab being shown.
+  const mountedAt = useRef(Date.now());
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
   useEffect(() => {
     const timer = setInterval(() => void poll(), pollMs);
     return () => clearInterval(timer);
   }, [poll]);
-  useChanges(poll);
-  useEffect(() => {
-    const track = (event: FocusEvent) => {
-      const card = (event.target as Element | null)?.closest?.(".decision");
-      focused.current = card?.id.replace(/^decision-/, "") ?? null;
-    };
-    document.addEventListener("focusin", track);
-    return () => document.removeEventListener("focusin", track);
-  }, []);
   const today = state.data;
-  // A reply card that left holding focus, and the replies shown before it left.
-  const leftReply = useRef<string | null>(null);
-  const replies = useRef<string[]>([]);
-  const leaveReply = useCallback((id: string) => {
-    leftReply.current = id;
-  }, []);
-  // Focus from a leaving reply moves to the next reply still shown, else the previous, else the
-  // Decisions heading, as it does when a decision leaves. Read from this render's list, after the
-  // card is gone, so a poll or another session changing the list meanwhile is taken into account.
-  useLayoutEffect(() => {
-    const ids = today?.undelivered.map((d) => d.id) ?? [];
-    const left = leftReply.current;
-    leftReply.current = null;
-    const prior = replies.current;
-    replies.current = ids;
-    if (!left) return;
-    const at = prior.indexOf(left);
-    const target = [
-      ...prior.slice(at + 1),
-      ...prior.slice(0, at).reverse(),
-    ].find((id) => ids.includes(id));
-    (target
-      ? document.querySelector<HTMLElement>(
-          `#undelivered-${target} .decision-title`,
-        )
-      : heading.current
-    )?.focus();
-  });
-  const listed = useMemo(
+  const sections = useMemo(
     () =>
-      today && {
-        decisions: today.decisions.filter((d) => !closed.has(d.id)),
-        snoozed: today.snoozed.filter(
-          ({ decision }) => !closed.has(decision.id),
-        ),
-      },
+      today
+        ? todaySections({
+            decisions: today.decisions.filter((d) => !closed.has(d.id)),
+            snoozed: today.snoozed.filter(
+              ({ decision }) => !closed.has(decision.id),
+            ),
+            undelivered: today.undelivered,
+            reading: today.reading,
+          })
+        : [],
     [today, closed],
   );
-  const groups = useMemo(
-    () => listed && groupDecisions(listed.decisions),
-    [listed],
+  const items = useMemo(() => sections.flatMap((s) => s.items), [sections]);
+  const decisions = items.flatMap((i) =>
+    i.kind === "decision" ? [i.decision] : [],
   );
+  // Plain `/today` keeps the decision it opened while that stays open, else the first; after a
+  // gone address ("") it opens nothing until the operator picks one.
+  const [auto, setAuto] = useState<string | null>(null);
+  // An address shows only its own item, never a stand-in the keys could answer.
+  const selected =
+    addressed !== null
+      ? (items.find((i) => i.id === addressed) ?? null)
+      : auto === ""
+        ? null
+        : (items.find((i) => i.id === auto && i.kind === "decision") ??
+          items.find((i) => i.kind === "decision") ??
+          null);
   useEffect(() => {
-    if (!listed || !groups) return;
+    if (addressed !== null && auto === "") setAuto(null);
+    else if (addressed === null && auto === null && selected)
+      setAuto(selected.id);
+  }, [addressed, auto, selected]);
+  // The item whose pane should take focus once it shows.
+  const focusNext = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const id = focusNext.current;
+    if (!id) return;
+    const pane = document.getElementById(id);
+    if (pane?.checkVisibility()) {
+      focusNext.current = null;
+      pane.focus();
+    }
+  });
+  // A row followed on a phone remembers where the list was; Back returns there.
+  const cameFromList = useRef(false);
+  const prior = useRef(addressed);
+  useLayoutEffect(() => {
+    if (prior.current !== null && addressed === null && narrow())
+      window.scrollTo(0, listScroll);
+    prior.current = addressed;
+  }, [addressed]);
+  const open = (item: Item | undefined, replace: boolean) => {
+    if (!item) return;
+    focusNext.current = paneId(item);
+    onSelect(item.id, replace);
+  };
+  // J and K open the next and previous item from anywhere on the page, but never in an editable
+  // field, dialog or open menu, or with Ctrl, Alt or Meta held.
+  const latestOpen = useRef({ items, selected, open });
+  latestOpen.current = { items, selected, open };
+  useEffect(() => {
+    const pressed = (event: globalThis.KeyboardEvent) => {
+      const key = event.key.toLowerCase();
+      const target = event.target as Element | null;
+      if (
+        (key !== "j" && key !== "k") ||
+        event.defaultPrevented ||
+        event.ctrlKey ||
+        event.altKey ||
+        event.metaKey ||
+        target?.closest?.(keysIgnoredIn)
+      )
+        return;
+      const { items, selected, open } = latestOpen.current;
+      // On a phone's list nothing is open yet: J opens the first item.
+      const at =
+        selected && detail.current?.checkVisibility()
+          ? items.indexOf(selected)
+          : -1;
+      const next =
+        key === "j" ? items[at + 1] : items[at < 0 ? items.length - 1 : at - 1];
+      if (!next) return;
+      event.preventDefault();
+      open(next, true);
+    };
+    document.addEventListener("keydown", pressed);
+    return () => document.removeEventListener("keydown", pressed);
+  }, []);
+  // When the open decision leaves (or the open reply is marked done), the next opens, else the
+  // previous, else none; focus follows from the question pane, and the status line says why.
+  const shown = useRef<{ selected: Item | null; items: Item[] }>({
+    selected: null,
+    items: [],
+  });
+  useEffect(() => {
+    if (!today) return;
     const before = shown.current;
-    shown.current = groups.flatMap((g) => g.decisions);
-    const after = shown.current.map((d) => d.id);
-    const left = focused.current;
-    const gone = before.find((d) => d.id === left);
-    if (!left || after.includes(left) || !gone) return;
+    shown.current = { selected, items };
+    // An address whose item is no longer listed, unless it just left from here.
+    if (
+      addressed !== null &&
+      (state.fetchedAt ?? 0) >= mountedAt.current &&
+      !items.some((i) => i.id === addressed) &&
+      before.selected?.id !== addressed
+    ) {
+      setAnnouncement("That question is no longer in Today.");
+      setAuto("");
+      onSelect(null, true);
+      return;
+    }
+    const gone = before.selected;
+    if (!gone) return;
+    const now = items.find((i) => i.id === gone.id);
+    // An item stays open as it changes, except a decision that leaves the open ones.
+    if (now && (gone.kind !== "decision" || now.kind === "decision")) return;
+    if (gone.kind === "reading") return;
+    const peers = (list: Item[]) =>
+      list.filter((i) => i.kind === gone.kind).map((i) => i.id);
     const next = focusAfterLeaving(
-      before.map((d) => d.id),
-      after,
-      left,
+      peers(before.items),
+      peers(items).filter((id) => id !== gone.id),
+      gone.id,
     );
-    focused.current = next;
-    (next
-      ? document.getElementById(`decision-${next}`)
-      : heading.current
-    )?.focus();
-    // Why it left comes from where it is now, never from another decision's note.
-    const note = settledNote.current;
-    const why = listed.snoozed.some(({ decision }) => decision.id === left)
-      ? `${cardNoun(gone)} snoozed.`
-      : (note?.id === left && note.text) || closedAnnouncement(gone);
+    const nextItem = items.find((i) => i.id === next);
+    const active = document.activeElement;
+    const hadFocus =
+      !active ||
+      active === document.body ||
+      detail.current?.contains(active) === true;
+    if (nextItem) {
+      if (hadFocus) focusNext.current = paneId(nextItem);
+      if (addressed !== null) onSelect(nextItem.id, true);
+      else setAuto(nextItem.id);
+    } else {
+      if (hadFocus) heading.current?.focus();
+      if (addressed !== null) onSelect(null, true);
+      else setAuto(null);
+    }
+    // Why it left comes from where it is now, never from another item's note.
+    const note = leftNote.current;
+    const reply = gone.kind === "undelivered";
+    const why =
+      now?.kind === "snoozed"
+        ? `${cardNoun(gone.decision)} snoozed.`
+        : (note?.id === gone.id && note.text) ||
+          closedAnnouncement(gone.decision);
     setAnnouncement(
-      `${why} ${next ? "Moved to the next decision." : "No decisions left."}`,
+      `${why} ${
+        nextItem
+          ? `Moved to the next ${reply ? "reply" : "decision"}.`
+          : `No ${reply ? "replies" : "decisions"} left.`
+      }`,
     );
-  }, [listed, groups]);
+  }, [today, items, selected, addressed, onSelect, state.fetchedAt]);
+
+  const pane = (item: Item) =>
+    item.kind === "snoozed" ? (
+      <SnoozedDecision
+        key={`${item.id}:${item.decision.snoozedUntil}`}
+        decision={item.decision}
+        until={item.until}
+        client={client}
+        session={session}
+        command={snoozes(item.id)}
+      />
+    ) : item.kind === "undelivered" ? (
+      <UndeliveredReply
+        key={item.id}
+        decision={item.decision}
+        client={client}
+        session={session}
+        command={snoozes(item.id)}
+        onDone={() => {
+          leftNote.current = { id: item.id, text: "Reply marked done." };
+        }}
+      />
+    ) : null;
 
   return (
-    <div className="today">
-      <p className="sr-only" role="status">
+    <div className="today" data-open={addressed !== null || undefined}>
+      {/* What last left the list and where focus went: shown, and read out. */}
+      <p className="today-status body" role="status">
         {announcement}
       </p>
-      <section
-        aria-labelledby="today-decisions"
-        onKeyDown={moveBetweenDecisions}
-      >
-        <h2
-          id="today-decisions"
+      <div className="today-list">
+        <h1
+          id="today-heading"
           ref={heading}
           tabIndex={-1}
-          className="today-heading"
+          className="page-heading today-heading"
         >
-          Decisions
-        </h2>
-        {listed && listed.decisions.length > 0 && (
+          Today
+        </h1>
+        {decisions.length > 0 && (
           <>
-            <p className="body today-batch">{cardCount(listed.decisions)}</p>
+            <p className="body today-batch">{cardCount(decisions)}</p>
             <p className="metadata muted today-keys">
-              J and K move between decisions; Enter answers with the recommended
-              option or opens a card that needs more, 1 to 9 with that option.
+              J and K move between items; Enter answers with the recommended
+              option, 1 to 9 with that option.
             </p>
           </>
         )}
@@ -1693,9 +2029,64 @@ export function Today({
           <ResourceStatus
             state={state}
             retry={() => void refresh()}
-            label="Decisions"
+            label="Today"
           />
         )}
+        {/* Said only while the count is known: never after a failed refresh. */}
+        {today && waitingCount(state) === 0 && (
+          <div className="today-empty">
+            <p className="body">
+              {closureNote(today.nextCheckInAt, Date.now())}
+            </p>
+            <p className="body muted">The light comes on when an agent asks.</p>
+          </div>
+        )}
+        {sections.map(({ key, title, items: rows }) => (
+          <section
+            key={key}
+            className="today-section"
+            aria-labelledby={`today-${key}`}
+            data-section={key}
+          >
+            <h2 id={`today-${key}`} className="today-section-heading">
+              {title} <span className="muted">{rows.length}</span>
+            </h2>
+            <ul className="today-rows">
+              {rows.map((item) => (
+                <TodayRow
+                  key={item.id}
+                  item={item}
+                  // A phone's list alone has nothing open beside it.
+                  current={
+                    item === selected && !(addressed === null && narrow())
+                  }
+                  unconfirmed={unconfirmedIds.has(item.id)}
+                  onFollow={() => {
+                    listScroll = window.scrollY;
+                    cameFromList.current = addressed === null;
+                    focusNext.current = paneId(item);
+                  }}
+                />
+              ))}
+            </ul>
+          </section>
+        ))}
+      </div>
+      <div className="today-detail" ref={detail}>
+        <a
+          className="today-back"
+          href="/today"
+          onClick={(event) => {
+            // Back to the entry the row was followed from, so the browser's Back agrees.
+            if (!cameFromList.current) return;
+            event.preventDefault();
+            cameFromList.current = false;
+            window.history.back();
+          }}
+        >
+          <ChevronLeft aria-hidden="true" size={18} />
+          Today
+        </a>
         {elsewhere && (
           <div className="decision-elsewhere">
             <p className="body">{settledElsewhereNote(elsewhere)}</p>
@@ -1710,174 +2101,56 @@ export function Today({
             />
           </div>
         )}
-        {today && listed && listed.decisions.length === 0 && (
-          <p className="body muted">
-            {closureNote(today.nextCheckInAt, Date.now())}
-          </p>
+        {/* Every reply stays mounted too, so a Next step's Undo and Retry wait while another is open. */}
+        {items.map((item) =>
+          item.kind === "reading" ? (
+            <ReadingDetail
+              key={item.id}
+              item={item.reading}
+              client={client}
+              session={session}
+              hidden={item !== selected}
+              onChosen={refresh}
+            />
+          ) : null,
         )}
-        {today && groups && groups.length > 0 && (
-          <ul className="decision-list">
-            {groups.map(({ threadId, decisions }) => {
-              // Every thread keeps one wrapper, so a group forming or unwrapping never remounts
-              // its cards; only two or more decisions earn the header.
-              const grouped = decisions.length > 1;
-              const headerId = `decision-thread-${threadId}`;
-              return (
-                <li
-                  key={threadId}
-                  className="decision-thread"
-                  role={grouped ? "group" : undefined}
-                  aria-labelledby={grouped ? headerId : undefined}
-                  data-grouped={grouped || undefined}
-                >
-                  {grouped && (
-                    <p className="decision-thread-header metadata">
-                      <span
-                        id={headerId}
-                        className="body decision-thread-title"
-                      >
-                        {today.threadTitles[threadId] ?? "Untitled thread"}
-                      </span>
-                      <span className="muted">{cardCount(decisions)}</span>
-                      <a href={`/threads/${threadId}`}>Open thread</a>
-                    </p>
-                  )}
-                  <ul className="decision-thread-list">
-                    {decisions.map((decision) => (
-                      // By id: an update keeps the card, so it stays open and focused.
-                      <li key={decision.id}>
-                        <DecisionCard
-                          decision={decision}
-                          client={client}
-                          session={session}
-                          threadLink
-                          keys
-                          expanded={expanded === decision.id}
-                          onExpand={(open) =>
-                            setExpanded((prior) =>
-                              open
-                                ? decision.id
-                                : prior === decision.id
-                                  ? null
-                                  : prior,
-                            )
-                          }
-                          onSnoozed={() => void refresh()}
-                          snoozing={snoozes(decision.id)}
-                          onSettled={async (settled, action) => {
-                            settledNote.current =
-                              action === "conflict"
-                                ? null
-                                : {
-                                    id: settled.id,
-                                    text: settledAnnouncement(settled),
-                                  };
-                            if (action === "conflict") {
-                              const current = (
-                                await client
-                                  .readThread(settled.threadId)
-                                  .catch(() => null)
-                              )?.thread.decisions.find(
-                                (d) => d.id === settled.id,
-                              );
-                              if (current && current.status !== "open") {
-                                settledNote.current = {
-                                  id: current.id,
-                                  text: settledElsewhereNote(current),
-                                };
-                                setElsewhere(current);
-                                setClosed((ids) =>
-                                  new Set(ids).add(current.id),
-                                );
-                              }
-                            }
-                            void refresh();
-                          }}
-                        />
-                      </li>
-                    ))}
-                  </ul>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </section>
-      {listed && listed.snoozed.length > 0 && (
-        <section aria-labelledby="today-snoozed">
-          <h2 id="today-snoozed" className="today-heading">
-            Snoozed
-          </h2>
-          <ul className="snoozed-list">
-            {listed.snoozed.map(({ decision, until }) => (
-              <SnoozedDecision
-                key={`${decision.id}:${decision.snoozedUntil}`}
-                decision={decision}
-                until={until}
-                client={client}
-                session={session}
-                command={snoozes(decision.id)}
-              />
-            ))}
-          </ul>
-        </section>
-      )}
-      {today && today.undelivered.length > 0 && (
-        <section aria-labelledby="today-undelivered">
-          <h2 id="today-undelivered" className="today-heading">
-            Replies not delivered
-          </h2>
-          <ul className="snoozed-list">
-            {today.undelivered.map((decision) => (
-              <UndeliveredReply
-                key={decision.id}
-                decision={decision}
-                client={client}
-                session={session}
-                command={snoozes(decision.id)}
-                onLeave={leaveReply}
-                onDone={() => {
-                  const ids = today.undelivered.map((d) => d.id);
-                  const at = ids.indexOf(decision.id);
-                  const next = ids[at + 1] ?? ids[at - 1];
-                  setAnnouncement(
-                    `Reply marked done. ${next ? "Moved to the next reply." : "No replies left."}`,
-                  );
-                }}
-              />
-            ))}
-          </ul>
-        </section>
-      )}
-      <section aria-labelledby="today-reading">
-        <h2 id="today-reading" className="today-heading">
-          Reading
-        </h2>
-        {today &&
-          (today.reading.length === 0 ? (
-            <p className="body muted">Nothing new to read.</p>
-          ) : (
-            <ul className="reading-list">
-              {today.reading.map((item) => (
-                <li key={item.messageId} className="reading-item">
-                  <a className="body" href={`/threads/${item.threadId}`}>
-                    {item.title}
-                  </a>
-                  <p className="body thread-message-text">{item.text}</p>
-                  {item.nextSteps && (
-                    <NextSteps
-                      steps={item.nextSteps}
-                      threadId={item.threadId}
-                      client={client}
-                      session={session}
-                      onChosen={refresh}
-                    />
-                  )}
-                </li>
-              ))}
-            </ul>
-          ))}
-      </section>
+        {/* Every decision stays mounted, so its draft, Undo and Retry wait while another is open. */}
+        {decisions.map((decision) => (
+          <DecisionCard
+            key={decision.id}
+            decision={decision}
+            client={client}
+            session={session}
+            threadLink
+            today
+            active={selected?.id === decision.id}
+            onUnconfirmed={unconfirmedOf(decision.id)}
+            onSnoozed={() => void refresh()}
+            snoozing={snoozes(decision.id)}
+            onSettled={async (settled, action) => {
+              leftNote.current =
+                action === "conflict"
+                  ? null
+                  : { id: settled.id, text: settledAnnouncement(settled) };
+              if (action === "conflict") {
+                const current = (
+                  await client.readThread(settled.threadId).catch(() => null)
+                )?.thread.decisions.find((d) => d.id === settled.id);
+                if (current && current.status !== "open") {
+                  leftNote.current = {
+                    id: current.id,
+                    text: settledElsewhereNote(current),
+                  };
+                  setElsewhere(current);
+                  setClosed((ids) => new Set(ids).add(current.id));
+                }
+              }
+              void refresh();
+            }}
+          />
+        ))}
+        {selected && pane(selected)}
+      </div>
     </div>
   );
 }
@@ -1909,5 +2182,27 @@ function SourceOpen({ decision }: { decision: AssistantDecision }) {
         <span>{link.note}</span>
       )}
     </>
+  );
+}
+
+/**
+ * How many questions wait, where the roof sign goes: lit while any does, and keeping its last
+ * state while the count is unknown. The count is always written, so the light is never the only cue.
+ */
+export function WaitingSign() {
+  const { state } = useTodayRead();
+  const count = waitingCount(state);
+  const [last, setLast] = useState<number | null>(null);
+  if (count !== null && count !== last) setLast(count);
+  const shown = count ?? last;
+  // The roof sign is lit while a question waits; the count beside it says so in words too.
+  return (
+    <span className="shell-sign" data-lit={(shown ?? 0) > 0 || undefined}>
+      <span className="shell-sign-art">
+        <img className="brand-sign" src={cabSignUnlit} alt="cab" />
+        <img className="brand-sign shell-sign-lit" src={cabSign} alt="" />
+      </span>
+      {shown !== null && <span className="metadata">{shown} waiting</span>}
+    </span>
   );
 }

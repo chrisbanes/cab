@@ -140,11 +140,6 @@ test("a filed finding shows where it came from, moves to another thread and back
   assert.equal(await page.locator(`#decision-${v1.decisionId}`).count(), 0);
   await page
     .locator(`#decision-${v2.decisionId}`)
-    .getByRole("heading")
-    .getByRole("button")
-    .click();
-  await page
-    .locator(`#decision-${v2.decisionId}`)
     .getByRole("link", { name: "Replaces an earlier decision" })
     .waitFor();
 

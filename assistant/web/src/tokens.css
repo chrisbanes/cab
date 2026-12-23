@@ -23,6 +23,14 @@
     format("woff2");
 }
 @font-face {
+  font-family: "Cabin";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("../../../node_modules/@fontsource/cabin/files/cabin-latin-700-normal.woff2")
+    format("woff2");
+}
+@font-face {
   font-family: "Geist Mono";
   font-style: normal;
   font-weight: 400;
@@ -126,6 +134,7 @@
   --weight-regular: 400;
   --weight-medium: 500;
   --weight-semibold: 600;
+  --weight-bold: 700;
   --leading-1-25: 1.25;
   --leading-1-5: 1.5;
 }

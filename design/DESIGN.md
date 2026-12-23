@@ -151,14 +151,14 @@ plain-language state, never the headline.
 | --- | --- |
 | Badges | 20px high, 4px radius, soft fill + border + text in the state colour, symbol + word |
 | Buttons, inputs, selects | 32px desktop, 6px radius, 10–12px side padding; phone 44px. Selects share the text field's `--line-strong` border, height and padding |
-| Radio buttons, checkboxes | Native, checked in ink through `accent-color: var(--fg)` |
+| Radio buttons, checkboxes | Native, checked in ink through `accent-color: var(--fg)`. A question's options draw their own: 20px, a 1.5px `--line-strong` outline (at least 3:1), a radio filled with an ink ring and a checkbox with ink fill and a Lucide `Check` when chosen; the input keeps its role and state |
 | Primary button | Amber `--accent-fill` fill, `--primary-foreground` text, 1px `--accent-fill-border` border; one per view |
 | Secondary button | `--raised` fill, `--line-strong` border |
 | Destructive button | rose-tinted fill and border with `--risk` text, never solid red |
 | Panels, cards, dialogs | 8px radius, 1px `--line` border, `--surface` fill; header row separated by a hairline |
 | Evidence blocks, chips | `--raised` fill, 6px radius |
 | Keyboard keys | 18px high, 4px radius, `--bg` fill, mono 11px |
-| Selection in lists | `--overlay` fill plus a 2px `--accent-edge` left edge; tabs use a 2px underline |
+| Selection in lists | `--overlay` fill plus a 2px `--accent-edge` left edge; tabs use a 2px underline. Today's list changes ground only |
 | Menus and dialogs | `--overlay` with `--menu-shadow` |
 
 Times a person scans (list rows, moves, run origins) are short, from
@@ -181,22 +181,25 @@ Review layouts at desktop 1366 wide (at least 768 high), phone 390 × 844, table
 1024 × 768 or 800 × 768, and short phone 390 × 480. These are review viewports, not
 fixed application dimensions.
 
-- **Navigation:** the app's shell is an ink (`--ink`) navigation column with the roof
-  sign, the destinations in `--fg-2` (the current one in `--fg` at 600), Notifications and Sign out. At 720px and below it becomes the phone header
-  across the top, on the same ink ground.
+- **Navigation:** from 1100px the app's shell is an ink (`--ink`) navigation column with
+  the roof sign and its waiting count, the destinations in `--fg-2` (the current one in
+  `--fg` at 600), alerts setup and Sign out. Below 1100px it is one compact header across
+  the top, on the same ink ground: the sign and count, then a Menu button (44px) whose menu
+  holds the destinations, alerts setup and Sign out. Escape, a click outside or choosing a
+  destination closes it.
 - **Shell:** the navigation column (at most 220px), then the page. Main content uses
   20px padding and 12–16px gaps and is at most 1200px wide (`--page-max-width`). Threads
   runs the thread list and the selected thread as panes edge to edge with a hairline
   divider; through 676px it shows one pane at a time.
-- **Breakpoints:** at 720px and below the navigation is the phone header and the page
-  takes the full width; phone controls are 44px from 676px down. The viewport is
+- **Breakpoints:** below 1100px the navigation is the compact header and the page takes
+  the full width; phone controls are 44px from 676px down. The viewport is
   `viewport-fit=cover`, and the phone header's top, the shell's sides and the page's end
   honour `env(safe-area-inset-*)`.
 - **Settings navigation:** global Settings uses a stable nine-link section
   navigation. Desktop content keeps the 176px local column within the existing
   shell. Through 759px a house Button exposes the same ordinary links
   inline, reports expanded state, and keeps the current section visible while closed.
-  At 760px local links remain visible; the global drawer threshold stays 1120px.
+  At 760px local links remain visible.
   Phone controls keep 44px targets. Section route, page title, current link, ancestor
   crumbs and parent Back agree. New navigation focuses its heading; saved
   browser-history restoration and reader interaction take precedence over delayed
@@ -241,13 +244,13 @@ fixed application dimensions.
   request heading takes focus with a visible `--focus` ring and its row scrolls into
   view. A click keeps focus where it was, except that a request with an unfinished
   answer returns focus to the field last used in it. Phones have no keys.
-- **Today keys:** in Today and the thread view, an open decision's action row is
-  the card's last part (see Today cards). In the thread view on a phone it sticks to the
-  viewport's bottom in thumb reach, with a hairline above it and safe-area padding below,
-  and the page scrolls fields clear of it; an expanded Today card, never taller than the
-  viewport, keeps it at the card's own end while its content scrolls. The row holds the
-  primary button, Dismiss, Snooze (or End snooze), "Answer in your own words" when a
-  choice question allows custom text, and the Undo notice. A single-choice decision with
+- **Today keys:** in Today and on the thread page, an open decision's action row is
+  the question's last part (see Today). It sticks to the bottom of what scrolls, in thumb
+  reach: Today's question pane, the page, or the thread's reading pane, with a hairline
+  above it and safe-area padding below, and fields scroll clear of it. On a phone in Today
+  it is fixed at the viewport's bottom. The row holds the primary button, Snooze (or End
+  snooze) and Dismiss, and the Undo notice; "Answer in your own words" sits under the
+  options. A single-choice decision with
   exactly one recommended option starts on it (not an answer until sent) and its primary
   button reads that option's label (`aria-label` "Answer with …"); once another option or
   custom text is chosen it reads "Answer". Enter on the focused card, on
@@ -270,9 +273,8 @@ fixed application dimensions.
   new revision ends the window, or clears an answer typed or chosen but not sent, a neutral
   alert on the card says that the decision was updated and nothing was sent, until the next
   choice.
-  On the Today card, Enter on a collapsed card
-  answers with its recommended option, as on an expanded one; a decision that needs input
-  opens instead.
+  In Today, Enter on the page or the open question answers with its recommended option; on a
+  decision that needs input it focuses the first field instead.
   Decisions without exactly one recommendation, with several questions, free text or
   multiple choice are not answered by Enter, and Enter on their options does not submit;
   the same holds once the choice on a recommended decision has changed, when only the
@@ -284,72 +286,127 @@ fixed application dimensions.
   option while the field is closed still clears that text, but a "Your own
   words were cleared." notice offers Restore, which puts the text back as the answer, deselects
   the option and returns focus to the toggle. The disclosure starts
-  open when any custom text is already filled in. In Today only, at every width, J and K
-  move focus to the next and previous decision card while focus is in the Decisions
-  section (`aria-keyshortcuts` "J K"; K from a control inside a card first returns to that
-  card). J, K and the digits do nothing with Ctrl, Alt or Meta held, in a text field (text
-  input, textarea, select, contenteditable) or in an open menu, and J and K do nothing in
-  dialogs. On a focused option they still work. The caption under the Decisions heading says so
-  from 761px; phones have no keys. J and K follow the cards in the order shown, across thread
-  groups.
-- **Today thread groups:** two or more cards, decisions or Notices, from one thread sit under one
-  header (the thread's title in semibold, a muted count such as "1 decision, 1 Notice" and an
-  Open thread link), set off by a 2px line at the inline start. A thread with one card shows it
-  alone. A group that drops to one card unwraps without moving focus or remounting the card.
-- **Today cards:** snoozed cards and replies not delivered sit in their own
-  sections under the Decisions list. Each Today decision is one card,
-  at most 352px wide (`--today-card-width`) and narrower when less space is available, on
-  the phone, in a menu-bar popover and in Today on desktop, which shows a single column of
-  cards. The card has 8px radius, a 1px `--line` border on `--surface`, 12px block and
-  14px inline padding, and 8px gaps. Every card has these parts in every state:
+  open when any custom text is already filled in. In Today only, J and K work from page load,
+  with nothing focused: they open the next and previous row in the list, in the order shown
+  across sections, at its own address, and focus its question (`aria-keyshortcuts` "J K").
+  Enter and the digits act on the open question from anywhere on the page outside a field,
+  and a digit never picks an option that is not on screen. J, K and the digits do nothing
+  with Ctrl, Alt or Meta held, in a text field (text input, textarea, select,
+  contenteditable) or in an open menu, and J and K do nothing in dialogs. On a focused option
+  they still work. The caption under the Today heading says so from 761px; phones have no keys.
+- **Today:** a list of rows with one open question. Every open question has its own address,
+  `/today/‹decision id›`; plain `/today` is the list, and where there is room the first
+  question opens beside it and stays open across refreshes while it stays open. An address
+  whose question is no longer open opens nothing in its place: it is replaced by `/today`,
+  the status line says "That question is no longer in Today.", and no question opens until
+  the operator picks one. Alerts and `/threads/‹id›?decision=‹id›` links open the question
+  in its thread. Layouts by width:
+  - **1100px and wider:** the navigation, then the list (280–390px), then the question pane,
+    each scrolling on its own.
+  - **720–1099px:** a compact header whose Menu holds the navigation, alerts setup and Sign
+    out, then the list (260–320px) and the question pane.
+  - **Below 720px, on a phone, and in a menu-bar window:** the same header, then the
+    list or one question, never both. The question starts with a 44px "‹ Today" Back link
+    that returns to the list where it was left, and its action row is fixed at the
+    viewport's bottom.
+
+  The list has sections in this order, each titled in plain 15/600 text with a regular-weight
+  muted count, and an empty section is left out: At risk (any card at risk, Notices included,
+  by deadline), Waiting on you, Not delivered, Notices, Snoozed, Reading. There are no thread
+  groups. A row is one link: the frame (avatar, asker, state chip and time asked) over the
+  title, 15/600, which wraps to two lines before an ellipsis; a Reading row adds a one-line
+  excerpt and quieter text. The open row is marked with `aria-current` and a
+  change of ground (`--overlay`), with no side stripe; on a phone, where the list stands
+  alone, no row is marked.
+
+  The roof sign in the navigation and the phone header is a signal: lit (amber) while a
+  question waits on the operator, and unlit grey (`#6A7386`, `cab-sign-unlit.svg`) when none
+  does. Going out it fades over 0.9s, with no fade under reduced motion; it lights at once.
+  Beside it the count is always written ("2 waiting", `--fg-3`), so the sign is never the only
+  cue. The count and Today's list come from one read, made on sign-in, on each change, when
+  the tab is shown, and every 5 seconds while Today is open; no other page reads it on a
+  timer, so an unattended page does not keep the sign-in alive. Notices and Reading never
+  count, and a snoozed decision counts only while it is at risk and listed under At risk.
+  When the count is unknown, before the first read or after a failed one, the sign and count keep their last
+  state; before any read the sign is unlit with no count. With nothing waiting, and the count
+  known, Today says "Nothing needs you." (22/700, or "Nothing needs you until ‹next
+  check-in›.") and "The light comes on when an agent asks.", with no picture; after a failed
+  refresh it says neither.
+
+  When the open question leaves (answered, snoozed, dismissed, or settled elsewhere) the next
+  item of the same kind opens in its place, else the previous, and its address replaces the
+  old one (on plain `/today` it opens without an address). A status line above the list says what happened: 'Answered “Which train?”. Moved
+  to the next decision.' or '… No decisions left.' Focus follows to the new question when it
+  was in the pane, and otherwise stays where it was. Every open card and every Reading item
+  stays mounted while hidden, so a draft, an Undo window or a Retry, including a Next step's,
+  is kept when another row is opened.
+
+  The question pane is at most 640px wide, with no card border; its title is 28/700, and
+  25/700 below 720px. A decision on its thread page uses the same question view, as a bordered
+  card under the page's Decisions heading with a 20/600 title, so a decision looks the same in
+  both places; its keys work while it has focus. There a settled
+  decision is one line, 'You chose “Retry same key”, 12 Dec' (or its status, such as
+  "Dismissed", and the day), that opens to show its options, evidence and recorded answer; a
+  link to a settled decision opens it. Every question has these parts in every state:
   - **Frame (cab's):** one 20px row with the asker's 20px avatar (`AgentChip` hues, from the
-    credential name), the credential name, which links to the source with a trailing ↗ or
+    credential name), the credential name, which links to the source with a trailing Lucide
+    `ArrowUpRight` or
     reads "no link here" when nothing opens on this device, the time asked (or "Updated" and
-    the time of its latest update) in Geist Mono 11 `--fg-3`, and one state chip at the
-    row's end.
+    the time of its latest update) as a short date (12 `--fg-3`, tabular figures), and one
+    state chip at the
+    row's end. At risk and Not confirmed leave the frame and are a solid amber line of their
+    own under the title instead (15px, 4px radius); no other state gets a box.
   - **Earlier line (cab's):** under the title, 12px metadata linking to the last answer given in
     the card's thread before it was asked: 'Earlier: you chose “Retry same key”, 12 Dec', in
-    `--fg-3` so it stays quieter than the question. The answer is cut at 60 characters, and
-    while collapsed the line is one row on which the answer gives way before the day. On touch
+    `--fg-3` so it stays quieter than the question. The answer is cut at 60 characters. On touch
     it is 44px high. A card with no such answer, and a Notice, has no line. It is the only
     history on the card; the rest is in the thread.
-  - **Body (the agent's):** the title, 14/500, clamped to two lines while collapsed; one main
-    element; and one context line, 13 `--fg-2`, cut with an ellipsis while collapsed. The main
-    element is a figure with its change, a countdown, one image, or a table of at most four
-    rows. Until agents can name one, it is the decision's first four `fact` evidence items as
-    a label and value table on `--raised` (6px radius, hairline rows). A decision with no
-    facts has no main element. cab draws nothing in the body that the agent did not send.
+  - **Body (the agent's):** the title as the question's heading, 20/600; one context line, 13
+    `--fg-2`; one main element; then the rest of the evidence behind a disclosure ("2 more
+    checks"). The main element is a figure with its change, a countdown, one image, or a
+    table of at most four rows. Until agents can name one, it is the decision's first four
+    `fact` evidence items as a label and value table on `--raised` (6px radius, hairline
+    rows). A decision with no facts has no main element. The evidence disclosure leads with a
+    Lucide `ChevronRight` that turns down when open. cab draws nothing in the body that the
+    agent did not send. Then the thread link, the outside asker's line and lineage, the
+    options as a ruled list of full-width rows split by hairlines (the chosen one on
+    `--raised`, its label 15/600; otherwise 15/500), "Recommended" in muted `--fg-3` text,
+    "Answer in your own words" as a dashed full-width button, and "Continue in ‹source›"
+    with the same icon when the source can be opened. Each option is a real radio button or checkbox. From 761px
+    an option a key chooses shows that key as its marker, a 20px box with a `--line-strong`
+    outline that fills ink when chosen, drawn over the input; below 761px, and for options no
+    key chooses, the drawn radio button or checkbox is the marker.
   - **Action row (cab's):** after a hairline. The primary button reads the recommended
-    option's label, or "Answer…" and opens the card when the decision needs input first; then
-    Snooze and Dismiss. Each starts the 5-second Undo window ("Answering Team set…",
-    "Snoozing until 13:00…", "Dismissing…" with Undo), which replaces the row's buttons at the
-    same height, so the card never moves. Nothing is sent during the window. The row
-    is 32px controls with a pointer and 44px on touch.
+    option's label, or "Answer"; then Snooze and Dismiss. Each starts the 5-second Undo window
+    ("Answering Team set…", "Snoozing until 13:00…", "Dismissing…" with Undo), which replaces
+    the row's buttons at the same height, so the question never moves. Nothing is sent during
+    the window. An answer or dismissal whose outcome is unknown offers Retry and Discard
+    instead, and no Snooze until it is settled. The Snooze menu opens as a popover above
+    the row without moving its other buttons, and closes on Escape (focus returns to Snooze)
+    or a click outside. The row is 32px controls with a pointer; on touch every control in
+    Today is at least 44px high.
   - **Unsent answer:** an answer typed or chosen but not sent is kept in the tab
     (`sessionStorage`) until the decision is settled or updated, or an explicit Sign out, so
-    following a link from the card loses nothing. Coming back finds the open card open. If the
-    decision was updated meanwhile, the card says so.
+    following a link from the question loses nothing. Coming back finds it open with its text.
+    If the decision was updated meanwhile, the question says so.
   - **Failed refresh:** Today shows "Refresh failed. Showing the last fetched data." with the
-    time and Try again above the cards until a read succeeds.
-  - **Expanded:** activating the title (a disclosure with `aria-expanded`) opens the card in
-    place, closing any other open card. It shows the whole title and context, every evidence
-    item, the options with their key badges, "Answer in your own words", and "Continue in
-    ‹source› ↗" when the source can be opened. An expanded card is at most about one phone
-    screen (640px); longer content opens in the source when it can be opened, and otherwise
-    scrolls within the card, which is never taller than the viewport. The action row stays
-    at the card's end while its content scrolls, with safe-area padding below it.
+    time and Try again above the list until a read succeeds.
 
-  State chips are badges (symbol and word, the state's soft fill and border):
+  State chips are plain 13/600 text in `--fg-2` with no box, except At risk and Not confirmed,
+  which are solid amber (`--accent-fill`, ink 700 text, 3px radius). At risk, Not confirmed,
+  Reply not delivered and Snoozed each have a Lucide icon beside their words, in the list and
+  the question, hidden from assistive technology:
 
   | State | Chip | Body | Action row |
   | --- | --- | --- | --- |
-  | Open | "Due Sat 11:00", or "Next check-in 12:30" without a deadline (`--idle`); none when neither is set | Agent's | Recommended option or Answer…, Snooze, Dismiss |
-  | At risk | "▲ At risk · 26h left" (`--attn`) | Agent's | As open |
-  | Snoozed | "◷ Snoozed · until 13:00" (`--idle`); an at-risk snoozed card shows At risk instead and stays in the main list | Title only | End snooze; "Snoozed with its thread" instead when its thread's snooze hides it |
-  | Reply not delivered | "✕ Reply not delivered" (`--risk`) | The recorded answer; the failure as the context line, shown whole | Copy reply, Done |
-  | Asks nothing (a Notice) | "Expires 18:00" (`--idle`) | Agent's | Dismiss |
+  | Open | "Due Sat 11:00", or "Next check-in 12:30" without a deadline; none when neither is set | Agent's | Recommended option or Answer, Snooze, Dismiss |
+  | At risk | `TriangleAlert` "At risk · 26h left", solid amber | Agent's | As open |
+  | Not confirmed | `CircleAlert` "Not confirmed", solid amber, while an answer or dismissal's outcome is unknown | Agent's, with the warning and Retry | Retry and Discard |
+  | Snoozed | `AlarmClock` "Snoozed · until 13:00"; an at-risk snoozed card shows At risk instead and stays under At risk | Title, context and Open in thread | End snooze; "Snoozed with its thread" instead when its thread's snooze hides it |
+  | Reply not delivered | `CircleX` "Reply not delivered" (`--risk` text) | The recorded answer; the failure as the context line, shown whole | Copy reply, Done |
+  | Asks nothing (a Notice) | "Expires 18:00" | Agent's | Dismiss |
 
-  Today counts Notices apart from decisions ("2 decisions, 1 Notice"), and a Notice's copy never
+  On a narrow frame the "no link here" note is cut first, so the asker's name shows whole. Today counts Notices apart from decisions ("2 decisions, 1 Notice"), and a Notice's copy never
   calls it a decision. At risk is attention, not failure: rose is kept for a reply that failed. A source with no
   link on this device changes only the credential name, which stays plain text.
 
@@ -357,8 +414,7 @@ fixed application dimensions.
 
 | Component | Use |
 | --- | --- |
-| Navigation | Every screen: the roof sign, the five destinations, Notifications and Sign out |
-| Top bar | Every desktop screen: breadcrumb, connection status and New task |
+| Navigation | Every screen: the roof sign with its waiting count, the five destinations, alerts setup and Sign out; a compact header with a Menu below 1100px |
 | Foundations and controls ([`web/src/ui/`](https://github.com/chrisbanes/cab/tree/archive/legacy-task-service/web/src/ui)) | Buttons, fields, selects, badges, cards, dialogs, sheets and alerts |
 | Domain components | Request row, board card, source identity chip, execution blocker, recorded response, structured answers, phone headers, navigation row, column tabs |
 | Action feedback | Success line, Details toggle and panel, warning and destructive alerts, Copy button (Copy, Copied, Copy unavailable) |
@@ -373,9 +429,9 @@ Rules:
   assignments are table rows that disclose their facts. Grouped multi-select
   questions use checkboxes, single-choice questions radios. Labels, descriptions,
   selected values, validation messages and response controls remain explicit.
-- Phone screens use one of two headers: top-level (menu, title, count badge, one
-  icon or outline action) or detail (back with the parent label, centred title and
-  mono subtitle, at most one outline action).
+- Phone screens have the one compact header (the sign, its count and Menu); a detail
+  view adds a 44px back link with the parent's name, such as "‹ Today", above its
+  heading.
 - The Reply destination (Comment on item, Message item lead) is a segmented radio
   group named Send to; Send is the only primary button in Reply. An unavailable
   destination stays focusable with `aria-disabled` and its reason. A shared comment has one line above the box, and
@@ -481,8 +537,8 @@ details:
   not answer the request.
 - Direct task entry retains project/source context, with the task's project as
   fallback when there is no in-session origin.
-- Search is in the shared desktop sidebar and the phone header. Back through a
-  journey restores the previous section and reading anchor.
+- Search is the Threads list's search field. Back through a journey restores the
+  previous section and reading anchor.
 - Existing pending-request access, exact-material approval, Deny and Leave pending
   flow, Execution, Stop and recovery remain reachable from every task view.
   Independent source and execution holds remain independent of approval, checks

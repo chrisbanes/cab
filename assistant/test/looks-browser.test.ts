@@ -86,6 +86,27 @@ browserTest(
     }
     assert.equal(looks().length, 2);
 
+    // A question's own address is Today too. This one has left, so it becomes plain Today,
+    // which posts a second look the server merges; both land before going on.
+    now += 6 * minute;
+    let answered = 0;
+    const counted = (response: {
+      url(): string;
+      request(): { method(): string };
+    }) => {
+      if (
+        response.request().method() === "POST" &&
+        response.url().endsWith("/looks")
+      )
+        answered++;
+    };
+    page.on("response", counted);
+    await page.goto(`${web.origin}/today/${randomUUID()}`);
+    await until(() => answered === 2);
+    page.off("response", counted);
+    assert.equal(looks().length, 3);
+    assert.equal(looks()[2]?.page, "today");
+
     // A tab loaded in the background records its look only once it is shown.
     now += 6 * minute;
     await page.addInitScript(() => {
@@ -109,7 +130,7 @@ browserTest(
       (window as unknown as { shownForTest?: boolean }).shownForTest = true;
       document.dispatchEvent(new Event("visibilitychange"));
     });
-    await until(() => looks().length === 3);
+    await until(() => looks().length === 4);
     assert.equal(posts, 1);
   },
 );

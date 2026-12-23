@@ -2,8 +2,13 @@ import type {
   AssistantDecision,
   AssistantMessage,
 } from "../../server/contracts.js";
-import type { Evidence, QuestionForm } from "../../server/questions.js";
+import type {
+  Evidence,
+  QuestionAnswers,
+  QuestionForm,
+} from "../../server/questions.js";
 import { answerSummary } from "./question-response-state.js";
+import { shortDate } from "./date-presentation.js";
 
 export const statusLabels = {
   open: { label: "Open", tone: "warning" },
@@ -36,14 +41,18 @@ export function statusLabel(decision: AssistantDecision): string {
     : statusLabels[decision.status].label;
 }
 
-/** What Today announces for the status the service returned, which a replay can make differ from the action sent. */
+/**
+ * What Today's status line says for the status the service returned, which a replay can make
+ * differ from the action sent, naming the card by its title's first line.
+ */
 export function settledAnnouncement(
-  decision: Pick<AssistantDecision, "status" | "kind">,
+  decision: Pick<AssistantDecision, "status" | "kind" | "question">,
 ): string | null {
+  const title = `“${firstWords(cardTitle(decision))}”`;
   return decision.status === "answered"
-    ? "Answer recorded."
+    ? `Answered ${title}.`
     : decision.status === "dismissed"
-      ? `${cardNoun(decision)} dismissed.`
+      ? `Dismissed ${title}.`
       : null;
 }
 
@@ -95,6 +104,19 @@ export function cardCount(
 }
 
 /**
+ * How many questions wait on the operator, which lights the sign: Today's open decisions, never a
+ * Notice or Reading. A snoozed decision counts only while at risk, when Today lists it under At
+ * risk. Null when unknown: not read yet, or the last read failed.
+ */
+export function waitingCount(state: {
+  data: { decisions: readonly Pick<AssistantDecision, "kind">[] } | null;
+  error: string | null;
+}): number | null {
+  if (!state.data || state.error) return null;
+  return state.data.decisions.filter((d) => d.kind !== "notice").length;
+}
+
+/**
  * What Today says when no decision is open: the next check-in, with its weekday when it is not
  * today and its date too from a week on, or that nothing is waiting without one. Times are local.
  */
@@ -103,7 +125,7 @@ export function closureNote(
   now: number,
   locales?: Intl.LocalesArgument,
 ): string {
-  if (nextCheckInAt === null) return "Nothing to decide.";
+  if (nextCheckInAt === null) return "Nothing needs you.";
   return `Nothing needs you until ${shortTime(nextCheckInAt, now, locales)}.`;
 }
 
@@ -254,8 +276,8 @@ export function cardFrame(
     note: decision.outside && !source?.href ? "no link here" : null,
     asked:
       decision.updatedAt === undefined
-        ? shortTime(decision.createdAt, now, locales)
-        : `Updated ${shortTime(decision.updatedAt, now, locales)}`,
+        ? shortDate(decision.createdAt, now, locales)
+        : `Updated ${shortDate(decision.updatedAt, now, locales)}`,
   };
 }
 
@@ -291,11 +313,7 @@ export function lineageNote(
       : [];
   if (!lines.length || prior.disposedAt === null)
     return "Replaces an earlier decision";
-  // One question needs no number.
-  const summary =
-    prior.form!.questions.length === 1
-      ? lines[0]!.replace(/^Q1 · /, "")
-      : lines.join("; ");
+  const summary = lines.join("; ");
   return `Follows your ${format(prior.disposedAt)} choice: ${summary}`;
 }
 
@@ -306,6 +324,18 @@ function firstWords(text: string): string {
   return characters.length <= 60
     ? line
     : `${characters.slice(0, 59).join("").trimEnd()}…`;
+}
+
+/** What an answer chose or said, as 'chose “Retry same key”'; null when every question was left blank. */
+function answeredPhrase(
+  form: QuestionForm,
+  answers: QuestionAnswers,
+): string | null {
+  const { lines } = answerSummary(form, answers);
+  // An optional question may have been left blank.
+  if (!lines.length) return null;
+  const chose = Object.values(answers).every((a) => a.text === "");
+  return `${chose ? "chose" : "answered"} “${firstWords(lines.join("; "))}”`;
 }
 
 /**
@@ -319,15 +349,18 @@ export function earlierNote({
   NonNullable<AssistantDecision["earlier"]>,
   "form" | "answers"
 >): string {
-  const { lines } = answerSummary(form, answers);
-  // An optional question may have been left blank.
-  if (!lines.length) return "Earlier: you answered,";
-  const summary =
-    form.questions.length === 1
-      ? lines[0]!.replace(/^Q1 · /, "")
-      : lines.join("; ");
-  const chose = Object.values(answers).every((a) => a.text === "");
-  return `Earlier: you ${chose ? "chose" : "answered"} “${firstWords(summary)}”,`;
+  const phrase = answeredPhrase(form, answers);
+  return phrase ? `Earlier: you ${phrase},` : "Earlier: you answered,";
+}
+
+/** A settled decision's one line, before its day: 'You chose “Retry same key”,', 'Dismissed,'. */
+export function settledNote(decision: AssistantDecision): string {
+  const phrase =
+    decision.status === "answered" &&
+    decision.form &&
+    decision.answers &&
+    answeredPhrase(decision.form, decision.answers);
+  return phrase ? `You ${phrase},` : `${statusLabel(decision)},`;
 }
 
 /** The watch that raised a decision, by its instruction's first 60 characters; null for none. */
@@ -364,6 +397,20 @@ export function threadEntries(
   return entries;
 }
 
+/** A state chip: its colour, its words, and the state whose icon goes beside them. */
+export interface DecisionChip {
+  tone: "attn" | "idle" | "risk";
+  words: string;
+  icon?: "at-risk" | "not-confirmed" | "not-delivered" | "snoozed";
+}
+
+/** The chip of an answer or dismissal whose outcome is unknown until Retry or Discard. */
+export const notConfirmedChip: DecisionChip = {
+  tone: "attn",
+  words: "Not confirmed",
+  icon: "not-confirmed",
+};
+
 /**
  * The one state chip a decision's card shows, first match wins: its reply failed, it is at risk
  * (with the time left), snoozed, due, expiring, or the next check-in; null for none. Times are
@@ -377,10 +424,14 @@ export function decisionChip(
   now: number,
   nextCheckInAt: number | null,
   locales?: Intl.LocalesArgument,
-): { tone: "attn" | "idle" | "risk"; words: string } | null {
+): DecisionChip | null {
   const at = (time: number) => shortTime(time, now, locales);
   if (decision.reply?.status === "failed")
-    return { tone: "risk", words: "✕ Reply not delivered" };
+    return {
+      tone: "risk",
+      words: "Reply not delivered",
+      icon: "not-delivered",
+    };
   if (decision.atRisk) {
     const left = (decision.deadline ?? now) - now;
     const words =
@@ -389,12 +440,13 @@ export function decisionChip(
         : left < 3_600_000
           ? `${Math.floor(left / 60_000)}m left`
           : `${Math.floor(left / 3_600_000)}h left`;
-    return { tone: "attn", words: `▲ At risk · ${words}` };
+    return { tone: "attn", words: `At risk · ${words}`, icon: "at-risk" };
   }
   if (decision.snoozedUntil !== null)
     return {
       tone: "idle",
-      words: `◷ Snoozed · until ${at(decision.snoozedUntil)}`,
+      words: `Snoozed · until ${at(decision.snoozedUntil)}`,
+      icon: "snoozed",
     };
   if (decision.deadline !== null)
     return { tone: "idle", words: `Due ${at(decision.deadline)}` };
@@ -495,6 +547,10 @@ export function collapsedFacts(evidence: Evidence): {
   };
 }
 
+/** The disclosure holding the evidence Today's question does not show at once: "3 more checks". */
+export const moreEvidenceLabel = (count: number) =>
+  count === 1 ? "1 more check" : `${count} more checks`;
+
 /** A source's link, only when it is an http: or https: URL; anything else is shown as plain text. */
 export function webLink(url: string | undefined): string | null {
   try {
@@ -505,32 +561,88 @@ export function webLink(url: string | undefined): string | null {
   }
 }
 
+/** One row of Today's list: what it opens is named by its `id`, the address `/today/<id>`. */
+export type TodayItem<D, R> =
+  | { kind: "decision"; id: string; decision: D }
+  | { kind: "snoozed"; id: string; decision: D; until: number }
+  | { kind: "undelivered"; id: string; decision: D }
+  | { kind: "reading"; id: string; reading: R };
+
+export type TodaySectionKey =
+  "risk" | "waiting" | "undelivered" | "notices" | "snoozed" | "reading";
+
+const sectionTitles: Record<TodaySectionKey, string> = {
+  risk: "At risk",
+  waiting: "Waiting on you",
+  undelivered: "Not delivered",
+  notices: "Notices",
+  snoozed: "Snoozed",
+  reading: "Reading",
+};
+
 /**
- * Today's decisions by thread, in the order Today shows them. A thread with a decision at risk
- * comes first, by its most urgent one (earliest deadline, then the service's order), with its
- * at-risk decisions first; every other thread and decision keeps the service's oldest-first order.
+ * Today's list in the order it shows: At risk (most urgent first: earliest deadline, then the
+ * service's order), Waiting on you, Not delivered, Notices, Snoozed, then Reading. Every other
+ * section keeps the service's order, and an empty section is left out.
  */
-export function groupDecisions<
-  D extends Pick<AssistantDecision, "threadId" | "atRisk" | "deadline">,
->(decisions: readonly D[]): { threadId: string; decisions: D[] }[] {
-  const position = new Map(decisions.map((d, i) => [d, i]));
-  const urgency = (a: D, b: D) =>
-    (a.deadline ?? Infinity) - (b.deadline ?? Infinity) ||
-    position.get(a)! - position.get(b)!;
-  const threads = new Map<string, D[]>();
-  for (const d of decisions)
-    threads.set(d.threadId, [...(threads.get(d.threadId) ?? []), d]);
-  return [...threads]
-    .map(([threadId, all]) => ({
-      threadId,
-      decisions: [
-        ...all.filter((d) => d.atRisk).sort(urgency),
-        ...all.filter((d) => !d.atRisk),
-      ],
-    }))
-    .sort((a, b) => {
-      const [x, y] = [a.decisions[0]!, b.decisions[0]!];
-      if (x.atRisk !== y.atRisk) return x.atRisk ? -1 : 1;
-      return x.atRisk ? urgency(x, y) : position.get(x)! - position.get(y)!;
-    });
+export function todaySections<
+  D extends Pick<AssistantDecision, "id" | "kind" | "atRisk" | "deadline">,
+  R extends { messageId: string },
+>(today: {
+  decisions: readonly D[];
+  snoozed: readonly { decision: D; until: number }[];
+  undelivered: readonly D[];
+  reading: readonly R[];
+}): { key: TodaySectionKey; title: string; items: TodayItem<D, R>[] }[] {
+  const position = new Map(today.decisions.map((d, i) => [d, i]));
+  const open = (d: D) => ({ kind: "decision" as const, id: d.id, decision: d });
+  const sections: [TodaySectionKey, TodayItem<D, R>[]][] = [
+    [
+      "risk",
+      today.decisions
+        .filter((d) => d.atRisk)
+        .sort(
+          (a, b) =>
+            (a.deadline ?? Infinity) - (b.deadline ?? Infinity) ||
+            position.get(a)! - position.get(b)!,
+        )
+        .map(open),
+    ],
+    [
+      "waiting",
+      today.decisions.filter((d) => !d.atRisk && d.kind !== "notice").map(open),
+    ],
+    [
+      "undelivered",
+      today.undelivered.map((d) => ({
+        kind: "undelivered" as const,
+        id: d.id,
+        decision: d,
+      })),
+    ],
+    [
+      "notices",
+      today.decisions.filter((d) => !d.atRisk && d.kind === "notice").map(open),
+    ],
+    [
+      "snoozed",
+      today.snoozed.map(({ decision, until }) => ({
+        kind: "snoozed" as const,
+        id: decision.id,
+        decision,
+        until,
+      })),
+    ],
+    [
+      "reading",
+      today.reading.map((r) => ({
+        kind: "reading" as const,
+        id: r.messageId,
+        reading: r,
+      })),
+    ],
+  ];
+  return sections
+    .filter(([, items]) => items.length > 0)
+    .map(([key, items]) => ({ key, title: sectionTitles[key], items }));
 }

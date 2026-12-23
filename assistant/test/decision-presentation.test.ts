@@ -14,20 +14,23 @@ import {
   decisionCount,
   earlierNote,
   lineageNote,
+  moreEvidenceLabel,
   outsideNote,
   preparationNote,
   recommendedAnswer,
   recordedAnswer,
   replyNote,
   settledAnnouncement,
+  settledNote,
   sourceLink,
   settledElsewhereNote,
   snoozeChoices,
   undoCancelledNote,
+  waitingCount,
   evidenceStatusLabels,
-  groupDecisions,
   keyedOptions,
   threadEntries,
+  todaySections,
   watchNote,
   webLink,
   withdrawalNote,
@@ -64,7 +67,7 @@ test("a reply not delivered shows the answer it recorded, else how the decision 
     recordedAnswer(
       decision({ answers: { choice: { optionIds: ["owners"], text: "" } } }),
     ),
-    "Recorded answer: Q1 · Team owners",
+    "Recorded answer: Team owners",
   );
   assert.equal(recordedAnswer(decision({ status: "dismissed" })), "Dismissed");
 });
@@ -74,7 +77,7 @@ test("a decision settled elsewhere names what happened and the answer recorded",
     settledElsewhereNote(
       decision({ answers: { choice: { optionIds: ["owners"], text: "" } } }),
     ),
-    "Already answered elsewhere: Q1 · Team owners.",
+    "Already answered elsewhere: Team owners.",
   );
   assert.equal(
     settledElsewhereNote(decision({ answers: null })),
@@ -111,6 +114,19 @@ test("a decision that replaces another says what was chosen there, or only that 
   assert.equal(
     lineageNote(decision({ follows }), day),
     "Follows your day 2000 choice: Team owners",
+  );
+  // Own words are kept whole, even ones that look like a question number.
+  assert.equal(
+    lineageNote(
+      decision({
+        follows: {
+          ...follows,
+          answers: { choice: { optionIds: [], text: "Q1 · Red" } },
+        },
+      }),
+      day,
+    ),
+    "Follows your day 2000 choice: Q1 · Red",
   );
   const two: QuestionForm = {
     ...choiceForm,
@@ -170,6 +186,29 @@ test("a Today card's earlier line says what was chosen or written, cut to one sh
   );
 });
 
+test("a settled decision's one line says what was chosen or written, else its status", () => {
+  const answered = decision({
+    status: "answered",
+    form: choiceForm,
+    answers: { choice: { optionIds: ["owners"], text: "" } },
+  });
+  assert.equal(settledNote(answered), "You chose “Team owners”,");
+  assert.equal(
+    settledNote({
+      ...answered,
+      answers: { choice: { optionIds: [], text: "Ask the owners" } },
+    }),
+    "You answered “Ask the owners”,",
+  );
+  // A withheld form or blank answer still says it was answered.
+  assert.equal(settledNote({ ...answered, form: null }), "Answered,");
+  assert.equal(settledNote(decision({ status: "dismissed" })), "Dismissed,");
+  assert.equal(
+    settledNote(decision({ status: "withdrawn", withdrawReason: "Booked" })),
+    "Withdrawn: Booked,",
+  );
+});
+
 test("a thread's entries keep its messages in the read's order, a moved task's older ones included, with each decision before the first message after it", () => {
   const message = (id: string, createdAt: number) => ({
     id,
@@ -212,12 +251,27 @@ test("a decision a watch raised names the watch by its instruction's first line,
 
 test("Today announces the status the service returned, not the action sent", () => {
   assert.equal(
-    settledAnnouncement(decision({ status: "answered" })),
-    "Answer recorded.",
+    settledAnnouncement(
+      decision({ status: "answered", question: "Which train?" }),
+    ),
+    "Answered “Which train?”.",
   );
   assert.equal(
-    settledAnnouncement(decision({ status: "dismissed" })),
-    "Decision dismissed.",
+    settledAnnouncement(
+      decision({ status: "dismissed", question: "Which train?" }),
+    ),
+    "Dismissed “Which train?”.",
+  );
+  // A withheld card is named as withheld; a long title by its first 60 characters.
+  assert.equal(
+    settledAnnouncement(decision({ status: "answered", question: null })),
+    "Answered “Question withheld: cab can't show it safely.”.",
+  );
+  assert.equal(
+    settledAnnouncement(
+      decision({ status: "answered", question: "x".repeat(80) }),
+    ),
+    `Answered “${"x".repeat(59)}…”.`,
   );
   // A replayed dismissal whose item was restored comes back open: no settled wording.
   assert.equal(settledAnnouncement(decision({ status: "open" })), null);
@@ -243,24 +297,27 @@ test("a decision's chip shows its most pressing state, with local times", () => 
     chip({ reply: failed, atRisk: true, deadline: at(19, 12) }),
     {
       tone: "risk",
-      words: "✕ Reply not delivered",
+      words: "Reply not delivered",
+      icon: "not-delivered",
     },
   );
   assert.deepEqual(chip({ atRisk: true, deadline: at(20, 11, 30) }), {
     tone: "attn",
-    words: "▲ At risk · 26h left",
+    words: "At risk · 26h left",
+    icon: "at-risk",
   });
   assert.equal(
     chip({ atRisk: true, deadline: at(19, 9, 45) })?.words,
-    "▲ At risk · 45m left",
+    "At risk · 45m left",
   );
   assert.equal(
     chip({ atRisk: true, deadline: at(19, 8) })?.words,
-    "▲ At risk · overdue",
+    "At risk · overdue",
   );
   assert.deepEqual(chip({ snoozedUntil: at(19, 13), deadline: at(20, 11) }), {
     tone: "idle",
-    words: "◷ Snoozed · until 13:00",
+    words: "Snoozed · until 13:00",
+    icon: "snoozed",
   });
   // A snoozed decision at risk shows At risk.
   assert.equal(
@@ -622,11 +679,32 @@ test("a decision count is singular for one and plural otherwise", () => {
   assert.equal(decisionCount(4), "4 decisions");
 });
 
+test("the waiting count is Today's open decisions, never a Notice, and unknown until read or after a failed read", () => {
+  const read = {
+    decisions: [
+      decision({}),
+      decision({ kind: "notice" }),
+      decision({ kind: "plain" }),
+    ],
+  };
+  assert.equal(waitingCount({ data: read, error: null }), 2);
+  assert.equal(waitingCount({ data: { decisions: [] }, error: null }), 0);
+  assert.equal(
+    waitingCount({
+      data: { decisions: [decision({ kind: "notice" })] },
+      error: null,
+    }),
+    0,
+  );
+  assert.equal(waitingCount({ data: null, error: null }), null);
+  assert.equal(waitingCount({ data: read, error: "unavailable" }), null);
+});
+
 test("the closure note names the next check-in, with its weekday when it is not today", () => {
   const now = new Date(2026, 11, 14, 10, 0).getTime(); // a Monday
   const next = (day: number, hour: number, minute: number) =>
     new Date(2026, 11, day, hour, minute).getTime();
-  assert.equal(closureNote(null, now, "en-GB"), "Nothing to decide.");
+  assert.equal(closureNote(null, now, "en-GB"), "Nothing needs you.");
   assert.equal(
     closureNote(next(14, 17, 30), now, "en-GB"),
     "Nothing needs you until 17:30.",
@@ -650,38 +728,61 @@ test("a withdrawn decision says why: its reason, that it expired, or plainly wit
   assert.equal(withdrawn({ expiresAt: null, disposedAt: null }), "Withdrawn");
 });
 
-test("Today groups decisions by thread, puts at-risk threads first by their most urgent decision, and keeps the rest oldest first", () => {
-  const d = (id: string, threadId: string, deadline: number | null = null) =>
-    ({ id, threadId, atRisk: deadline !== null, deadline }) as const;
+test("Today lists At risk by urgency, then Waiting on you, Not delivered, Notices, Snoozed and Reading, leaving out empty sections", () => {
+  const d = (
+    id: string,
+    {
+      deadline = null,
+      notice = false,
+    }: { deadline?: number | null; notice?: boolean } = {},
+  ) =>
+    ({
+      id,
+      kind: notice ? "notice" : "form",
+      atRisk: deadline !== null,
+      deadline,
+    }) as const;
+  const sections = (input: Parameters<typeof todaySections>[0]) =>
+    todaySections(input).map((s) => [s.title, s.items.map((i) => i.id)]);
   const decisions = [
-    d("a1", "a"),
-    d("b1", "b"),
-    d("a2", "a"),
-    d("c1", "c", 900),
-    d("b2", "b", 500),
-    d("d1", "d"),
-    d("b3", "b", 400),
+    d("a"),
+    d("n", { notice: true }),
+    d("r900", { deadline: 900 }),
+    d("b"),
+    d("r500", { deadline: 500 }),
+    d("nr", { deadline: 700, notice: true }),
   ];
-  const grouped = (input: typeof decisions) =>
-    groupDecisions(input).map((g) => [
-      g.threadId,
-      g.decisions.map((x) => x.id),
-    ]);
-  assert.deepEqual(grouped(decisions), [
-    // At risk first by earliest deadline; its at-risk decisions by urgency, then the rest oldest first.
-    ["b", ["b3", "b2", "b1"]],
-    ["c", ["c1"]],
-    // Single-decision threads are groups of one; the rest keep their earliest decision's order.
-    ["a", ["a1", "a2"]],
-    ["d", ["d1"]],
-  ]);
-  // The same decisions in the same order group the same way on every update.
-  assert.deepEqual(grouped([...decisions]), grouped(decisions));
-  // Equal deadlines keep the service's order.
-  assert.deepEqual(grouped([d("x", "x", 100), d("y", "y", 100)]), [
-    ["x", ["x"]],
-    ["y", ["y"]],
-  ]);
+  assert.deepEqual(
+    sections({
+      decisions,
+      snoozed: [{ decision: d("s"), until: 1 }],
+      undelivered: [d("u")],
+      reading: [{ messageId: "m" }],
+    }),
+    [
+      // Earliest deadline first, a Notice at risk among them.
+      ["At risk", ["r500", "nr", "r900"]],
+      ["Waiting on you", ["a", "b"]],
+      ["Not delivered", ["u"]],
+      ["Notices", ["n"]],
+      ["Snoozed", ["s"]],
+      ["Reading", ["m"]],
+    ],
+  );
+  // Equal deadlines keep the service's order; empty sections are left out.
+  assert.deepEqual(
+    sections({
+      decisions: [d("x", { deadline: 100 }), d("y", { deadline: 100 })],
+      snoozed: [],
+      undelivered: [],
+      reading: [],
+    }),
+    [["At risk", ["x", "y"]]],
+  );
+  assert.deepEqual(
+    sections({ decisions: [], snoozed: [], undelivered: [], reading: [] }),
+    [],
+  );
 });
 
 test("a Notice's card says what it is: its context, when it expires, who posted it, and never a decision", () => {
@@ -711,7 +812,7 @@ test("a Notice's card says what it is: its context, when it expires, who posted 
   assert.equal(outsideNote(notice), "Posted from outside cab by Backup bot");
   assert.equal(
     settledAnnouncement({ ...notice, status: "dismissed" }),
-    "Notice dismissed.",
+    "Dismissed “Nightly backup finished”.",
   );
   assert.equal(closedAnnouncement(notice), "That Notice is no longer open.");
   assert.equal(
@@ -738,4 +839,9 @@ test("a card count tells Notices from decisions", () => {
   assert.equal(cardCount([notice]), "1 Notice");
   assert.equal(cardCount([notice, notice]), "2 Notices");
   assert.equal(cardCount([form, notice, form]), "2 decisions, 1 Notice");
+});
+
+test("the evidence behind Today's disclosure is counted as checks", () => {
+  assert.equal(moreEvidenceLabel(1), "1 more check");
+  assert.equal(moreEvidenceLabel(5), "5 more checks");
 });

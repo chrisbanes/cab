@@ -32,7 +32,7 @@ test("an outside decision appears on an open Today without waiting for a poll", 
   const opened = page.waitForRequest("**/api/assistant/v1/events");
   await frozenToday(page, web.origin);
   await opened;
-  await page.getByText("Nothing to decide.").waitFor();
+  await page.getByText("Nothing needs you.").waitFor();
 
   const id = await askFromOutside(f, "Ship the release tonight?");
   await page
@@ -47,12 +47,14 @@ test("without the change stream, Today still shows a change at the next poll and
   const first = await askFromOutside(f, "Which train?");
   await frozenToday(page, web.origin);
   const card = page.locator(`#decision-${first}`);
-  await card.getByRole("heading").getByRole("button").click();
   await card.getByLabel("Answer").fill("The 9:15");
 
   const second = await askFromOutside(f, "Which hotel?");
   await page.clock.runFor(5000);
-  await page.locator(`#decision-${second}`).getByText("Which hotel?").waitFor();
+  await page
+    .locator(`#today-row-${second}`)
+    .getByText("Which hotel?")
+    .waitFor();
   assert.equal(await card.getByLabel("Answer").inputValue(), "The 9:15");
   assert.equal(await page.getByRole("alert").count(), 0);
 });

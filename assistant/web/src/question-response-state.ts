@@ -29,7 +29,10 @@ export function completedQuestionCount(
   return form.questions.filter((q) => !(q.id in errors)).length;
 }
 
-/** What the operator selected per question ("Q1 · Red + Home"), and the numbers that still need an answer. */
+/**
+ * What the operator selected per question ("Q1 · Red + Home", or "Red + Home" when the ask had one
+ * question), and the numbers that still need an answer.
+ */
 export function answerSummary(form: QuestionForm, answers: QuestionAnswers) {
   const errors = answerIssues(form, answers),
     lines: string[] = [],
@@ -44,7 +47,11 @@ export function answerSummary(form: QuestionForm, answers: QuestionAnswers) {
             )),
         ...(answer?.text ? [answer.text] : []),
       ];
-    if (parts.length) lines.push(`Q${index + 1} · ${parts.join(" + ")}`);
+    const chosen = parts.join(" + ");
+    if (parts.length)
+      lines.push(
+        form.questions.length === 1 ? chosen : `Q${index + 1} · ${chosen}`,
+      );
     if (q.id in errors) missing.push(`Q${index + 1}`);
   });
   return { lines, missing };

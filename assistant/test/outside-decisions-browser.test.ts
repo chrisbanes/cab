@@ -101,10 +101,14 @@ test("an outside decision's Today card names its asker, linked to the source it 
   const plain = (await ask("Swap the goalkeeper?", false)).response;
 
   await page.reload();
+  // The question due soonest opens first; this one opens from its row.
+  await page.locator(`#today-row-${linked.decision.id}`).click();
   const card = page.locator(`#decision-${linked.decision.id}`);
   // The frame's name opens the source beside cab.
   const asker = card.locator(".decision-frame").getByRole("link");
-  assert.equal(await asker.innerText(), `${name} ↗`);
+  // Its opens-elsewhere icon is hidden from assistive technology.
+  assert.equal(await asker.innerText(), name);
+  assert.equal(await asker.locator('svg[aria-hidden="true"]').count(), 1);
   const [opened] = await Promise.all([
     page.context().waitForEvent("page"),
     asker.click(),
@@ -112,8 +116,7 @@ test("an outside decision's Today card names its asker, linked to the source it 
   await opened.waitForLoadState();
   assert.equal(opened.url(), url);
   await opened.close();
-  // Opened, the card offers Continue in the source too.
-  await card.getByRole("heading").getByRole("button").click();
+  // The question offers Continue in the source too.
   await card.getByText(`Asked from outside cab by ${name}`).waitFor();
   assert.equal(
     await card
@@ -123,23 +126,26 @@ test("an outside decision's Today card names its asker, linked to the source it 
   );
 
   // Without a source, the name is plain and the frame says so.
+  await page.locator(`#today-row-${plain.decision.id}`).click();
   const other = page.locator(`#decision-${plain.decision.id}`);
   const frame = other.locator(".decision-frame");
   await frame.getByText(name, { exact: true }).waitFor();
   await frame.getByText("no link here").waitFor();
-  await frame.getByText(/^▲ At risk · /).waitFor();
+  // At risk is the question's solid amber line, under the frame.
+  await other
+    .locator(".decision-why")
+    .getByText(/^At risk · /)
+    .waitFor();
   assert.equal(await frame.getByRole("link").count(), 0);
 
-  // On a phone the whole frame stays inside its card: the name is cut, the page never scrolls sideways.
+  // On a phone the whole frame stays inside its card, and the page never scrolls sideways.
   for (const width of [390, 320]) {
     await page.setViewportSize({ width, height: 800 });
     const fit = await other.evaluate((card) => {
       const row = card.querySelector(".decision-frame")!;
-      const asker = row.querySelector<HTMLElement>(".decision-asker")!;
       return {
         lastEnd: row.lastElementChild!.getBoundingClientRect().right,
         cardEnd: card.getBoundingClientRect().right,
-        cut: asker.scrollWidth > asker.clientWidth,
         pageFits:
           document.documentElement.scrollWidth <=
           document.documentElement.clientWidth,
@@ -147,12 +153,10 @@ test("an outside decision's Today card names its asker, linked to the source it 
     });
     assert.ok(
       fit.lastEnd <= fit.cardEnd,
-      `chip ends at ${fit.lastEnd} at ${width}`,
+      `frame ends at ${fit.lastEnd} at ${width}`,
     );
-    assert.equal(fit.cut, true);
     assert.equal(fit.pageFits, true);
   }
-  await other.getByRole("heading").getByRole("button").click();
   assert.equal(
     await other.getByRole("link", { name: /^Continue in/ }).count(),
     0,
@@ -192,6 +196,10 @@ test("a failed reply comes back to Today with Copy reply, a link to its source a
   await f.service.replies.deliver();
 
   await page.reload();
+  await page
+    .getByRole("region", { name: "Not delivered" })
+    .locator(`#today-row-${decision.id}`)
+    .click();
   const card = page.locator(`#undelivered-${decision.id}`);
   await card
     .getByText("Reply not delivered to Web: credential revoked")
@@ -234,15 +242,15 @@ test("a failed reply comes back to Today with Copy reply, a link to its source a
   );
   await page.unroute("**/reply/acknowledge");
 
-  // Done from the keyboard: focus leaves the card for the Decisions heading, with a status line.
+  // Done from the keyboard: focus leaves the reply for Today's heading, with a status line.
   await page.keyboard.press("Enter");
   await card.waitFor({ state: "detached" });
-  await page.getByRole("heading", { name: "Replies not delivered" }).waitFor({
+  await page.getByRole("region", { name: "Not delivered" }).waitFor({
     state: "detached",
   });
   assert.equal(
     await page.evaluate(() => document.activeElement?.id),
-    "today-decisions",
+    "today-heading",
   );
   await page
     .getByRole("status")
@@ -290,7 +298,9 @@ test("a reply card that leaves holding focus, however it left, hands focus to th
   const [first, second] = ids.map((id) => page.locator(`#undelivered-${id}`));
 
   // With focus elsewhere, a reply leaving moves nothing.
-  await page.locator("#today-decisions").focus();
+  await page.locator(`#today-row-${ids[0]}`).click();
+  await first!.waitFor();
+  await page.locator("#today-heading").focus();
   await f.service.assistant.acknowledgeReply(
     ids[0]!,
     f.service.access(),
@@ -299,11 +309,11 @@ test("a reply card that leaves holding focus, however it left, hands focus to th
   await first!.waitFor({ state: "detached" });
   assert.equal(
     await page.evaluate(() => document.activeElement?.id),
-    "today-decisions",
+    "today-heading",
   );
 
   // Another session marks the focused reply done; the next poll removes it and focus follows,
-  // to the Decisions heading when no reply is left.
+  // to Today's heading when no reply is left.
   await second!.getByRole("button", { name: "Copy reply" }).focus();
   await f.service.assistant.acknowledgeReply(
     ids[1]!,
@@ -313,7 +323,7 @@ test("a reply card that leaves holding focus, however it left, hands focus to th
   await second!.waitFor({ state: "detached" });
   assert.equal(
     await page.evaluate(() => document.activeElement?.id),
-    "today-decisions",
+    "today-heading",
   );
 });
 
@@ -373,6 +383,8 @@ test("a Notice's card shows its body and when it expires, with Dismiss alone, wh
   assert.notEqual(dismissedAt(), null);
   await page
     .getByRole("status")
-    .filter({ hasText: "Notice dismissed. No decisions left." })
+    .filter({
+      hasText: "Dismissed “Nightly backup finished”. No decisions left.",
+    })
     .waitFor({ state: "attached" });
 });

@@ -140,7 +140,7 @@ const READS = new Set([
 ]);
 /** The pages the web app renders; any other address gets the app with 404. */
 const PAGE =
-  /^\/(?:|login|today|threads|threads\/new|threads\/archived|threads\/snoozed|threads\/[0-9a-f-]{36}|automations|automations\/new|automations\/[0-9a-f-]{36}|settings)$/;
+  /^\/(?:|login|today|today\/[0-9a-f-]{36}|threads|threads\/new|threads\/archived|threads\/snoozed|threads\/[0-9a-f-]{36}|automations|automations\/new|automations\/[0-9a-f-]{36}|settings)$/;
 /** The push service worker: served from the root so its scope is the whole app, never cached. */
 const WORKER = "/service-worker.js";
 /** Home Screen files at the root, unhashed so never cached for long. */
