@@ -423,6 +423,85 @@ test("a sign-out that took effect late keeps an action taken meanwhile, which th
   assert.equal(bodies.length, 2);
 });
 
+for (const replay of ["unknown", "succeeding"] as const)
+  test(`a provider gone by a late sign-out sends nothing, and its action is replayed by the new sign-in: ${replay} replay`, async (t, browser) => {
+    const { f, web, page } = await signedInPage(t, browser);
+    const [id] = await asked(f, ["Ship it?"]);
+    assert.ok(id);
+    // A keepalive send made while leaving slips past the routes below.
+    await page.addInitScript(() => {
+      const send = window.fetch.bind(window);
+      window.fetch = (input, init) =>
+        send(input, init && { ...init, keepalive: false });
+    });
+    await page.goto(`${web.origin}/today/${id}`);
+    // The sign-out is held back, so it reports the operator still signed in.
+    let old = "";
+    await page.route(
+      "**/api/logout",
+      (route) => {
+        old = route.request().headers()["x-csrf-token"] ?? "";
+        return route.abort();
+      },
+      { times: 1 },
+    );
+    await page.getByRole("button", { name: "Sign out" }).click();
+    await page
+      .getByRole("alert")
+      .getByText("Couldn't sign out. You're still signed in. Try again.")
+      .waitFor();
+    assert.ok(old);
+    const tokens: string[] = [];
+    await page.route(`**/decisions/${id}/answer`, (route) => {
+      const token = route.request().headers()["x-csrf-token"] ?? "";
+      tokens.push(token);
+      // The ended session's send reaches the service, which refuses it.
+      return replay === "unknown" && token !== old
+        ? route.abort()
+        : route.continue();
+    });
+    await page
+      .locator(`#decision-${id}`)
+      .getByRole("button", { name: "Yes" })
+      .click();
+    await undoBar(page).waitFor();
+    const started = Date.now();
+    const [commandId] = await storedActions(page);
+    // It takes effect after all, and the next read meets the 401.
+    await page.evaluate(
+      (token) =>
+        fetch("/api/logout", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-csrf-token": token,
+          },
+          body: "{}",
+        }),
+      old,
+    );
+    await page.getByRole("link", { name: "Threads" }).click();
+    await page.getByLabel("Password").fill(web.password);
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    await page.locator("main.page h1").waitFor();
+    assert.ok(Date.now() - started < 5000, "signed in within the Undo window");
+    // Past the end of the gone provider's window.
+    await page.waitForTimeout(5500);
+    assert.equal(tokens.length, 1);
+    assert.notEqual(tokens[0], old);
+    if (replay === "succeeding") {
+      assert.equal(stored(f, id).status, "answered");
+      assert.deepEqual(await storedActions(page), []);
+      return;
+    }
+    assert.deepEqual(await storedActions(page), [commandId]);
+    await page.goto(`${web.origin}/today/${id}`);
+    const card = page.locator(`#decision-${id}`);
+    await card.getByRole("button", { name: "Retry answer" }).waitFor();
+    await page.locator(`#today-row-${id}`).getByText("Not confirmed").waitFor();
+    assert.equal(stored(f, id).status, "open");
+  });
+
 test("a choice the tab can't store isn't taken: its question stays, saying so", async (t, browser) => {
   const { f, web, page } = await signedInPage(t, browser);
   const [id] = await asked(f, ["Ship it?"]);
