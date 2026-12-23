@@ -8,6 +8,7 @@ import type {
   QuestionForm,
 } from "../../server/questions.js";
 import { answerSummary } from "./question-response-state.js";
+import { shortDate } from "./date-presentation.js";
 
 export const statusLabels = {
   open: { label: "Open", tone: "warning" },
@@ -274,8 +275,8 @@ export function cardFrame(
     note: decision.outside && !source?.href ? "no link here" : null,
     asked:
       decision.updatedAt === undefined
-        ? shortTime(decision.createdAt, now, locales)
-        : `Updated ${shortTime(decision.updatedAt, now, locales)}`,
+        ? shortDate(decision.createdAt, now, locales)
+        : `Updated ${shortDate(decision.updatedAt, now, locales)}`,
   };
 }
 

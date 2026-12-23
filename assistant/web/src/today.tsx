@@ -10,6 +10,7 @@ import {
 import { flushSync } from "react-dom";
 import {
   AlarmClock,
+  ArrowUpRight,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -1217,7 +1218,7 @@ function CardFrame({
             : {})}
         >
           {frame.name}
-          <span aria-hidden="true"> ↗</span>
+          <ArrowUpRight aria-hidden="true" size={12} />
         </a>
       ) : (
         <span className="decision-asker">{frame.name}</span>
@@ -1238,7 +1239,7 @@ function CardFrame({
   );
 }
 
-/** "Continue in ‹source› ↗": an expanded Today card's way back to where it was asked. */
+/** "Continue in ‹source›", with an opens-elsewhere icon: the way back to where it was asked. */
 function ContinueInSource({ decision }: { decision: AssistantDecision }) {
   const link = sourceLink(decision, onIos());
   if (!link?.href) return null;
@@ -1251,7 +1252,7 @@ function ContinueInSource({ decision }: { decision: AssistantDecision }) {
           : {})}
       >
         Continue in {link.name}
-        <span aria-hidden="true"> ↗</span>
+        <ArrowUpRight aria-hidden="true" size={12} />
       </a>
     </p>
   );

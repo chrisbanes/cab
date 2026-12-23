@@ -925,7 +925,9 @@ html,
 
 .decision-asked {
   color: var(--fg-3);
-  font: 11px / 20px var(--font-mono);
+  font-size: var(--type-xs);
+  font-variant-numeric: tabular-nums;
+  line-height: 20px;
 }
 
 .decision-chip {

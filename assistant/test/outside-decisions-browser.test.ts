@@ -106,7 +106,9 @@ test("an outside decision's Today card names its asker, linked to the source it 
   const card = page.locator(`#decision-${linked.decision.id}`);
   // The frame's name opens the source beside cab.
   const asker = card.locator(".decision-frame").getByRole("link");
-  assert.equal(await asker.innerText(), `${name} ↗`);
+  // Its opens-elsewhere icon is hidden from assistive technology.
+  assert.equal(await asker.innerText(), name);
+  assert.equal(await asker.locator('svg[aria-hidden="true"]').count(), 1);
   const [opened] = await Promise.all([
     page.context().waitForEvent("page"),
     asker.click(),

@@ -181,22 +181,25 @@ Review layouts at desktop 1366 wide (at least 768 high), phone 390 × 844, table
 1024 × 768 or 800 × 768, and short phone 390 × 480. These are review viewports, not
 fixed application dimensions.
 
-- **Navigation:** the app's shell is an ink (`--ink`) navigation column with the roof
-  sign, the destinations in `--fg-2` (the current one in `--fg` at 600), Notifications and Sign out. At 720px and below it becomes the phone header
-  across the top, on the same ink ground.
+- **Navigation:** from 1100px the app's shell is an ink (`--ink`) navigation column with
+  the roof sign and its waiting count, the destinations in `--fg-2` (the current one in
+  `--fg` at 600), alerts setup and Sign out. Below 1100px it is one compact header across
+  the top, on the same ink ground: the sign and count, then a Menu button (44px) whose menu
+  holds the destinations, alerts setup and Sign out. Escape, a click outside or choosing a
+  destination closes it.
 - **Shell:** the navigation column (at most 220px), then the page. Main content uses
   20px padding and 12–16px gaps and is at most 1200px wide (`--page-max-width`). Threads
   runs the thread list and the selected thread as panes edge to edge with a hairline
   divider; through 676px it shows one pane at a time.
-- **Breakpoints:** at 720px and below the navigation is the phone header and the page
-  takes the full width; phone controls are 44px from 676px down. The viewport is
+- **Breakpoints:** below 1100px the navigation is the compact header and the page takes
+  the full width; phone controls are 44px from 676px down. The viewport is
   `viewport-fit=cover`, and the phone header's top, the shell's sides and the page's end
   honour `env(safe-area-inset-*)`.
 - **Settings navigation:** global Settings uses a stable nine-link section
   navigation. Desktop content keeps the 176px local column within the existing
   shell. Through 759px a house Button exposes the same ordinary links
   inline, reports expanded state, and keeps the current section visible while closed.
-  At 760px local links remain visible; the global drawer threshold stays 1120px.
+  At 760px local links remain visible.
   Phone controls keep 44px targets. Section route, page title, current link, ancestor
   crumbs and parent Back agree. New navigation focuses its heading; saved
   browser-history restoration and reader interaction take precedence over delayed
@@ -340,9 +343,11 @@ fixed application dimensions.
   "Dismissed", and the day), that opens to show its options, evidence and recorded answer; a
   link to a settled decision opens it. Every question has these parts in every state:
   - **Frame (cab's):** one 20px row with the asker's 20px avatar (`AgentChip` hues, from the
-    credential name), the credential name, which links to the source with a trailing ↗ or
+    credential name), the credential name, which links to the source with a trailing Lucide
+    `ArrowUpRight` or
     reads "no link here" when nothing opens on this device, the time asked (or "Updated" and
-    the time of its latest update) in Geist Mono 11 `--fg-3`, and one state chip at the
+    the time of its latest update) as a short date (12 `--fg-3`, tabular figures), and one
+    state chip at the
     row's end. At risk and Not confirmed leave the frame and are a solid amber line of their
     own under the title instead (15px, 4px radius); no other state gets a box.
   - **Earlier line (cab's):** under the title, 12px metadata linking to the last answer given in
@@ -360,8 +365,8 @@ fixed application dimensions.
     agent did not send. Then the thread link, the outside asker's line and lineage, the
     options as a ruled list of full-width rows split by hairlines (the chosen one on
     `--raised`, its label 15/600; otherwise 15/500), "Recommended" in muted `--fg-3` text,
-    "Answer in your own words" as a dashed full-width button, and "Continue in ‹source› ↗"
-    when the source can be opened. Each option is a real radio button or checkbox. From 761px
+    "Answer in your own words" as a dashed full-width button, and "Continue in ‹source›"
+    with the same icon when the source can be opened. Each option is a real radio button or checkbox. From 761px
     an option a key chooses shows that key as its marker, a 20px box with a `--line-strong`
     outline that fills ink when chosen, drawn over the input; below 761px, and for options no
     key chooses, the drawn radio button or checkbox is the marker.
@@ -403,8 +408,7 @@ fixed application dimensions.
 
 | Component | Use |
 | --- | --- |
-| Navigation | Every screen: the roof sign, the five destinations, Notifications and Sign out |
-| Top bar | Every desktop screen: breadcrumb, connection status and New task |
+| Navigation | Every screen: the roof sign with its waiting count, the five destinations, alerts setup and Sign out; a compact header with a Menu below 1100px |
 | Foundations and controls ([`web/src/ui/`](https://github.com/chrisbanes/cab/tree/archive/legacy-task-service/web/src/ui)) | Buttons, fields, selects, badges, cards, dialogs, sheets and alerts |
 | Domain components | Request row, board card, source identity chip, execution blocker, recorded response, structured answers, phone headers, navigation row, column tabs |
 | Action feedback | Success line, Details toggle and panel, warning and destructive alerts, Copy button (Copy, Copied, Copy unavailable) |
@@ -419,9 +423,9 @@ Rules:
   assignments are table rows that disclose their facts. Grouped multi-select
   questions use checkboxes, single-choice questions radios. Labels, descriptions,
   selected values, validation messages and response controls remain explicit.
-- Phone screens use one of two headers: top-level (menu, title, count badge, one
-  icon or outline action) or detail (back with the parent label, centred title and
-  mono subtitle, at most one outline action).
+- Phone screens have the one compact header (the sign, its count and Menu); a detail
+  view adds a 44px back link with the parent's name, such as "‹ Today", above its
+  heading.
 - The Reply destination (Comment on item, Message item lead) is a segmented radio
   group named Send to; Send is the only primary button in Reply. An unavailable
   destination stays focusable with `aria-disabled` and its reason. A shared comment has one line above the box, and
@@ -527,8 +531,8 @@ details:
   not answer the request.
 - Direct task entry retains project/source context, with the task's project as
   fallback when there is no in-session origin.
-- Search is in the shared desktop sidebar and the phone header. Back through a
-  journey restores the previous section and reading anchor.
+- Search is the Threads list's search field. Back through a journey restores the
+  previous section and reading anchor.
 - Existing pending-request access, exact-material approval, Deny and Leave pending
   flow, Execution, Stop and recovery remain reachable from every task view.
   Independent source and execution holds remain independent of approval, checks

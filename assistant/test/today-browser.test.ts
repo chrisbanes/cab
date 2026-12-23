@@ -2484,7 +2484,7 @@ test("an outside agent's update changes its open card in place, and ends the Und
   await card.getByText("4.3 replaces 4.2.").waitFor();
   const frame = card.locator(".decision-frame");
   await frame.getByText(/^Updated /).waitFor();
-  // Even an update from another day fits a phone's card beside the At risk chip.
+  // Even an update from another day fits a phone's card, with At risk on its own line.
   const time = frame.locator("time");
   const today = await time.innerText();
   f.db
@@ -2494,11 +2494,15 @@ test("an outside agent's update changes its open card in place, and ends the Und
   await until(async () => (await time.innerText()) !== today);
   for (const width of [390, 320]) {
     await page.setViewportSize({ width, height: 800 });
-    const [chip, edge] = await Promise.all([
-      frame.locator(".decision-chip").boundingBox(),
+    const [end, edge] = await Promise.all([
+      time.boundingBox(),
       card.boundingBox(),
     ]);
-    assert.ok(chip && edge && chip.x + chip.width <= edge.x + edge.width);
+    assert.ok(end && edge && end.x + end.width <= edge.x + edge.width);
+    await card
+      .locator(".decision-why")
+      .getByText(/^At risk · /)
+      .waitFor();
   }
 
   // Past where the window would have ended: nothing was sent.
