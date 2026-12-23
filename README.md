@@ -56,6 +56,15 @@ other developers, after a two-week own-use pilot
   blocks, `stopped` or `holdsUp`
   ([what it blocks](docs/design/assistant-api.md#what-a-question-blocks)); this orders Today and
   never changes an alert.
+- **Repository tasks
+  ([#2327](https://github.com/chrisbanes/cab/issues/2327)).** Add a GitHub repository in Settings,
+  with the T3 Code thread that leads it, its slots and whether it merges without asking. Agents then
+  keep its tasks in cab with the `cab_add_task`, `cab_update_task` and `cab_list_tasks`
+  [tools](docs/mcp.md#repository-tasks), following the `cab-lead` and `cab-task`
+  [skills](docs/mcp.md#repository-skills), and Today lists them beside your questions, by stage and
+  with a filter by repository. cab runs none of these tasks. It reads for itself whether a pull request
+  has merged and whether a thread is running, says when it couldn't check, and shows a lead that has
+  gone quiet for 60 minutes with tasks under way.
 - **End the turn after asking
   ([#2229](https://github.com/chrisbanes/cab/issues/2229)).** `cab_ask` and the
   [waiting guidance](docs/mcp.md#waiting) tell an agent to end its turn after asking and,

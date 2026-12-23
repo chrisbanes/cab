@@ -1,10 +1,10 @@
 # Asking from an MCP client
 
 `cab-assistant mcp` is an MCP server on stdio. It gives an agent that cab does not run, such
-as Claude Code, Codex or Antigravity, seven tools: `cab_ask` asks you a decision, which shows in Today
+as Claude Code, Codex or Antigravity, ten tools: `cab_ask` asks you a decision, which shows in Today
 named by the credential that asked it, `cab_notify` posts a Notice, which asks nothing, `cab_wait` waits for your answer, `cab_update`
 changes a decision in place, `cab_withdraw` takes back a decision that no longer matters,
-`cab_list_open` lists what it has asked and posted, and `cab_next_check_in` says when you next check in. An agent ends its turn after
+`cab_list_open` lists what it has asked and posted, `cab_next_check_in` says when you next check in, and `cab_add_task`, `cab_update_task` and `cab_list_tasks` keep [repository tasks](#repository-tasks). An agent ends its turn after
 `cab_ask` rather than waiting; see [Waiting](#waiting). It is a client
 of the [outside decision routes](design/assistant-api.md#outside-decisions), like
 [`cab-assistant ask`](ask.md), and follows the same rules.
@@ -156,6 +156,18 @@ only for a status or result worth seeing that needs no answer. A credential name
 source app until you allow one ([the source](ask.md#the-source)), so until then the
 guidance's asks fall back to asking without a source.
 
+### Repository skills
+
+Two more skills ship in the package for [repository tasks](#repository-tasks):
+[`cab-lead`](../assistant/skills/cab-lead/SKILL.md) for the thread that leads a repository, and
+[`cab-task`](../assistant/skills/cab-task/SKILL.md) for one that does a task. They cover GitHub and
+T3 Code only. `connect` installs neither. To use them, copy or link both directories into the
+agent's skills directory, such as `~/.claude/skills/` or `~/.codex/skills/`:
+
+```sh
+cp -R "$(npm root -g)/@chrisbanes/cab/assistant/skills/"cab-{lead,task} ~/.claude/skills/
+```
+
 ## Credential and address
 
 In the web app, Settings › Connected agents connects an agent
@@ -252,6 +264,7 @@ its turn after asking.
 | `threadId`           | Puts the decision in that thread.                                          |
 | `commandId`          | A UUID keying the request. Without it, the server makes one.               |
 | `source`             | Where the agent asks from, so Today can open it: `{app: "t3", environmentId, threadId}`, `{app: "github", url}` or `{app: "web", url, replyWebhook?}`. URLs are `https:`; a `web` one may be loopback `http:`. The server's credential must list the app, or the ask is refused with `source-not-allowed`; see [the source](ask.md#the-source). |
+| `task`               | The id of the [repository task](#repository-tasks) it is about; left out for a question about none. |
 | `evidence`           | What the agent checked, at most 8 items shown with the decision: `{kind: "fact", label, value, status?: "ok"\|"warn"\|"fail", checkedAt?}` or `{kind: "source", label, url?, quote?}`. The first four facts, in order, are what Today shows collapsed. An invalid item is an error result and nothing is asked; a secret in it is refused by the assistant. |
 | `stopped`            | Why the agent cannot continue at all without the answer: one line of at most 200 characters. Shown as its own words, labelled "Stopped"; lists the question under Stopped on you. |
 | `holdsUp`            | What waits on the answer: 1 to 5 items, each one line of at most 120 characters. Shown as its own words, labelled "Holds up"; lists the question under Holding up work. Neither field changes whether or when an alert is sent; see [what a question blocks](design/assistant-api.md#what-a-question-blocks). |
@@ -367,6 +380,30 @@ Takes no arguments. Returns `{"apiVersion":1,"nextCheckInAt":N|null}` as JSON te
 `nextCheckInAt` is when you next check in, in epoch milliseconds, or `null` when no check-in
 windows are set. It is read-only and returns nothing else of Today, so an agent can time
 its questions without seeing your decisions or threads.
+
+### Repository tasks
+
+These keep the record of an agent's work in a repository you added in Settings › Repositories.
+cab stores what agents report and runs nothing. The rules, fields and what cab checks for itself are
+in [assistant API v1](design/assistant-api.md#repositories). An agent cannot add a repository, or
+change its lead, slots or merge setting.
+
+| Tool              | Takes                                                                    |
+| ----------------- | ------------------------------------------------------------------------ |
+| `cab_add_task`    | `repository` (`owner/repo`) and `title`, with optional `stage` (`queued` by default), `note`, `issue`, `pr`, `waitsFor`, `files`, `thread` and `commandId`. |
+| `cab_update_task` | `id`, and only the fields that changed; `null` clears `note`, `issue`, `pr` or `thread`. |
+| `cab_list_tasks`  | `repository`.                                                            |
+
+The first two return `{"apiVersion":1,"task":{…}}`. `cab_list_tasks` returns
+`{"apiVersion":1,"repository":{…},"questions":[…],"yourThread":…}`: the repository's settings and
+lead, its unfinished tasks and those finished in the last 7 days, and the questions about them with
+your answers, so an agent that lost its context can carry on from it alone. It gives the last 10
+history entries of each unfinished task and none of a finished one.
+
+`T3CODE_THREAD_ID`, which T3 Code sets in an agent's environment, tells the server which thread calls.
+It is recorded with each change, and returned as `yourThread`. When `thread` is left out, a task under
+way that has none takes the calling thread, unless that thread is the repository's lead. Outside T3
+Code, or when a client does not pass the variable on, name `thread` yourself.
 
 ## Waiting
 

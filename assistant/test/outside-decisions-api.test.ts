@@ -2546,7 +2546,7 @@ test("an outside decision asked before Notices existed survives the migration as
       .prepare(read)
       .all()
       .map((r) => ({ ...r })),
-    [{ ...row, notice: 0 }],
+    [{ ...row, notice: 0, repositoryTaskId: null }],
   );
 });
 
