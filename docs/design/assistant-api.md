@@ -1445,7 +1445,7 @@ standingInstruction = {
   text,                              // redacted at read time, or null when it cannot be shown
   status: "active" | "withdrawn",
   grantedBy, grantedAt,              // "operator" (browser session); older records may hold "credential:<id>"
-  withdrawnBy, withdrawnAt,          // as grantedBy; null while active
+  withdrawnBy, withdrawnAt,          // "operator" (browser session) or "credential:<id>" (bearer); null while active
   revision,                          // changes when it is withdrawn
   threadId,                          // the thread of the task that asked for it
 }
