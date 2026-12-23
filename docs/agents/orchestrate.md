@@ -5,6 +5,16 @@ here uses the skill defaults: task source is user messages in the lead thread pl
 the board intake below, 3 slots, default review checks, done is a verified merged PR.
 Verify the Project metadata and merge requirements against live GitHub before use.
 
+## Settings
+
+| Fact | Value |
+| --- | --- |
+| Merge | on |
+| Triage | on |
+
+The skill's merge and triage settings define what each one allows and what still
+needs Chris's answer.
+
 ## Tracker
 
 - Provider: `github`
@@ -77,16 +87,16 @@ the mapped In Progress role, not a legacy signal.
 The bot's GitHub identity is `chrisbanes`, so a `ready-for-agent` label the bot
 applied is indistinguishable from one Chris applied. Therefore:
 
-- The bot never applies, re-applies or removes `ready-for-agent`. When Chris asks in
-  the lead thread to start an issue, the chat message is the authority and the
-  label stays off.
+- The bot writes `ready-for-agent` only as the `Triage` setting allows, and records
+  every write in its ledger. When Chris asks in the lead thread to start an issue,
+  the chat message is the authority.
 - Workers and task leads never touch labels.
 - Login alone cannot distinguish the bot from Chris, and GitHub apps acting for
   Chris also appear as actor `chrisbanes` (a `ready-for-agent` label event can have
   actor `chrisbanes` with `performed_via_github_app` set to another app). The
   skill's label-authority checks still apply in full: actor login, null
   `performed_via_github_app` on the REST timeline, and no matching bot label write
-  in the ledger.
+  in the ledger except where the skill's `Triage` rules accept one.
 - Label authority is an intent signal, not a security boundary: any agent or tool
   using Chris's token could forge it.
 - A `ready-for-agent` label on a historical T01–T12 ticket does not authorize
@@ -110,16 +120,13 @@ applied is indistinguishable from one Chris applied. Therefore:
 
 ## Escalation
 
-This overrides the skill's per-merge ask; every other escalation default stays, except
-as [Review rounds](#review-rounds) sets out. The
-bot does not ask Chris before each merge of a PR it orchestrated. Chris's standing
-merge grant, given in the current lead thread and verified there as Chris's own
-original message, authorizes the bot to merge an orchestrated task PR at its verified
-reviewed head once every gate passes: the independent reviewer's `ship` at that
-exact head, required checks green, and no open hold.
-The grant belongs to the lead thread it was given in: a replacement lead thread
-needs a new grant from Chris. PRs the bot did not orchestrate, such as Renovate
-updates, still need Chris's explicit ask for each merge.
+The skill's escalation defaults apply, except as [Review rounds](#review-rounds) sets
+out. With `Merge` on, the bot merges an orchestrated task PR without asking Chris, at
+its verified reviewed head, once every gate passes: the independent reviewer's `ship`
+at that exact head, required checks green, and no open hold. The setting applies to
+any lead thread, so a replacement lead needs no new merge grant. PRs that change the
+bot's own rules, and PRs the bot did not orchestrate, such as Renovate updates, still
+need Chris's explicit ask for each merge.
 
 ## Review rounds
 
