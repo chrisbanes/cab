@@ -115,21 +115,24 @@ function NotificationSettings({
     loader,
   );
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
+  /** The browser whose last Turn off failed. */
+  const [failed, setFailed] = useState<string | null>(null);
+  const [attempts, setAttempts] = useState(0);
   const heading = useRef<HTMLHeadingElement>(null);
 
   const turnOff = async (id: string) => {
     setBusy(true);
-    setNotice(null);
+    setFailed(null);
     try {
       await client.revokePushById(id, session.csrfToken);
       // The pressed button leaves with its row.
       heading.current?.focus();
     } catch (error) {
-      if (codeOf(error) !== "unauthenticated")
-        setNotice("Couldn't turn alerts off for that browser. Try again.");
+      if (codeOf(error) !== "unauthenticated") setFailed(id);
     } finally {
       setBusy(false);
+      // An unmarked row can be this browser's.
+      setAttempts((n) => n + 1);
       void refresh();
     }
   };
@@ -148,6 +151,7 @@ function NotificationSettings({
           client={client}
           session={session}
           onChange={() => void refresh()}
+          recheck={attempts}
         />
       ) : (
         <p className="body" role="status">
@@ -166,9 +170,10 @@ function NotificationSettings({
         retry={() => void refresh()}
         label="Browsers"
       />
-      {notice && (
+      {/* A lost answer may have turned it off: the list read since then decides. */}
+      {!state.pending && browsers?.some(({ id }) => id === failed) && (
         <p className="metadata" role="alert">
-          {notice}
+          Couldn't turn alerts off for that browser. Try again.
         </p>
       )}
       {browsers &&

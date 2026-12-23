@@ -379,3 +379,51 @@ test("a browser that can't take alerts still lists the others and turns one off"
   await section.getByRole("button", { name: /^Turn off Google/ }).click();
   await section.getByText("No browser has alerts on.").waitFor();
 });
+
+test("a failed Turn off says so only while the browser is still listed, and an unmarked row that was this browser shows alerts stopped", async (t, browser) => {
+  const f = await createFixture(t, {
+    agent: { runtime: "claude" },
+    attention: { vapidSubject: "mailto:operator@example.com" },
+  });
+  const web = await f.startWeb();
+  const push = recordingPush();
+  const own = push.subscription();
+  const other = push.subscription("https://web.push.apple.com/other");
+  for (const subscription of [own, other])
+    f.service.assistant.subscribe(subscription, () => {});
+  const page = await browser.newPage();
+  page.setDefaultTimeout(5000);
+  await page.addInitScript((endpoint) => {
+    // The list's lookup comes first and fails, so this browser's row isn't marked.
+    let lookups = 0;
+    Object.defineProperty(navigator, "serviceWorker", {
+      value: {
+        getRegistration: async () => {
+          if (lookups++ === 0) throw new Error("Lookup failed");
+          return {
+            pushManager: { getSubscription: async () => ({ endpoint }) },
+          };
+        },
+      },
+    });
+  }, own.endpoint);
+  // The first request is applied but its answer is lost; the second never arrives.
+  let requests = 0;
+  await page.route(/\/push\/subscriptions\/[^/]+\/revoke$/, async (route) => {
+    if (requests++ === 0) await route.fetch();
+    await route.abort();
+  });
+  await signIn(page, web, "/settings");
+  const section = page.getByRole("region", { name: "Notifications" });
+  await section.getByText("Alerts on", { exact: true }).waitFor();
+  const failure = section.getByText(/^Couldn't turn alerts off/);
+  const google = section.getByRole("button", { name: /^Turn off Google/ });
+  await google.click();
+  await google.waitFor({ state: "detached" });
+  await section.getByText(/^Alerts stopped for this browser/).waitFor();
+  assert.equal(await failure.count(), 0);
+
+  await section.getByRole("button", { name: /^Turn off Apple/ }).click();
+  await failure.waitFor();
+  assert.equal(await section.getByRole("listitem").count(), 1);
+});
