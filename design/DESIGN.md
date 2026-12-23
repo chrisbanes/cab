@@ -56,7 +56,11 @@ properties and maps the shadcn names onto them. Keep this table in step with it.
 | `--fg` | `#11131A` | `#EEF1F7` | Primary text, checked radios and checkboxes |
 | `--fg-2` | `#454C5C` | `#B9C0CF` | Secondary text |
 | `--fg-3` | `#596173` | `#98A1B3` | Muted text (at least 4.5:1 on every ground) |
-| `--ink` | `#11131A` | `#11131A` | Navigation and phone header ground, in both themes |
+| `--ink` | `#11131A` | `#11131A` | Navigation and phone header ground, in both themes; the Undo bar |
+| `--ink-hover` | `#2B3140` | `#2B3140` | A control's hover and open state on ink |
+| `--on-ink` | `#FFFFFF` | `#FFFFFF` | Text on ink, such as the Undo bar's |
+| `--accent-fill-muted-text` | `#3A2C00` | `#3A2C00` | Secondary text on amber, such as a recommended option's consequence |
+| `--scrim` | `#0B0D1280` | `#0B0D1280` | Behind a phone's menu sheet |
 | `--shimmer` | `#11131A` | `#EEF1F7` | Highlight sweeping across live status text |
 | `--accent-fill` | `#FBBF24` | `#FBBF24` | Primary action fill (shadcn `--primary`) |
 | `--accent-fill-hover` | `#F5B30B` | `#F5B30B` | Primary action fill on hover |
@@ -245,56 +249,63 @@ fixed application dimensions.
   request heading takes focus with a visible `--focus` ring and its row scrolls into
   view. A click keeps focus where it was, except that a request with an unfinished
   answer returns focus to the field last used in it. Phones have no keys.
-- **Today keys:** in Today and on the thread page, an open decision's action row is
-  the question's last part (see Today). It sticks to the bottom of what scrolls, in thumb
-  reach: Today's question pane, the page, or the thread's reading pane, with a hairline
-  above it and safe-area padding below, and fields scroll clear of it. On a phone in Today
-  it is fixed at the viewport's bottom. The row holds the primary button, Snooze (or End
-  snooze) and Dismiss, and the Undo notice; "Answer in your own words" sits under the
-  options. A single-choice decision with
-  exactly one recommended option starts on it (not an answer until sent) and its primary
-  button reads that option's label (`aria-label` "Answer with …"); once another option or
-  custom text is chosen it reads "Answer". Enter on the focused card, on
-  one of its options, or the labelled button starts the card's 5-second Undo window
-  (`useUndoWindow`, `UndoNotice`: a polite `role="status"` region that stays in the
-  accessibility tree, hidden visually while empty; nothing is sent meanwhile). "Answer"
-  starts the same window: "Answering ‹option›…" for a lone choice, otherwise "Sending your
-  answer…"; an incomplete answer is refused at once instead.
-  On a decision that is exactly one single-choice question, keys 1 to 9 choose the
-  matching option and start the same window with it ("Answering Hold off…"); Snooze and
-  Dismiss start it too ("Snoozing until …", "Dismissing…"), while End snooze and a Retry
-  after an unconfirmed outcome send at once. Each option
-  shows its key as a small badge hidden from assistive technology, and the card's
-  `aria-keyshortcuts` lists the digits. A digit past the last option does nothing, and so
-  does any digit while the question has custom text, shown or not. During the window the
-  notice takes the place of the row's buttons at the same height, the card's other controls
-  are disabled and focus stays on it; Enter or a digit again does nothing, and Undo
-  (reachable by Tab) or Escape cancels, returns focus to the card and leaves the chosen
-  option selected. Leaving the page, the card remounting or a new revision sends nothing. When a
-  new revision ends the window, or clears an answer typed or chosen but not sent, a neutral
-  alert on the card says that the decision was updated and nothing was sent, until the next
-  choice.
-  In Today, Enter on the page or the open question answers with its recommended option; on a
-  decision that needs input it focuses the first field instead.
-  Decisions without exactly one recommendation, with several questions, free text or
-  multiple choice are not answered by Enter, and Enter on their options does not submit;
-  the same holds once the choice on a recommended decision has changed, when only the
-  "Answer" button sends. Digits need one single-choice question, recommended or not.
-  "Answer in your own words" is a disclosure (`aria-expanded`, `aria-controls`): opening
-  it shows each custom text field, labelled "Your own words", and focuses the first;
-  closing it hides them and keeps their text, which stays part of the answer. While closed with
-  text held, the toggle reads "Answer in your own words · draft kept". Choosing a single-choice
-  option while the field is closed still clears that text, but a "Your own
-  words were cleared." notice offers Restore, which puts the text back as the answer, deselects
-  the option and returns focus to the toggle. The disclosure starts
-  open when any custom text is already filled in. In Today only, J and K work from page load,
-  with nothing focused: they open the next and previous row in the list, in the order shown
-  across sections, at its own address, and focus its question (`aria-keyshortcuts` "J K").
-  Enter and the digits act on the open question from anywhere on the page outside a field,
-  and a digit never picks an option that is not on screen. J, K and the digits do nothing
-  with Ctrl, Alt or Meta held, in a text field (text input, textarea, select,
-  contenteditable) or in an open menu, and J and K do nothing in dialogs. On a focused option
-  they still work. The caption under the Today heading says so from 761px; phones have no keys.
+- **Today keys:** in Today and on the thread page, an open decision's toolbar sits above
+  the question: the frame, then "Open in ‹source›" when the source opens on this device,
+  "Open in thread" in Today, Snooze (or End snooze) and Dismiss, as 32px icon tools with
+  their names beside them from 1100px (`aria-label` always). On a phone in Today they move
+  into the ink header instead: Back (to the list) on the left, Snooze and a "⋯" More menu
+  (Dismiss, Open in ‹source›, Open in thread) on the right. Menus are
+  `role="menu"` popovers with `menuitem`s, arrow keys and Escape (focus returns to their
+  button), closed by a click outside; on a phone they are sheets from the bottom over a scrim.
+  A lone single-choice question is answered by tapping an option: each option is a button,
+  the recommended one marked "Recommended", and a tap starts the action at once. A lone
+  free-text question, or a lone single-choice question that takes custom text, has a message
+  bar at the question's end: one growing field ("Write your answer", or "Your own words"
+  labelled for the custom text) with a round arrow icon button named "Send", kept at the bottom of what
+  scrolls and, on a phone in Today, fixed above the keyboard and home indicator. On desktop
+  Enter in the bar sends and Shift+Enter starts a line; Escape leaves the bar for the card.
+  Words shorter or longer than the question allows are refused at once and stay to fix. An
+  optional question may be answered blank: Send works with an empty bar, and a lone optional
+  single choice without one has an "Answer without choosing" button in the bottom bar.
+  Several questions, or a multiple choice, keep their radio buttons and checkboxes with one
+  Answer button in the same bottom bar; an incomplete answer is refused at once.
+  Every answer, dismissal and snooze waits five seconds for Undo before it is sent (see
+  Pending actions). Enter on the focused card or the page answers a decision that has exactly
+  one recommended option with it; on a decision that needs input it focuses the first option
+  or field instead. On a lone single-choice question keys 1 to 9 answer with the matching
+  option; each option shows its key as a 24px badge from 761px, hidden from assistive
+  technology, and the card's `aria-keyshortcuts` lists "J K", "Enter" and the digits it takes.
+  A digit past the last option, or for an option not on screen, does nothing, and neither a
+  digit nor Enter replaces words typed in the message bar. End snooze and a Retry after an
+  unconfirmed outcome send at once. In Today only, J and K work from page load, with nothing
+  focused: they open the next and previous row in the list, in the order shown across
+  sections, at its own address, and focus its question. Enter and the digits act on the open
+  question from anywhere on the page outside a field. J, K and the digits do nothing with
+  Ctrl, Alt or Meta held, in a text field (text input, textarea, select, contenteditable) or
+  in an open menu, and J and K do nothing in dialogs. Escape closes an open menu first, then
+  leaves a text field, then undoes the latest action. A "?" button beside the Today heading
+  lists the keys from 761px; phones have no keys.
+- **Pending actions:** an answer, dismissal or snooze started anywhere in the app is written
+  to the tab's storage, then waits five seconds while the operator carries on. Its question
+  leaves Today's list, the waiting count and the sign at once, and the next question opens.
+  An Undo bar at the bottom of the window (above the message bar on a phone, beside the
+  sidebar from 1100px) says what is waiting, "Answering “Hold off”", "Snoozing until 13:00",
+  'Dismissing “Ship 4.2?”', with Undo and a draining line; it follows the operator to other
+  pages. Undo or Escape takes back the latest action first and reopens its question with
+  focus. Two starts within half a second count as one tap. Leaving doesn't drop an action: a
+  page that is hidden or closing (another app, a locked phone, a closed tab) sends every
+  waiting action at once with `keepalive`, a reload or reopened tab replays each stored action
+  under its own command id, and Sign out sends them and waits for their outcomes first. The
+  store is the tab's own, so after a failed send and a closed tab the question comes back
+  unanswered, without its typed text. An action the tab can't store isn't taken: its question
+  stays, saying so. A send that takes more than 15 seconds counts as unknown. An action whose
+  outcome is unknown brings its question back as Not confirmed with its answer kept, for
+  Retry (the same command, never recorded twice) or Discard; one whose question Today no
+  longer lists keeps them in the Undo bar instead. Sign out refuses while one is waiting,
+  saying so. A refusal, or an update to the decision during its window, sends
+  nothing and brings the question back with a line saying why. A sent question stays out of
+  the list until Today's next read shows where it went, for at most one poll. Next steps keep
+  their own Undo on the card.
 - **Today:** a list of rows with one open question. Every open question has its own address,
   `/today/‹decision id›`; plain `/today` is the list, and where there is room the first
   question opens beside it and stays open across refreshes while it stays open. An address
@@ -339,8 +350,9 @@ fixed application dimensions.
 
   When the open question leaves (answered, snoozed, dismissed, or settled elsewhere) the next
   item of the same kind opens in its place, else the previous, and its address replaces the
-  old one (on plain `/today` it opens without an address). A status line above the list says what happened: 'Answered “Which train?”. Moved
-  to the next decision.' or '… No decisions left.' Focus follows to the new question when it
+  old one (on plain `/today` it opens without an address). A status line, announced but not shown so the list never shifts, says what happened: 'That decision is no longer
+  open. Moved to the next decision.' or '… No decisions left.', or only where focus went when
+  the operator's own action took it (the Undo bar says what). Focus follows to the new question when it
   was in the pane, and otherwise stays where it was. Every open card and every Reading item
   stays mounted while hidden, so a draft, an Undo window or a Retry, including a Next step's,
   is kept when another row is opened.
@@ -352,13 +364,10 @@ fixed application dimensions.
   decision is one line, 'You chose “Retry same key”, 12 Dec' (or its status, such as
   "Dismissed", and the day), that opens to show its options, evidence and recorded answer; a
   link to a settled decision opens it. Every question has these parts in every state:
-  - **Frame (cab's):** one 20px row with the asker's 20px avatar (`AgentChip` hues, from the
-    credential name), the credential name, which links to the source with a trailing Lucide
-    `ArrowUpRight` or
-    reads "no link here" when nothing opens on this device, the time asked (or "Updated" and
-    the time of its latest update) as a short date (12 `--fg-3`, tabular figures), and one
-    state chip at the
-    row's end. At risk and Not confirmed leave the frame and are a solid amber line of their
+  - **Frame (cab's):** one 20px row in the toolbar with the asker's 20px avatar (`AgentChip`
+    hues, from the credential name), the credential name as plain text, the time asked (or
+    "Updated" and the time of its latest update) as a short date (12 `--fg-3`, tabular
+    figures), and one state chip at the row's end. At risk and Not confirmed leave the frame and are a solid amber line of their
     own under the title instead (15px, 4px radius); no other state gets a box.
   - **Earlier line (cab's):** under the title, 12px metadata linking to the last answer given in
     the card's thread before it was asked: 'Earlier: you chose “Retry same key”, 12 Dec', in
@@ -375,23 +384,16 @@ fixed application dimensions.
     `fact` evidence items as a label and value table on `--raised` (6px radius, hairline
     rows). A decision with no facts has no main element. The evidence disclosure leads with a
     Lucide `ChevronRight` that turns down when open. cab draws nothing in the body that the
-    agent did not send. Then the thread link, the outside asker's line and lineage, the
-    options as a ruled list of full-width rows split by hairlines (the chosen one on
-    `--raised`, its label 15/600; otherwise 15/500), "Recommended" in muted `--fg-3` text,
-    "Answer in your own words" as a dashed full-width button, and "Continue in ‹source›"
-    with the same icon when the source can be opened. Each option is a real radio button or checkbox. From 761px
-    an option a key chooses shows that key as its marker, a 20px box with a `--line-strong`
-    outline that fills ink when chosen, drawn over the input; below 761px, and for options no
-    key chooses, the drawn radio button or checkbox is the marker.
-  - **Action row (cab's):** after a hairline. The primary button reads the recommended
-    option's label, or "Answer"; then Snooze and Dismiss. Each starts the 5-second Undo window
-    ("Answering Team set…", "Snoozing until 13:00…", "Dismissing…" with Undo), which replaces
-    the row's buttons at the same height, so the question never moves. Nothing is sent during
-    the window. An answer or dismissal whose outcome is unknown offers Retry and Discard
-    instead, and no Snooze until it is settled. The Snooze menu opens as a popover above
-    the row without moving its other buttons, and closes on Escape (focus returns to Snooze)
-    or a click outside. The row is 32px controls with a pointer; on touch every control in
-    Today is at least 44px high.
+    agent did not send. Then lineage, as full-width rows with a trailing `ChevronRight` that
+    link to the choice it follows and the watch that raised it, and the options: filled
+    rows on `--raised` (8px radius, 15/500 labels with their consequence under them), the
+    recommended one amber-tinted and marked "Recommended", the chosen one ink. A tapped
+    option is a button; in a form of several questions or a multiple choice each option is a
+    real radio button or checkbox with a drawn 22px marker.
+  - **Bottom (cab's):** the message bar, or the Answer button of a form, after a hairline,
+    sticky at the bottom of what scrolls. A question answered by a tap alone has none.
+    Snooze opens a menu from the toolbar without moving the other tools. On touch every
+    control in Today is at least 44px high.
   - **Unsent answer:** an answer typed or chosen but not sent is kept in the tab
     (`sessionStorage`) until the decision is settled or updated, or an explicit Sign out, so
     following a link from the question loses nothing. Coming back finds it open with its text.
@@ -404,18 +406,18 @@ fixed application dimensions.
   Reply not delivered and Snoozed each have a Lucide icon beside their words, in the list and
   the question, hidden from assistive technology:
 
-  | State | Chip | Body | Action row |
+  | State | Chip | Body | Actions |
   | --- | --- | --- | --- |
-  | Open | "Due Sat 11:00", or "Next check-in 12:30" without a deadline; none when neither is set | Agent's | Recommended option or Answer, Snooze, Dismiss |
+  | Open | "Due Sat 11:00", or "Next check-in 12:30" without a deadline; none when neither is set | Agent's | Options or message bar; Snooze and Dismiss in the toolbar |
   | At risk | `TriangleAlert` "At risk · 26h left", solid amber | Agent's | As open |
   | Not confirmed | `CircleAlert` "Not confirmed", solid amber, while an answer or dismissal's outcome is unknown | Agent's, with the warning and Retry | Retry and Discard |
   | Snoozed | `AlarmClock` "Snoozed · until 13:00"; an at-risk snoozed card shows At risk instead and stays under At risk | Title, context and Open in thread | End snooze; "Snoozed with its thread" instead when its thread's snooze hides it |
-  | Reply not delivered | `CircleX` "Reply not delivered" (`--risk` text) | The recorded answer; the failure as the context line, shown whole | Copy reply, Done |
+  | Reply not delivered | `CircleX` "Reply not delivered" (`--risk` text) | The recorded answer; the failure as the context line, shown whole; Open in ‹source› and Open in thread | Copy reply, Done |
   | Asks nothing (a Notice) | "Expires 18:00" | Agent's | Dismiss |
 
-  On a narrow frame the "no link here" note is cut first, so the asker's name shows whole. Today counts Notices apart from decisions ("2 decisions, 1 Notice"), and a Notice's copy never
+  On a narrow frame the asker's name shows whole. Today counts Notices apart from decisions ("2 decisions, 1 Notice"), and a Notice's copy never
   calls it a decision. At risk is attention, not failure: rose is kept for a reply that failed. A source with no
-  link on this device changes only the credential name, which stays plain text.
+  link on this device has no Open in ‹source›.
 
 ## Shared components
 

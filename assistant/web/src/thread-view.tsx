@@ -13,7 +13,7 @@ import type {
 import type { Session } from "../../server/contracts.js";
 import type { AssistantClient } from "./assistant-api.js";
 import { Button, ResourceStatus, StatusBadge, When } from "./components.js";
-import { outsideNote } from "./decision-presentation.js";
+import { cardTitle } from "./decision-presentation.js";
 import { useResource } from "./resource.js";
 import { ThreadComposer } from "./thread-composer.js";
 import { newerContext } from "./context-presentation.js";
@@ -625,7 +625,7 @@ export function ThreadView({
             const notice = stopNotices.get(task.id);
             const text = starters.get(task.id)?.text;
             const stop = stops(task.id);
-            // An outside task has no starter message: its decision names who asked.
+            // An outside task has no starter message: its question names it, and its decision's frame who asked.
             const outside = thread.decisions.find(
               (d) => d.taskId === task.id && d.outside,
             );
@@ -642,7 +642,7 @@ export function ThreadView({
                 </h3>
                 <p className="body task-request">
                   {outside
-                    ? outsideNote(outside)
+                    ? firstLine(cardTitle(outside))
                     : text == null
                       ? "Withheld: cab can't show this message safely."
                       : firstLine(text)}

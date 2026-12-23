@@ -249,7 +249,7 @@ test("check-ins saved in Settings reach config.json, a refused save keeps the in
   );
 });
 
-test("without attention.vapidSubject Settings explains how to enable alerts, and no page offers them or asks for permission", async (t, browser) => {
+test("without attention.vapidSubject only Settings explains how to enable alerts, and no page offers them or asks for permission", async (t, browser) => {
   const { page } = await signedInPage(t, browser);
   await page.addInitScript(() => {
     const ask = Notification.requestPermission.bind(Notification);
@@ -261,7 +261,13 @@ test("without attention.vapidSubject Settings explains how to enable alerts, and
   await page.reload();
   const notice =
     "Alerts need a contact address: set attention.vapidSubject in config.json to a mailto: or https: URI.";
-  await page.getByRole("status").filter({ hasText: notice }).waitFor();
+  // On Today, once the shell's alerts check has settled, the shell leaves the setup to Settings.
+  const nav = page.getByRole("navigation", { name: "Main" });
+  await nav.locator(".notifications").waitFor({ state: "attached" });
+  assert.equal(
+    await nav.getByRole("status").filter({ hasText: notice }).count(),
+    0,
+  );
   await page.getByRole("link", { name: "Settings" }).click();
   await page
     .getByRole("region", { name: "Notifications" })

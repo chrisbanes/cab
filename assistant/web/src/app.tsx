@@ -22,6 +22,8 @@ import { lenient } from "../../server/lenient.js";
 import { Automations, WatchCreate, WatchDetail } from "./automations.js";
 import { Button } from "./components.js";
 import { Notifications } from "./notifications.js";
+import { signOutBlockedNote } from "./decision-presentation.js";
+import { actionPrefix, usePendingActions } from "./pending-actions.js";
 import { useLooks } from "./looks.js";
 import { Settings } from "./settings.js";
 import { ThreadComposer } from "./thread-composer.js";
@@ -223,13 +225,66 @@ function SignIn({
   );
 }
 
-/** An explicit sign-out forgets every unsent draft and kept request the tab stores; expiry keeps them. */
-function forgetDrafts() {
+/**
+ * An explicit sign-out forgets every unsent draft and kept request the tab stores; expiry keeps
+ * them. `keepActions` keeps pending answers, dismissals and snoozes, for a sign-out abandoned
+ * earlier that takes effect later, after new ones were taken.
+ */
+function forgetDrafts(keepActions = false) {
   try {
-    sessionStorage.clear();
+    if (!keepActions) return sessionStorage.clear();
+    for (const key of Object.keys(sessionStorage))
+      if (!key.startsWith(actionPrefix)) sessionStorage.removeItem(key);
   } catch {
     // Storage can be unavailable; there is nothing to forget then.
   }
+}
+
+/**
+ * Sign out, which first sends every pending answer, dismissal and snooze and waits for each
+ * outcome; one that can't be confirmed stops it, saying so, with nothing forgotten.
+ */
+function SignOut({
+  disabled,
+  onSignOut,
+}: {
+  disabled: boolean;
+  onSignOut: () => Promise<void>;
+}) {
+  const pending = usePendingActions();
+  const [sending, setSending] = useState(false);
+  const [unconfirmed, setUnconfirmed] = useState(0);
+  return (
+    <>
+      <Button
+        variant="secondary"
+        disabled={disabled || sending}
+        onClick={async () => {
+          setSending(true);
+          setUnconfirmed(0);
+          try {
+            const left = await pending.flush();
+            setSending(false);
+            if (left > 0) {
+              setUnconfirmed(left);
+              return;
+            }
+            await onSignOut();
+          } finally {
+            setSending(false);
+            pending.reopen();
+          }
+        }}
+      >
+        Sign out
+      </Button>
+      {unconfirmed > 0 && (
+        <p role="alert" className="body">
+          {signOutBlockedNote(unconfirmed)}
+        </p>
+      )}
+    </>
+  );
 }
 
 /** The assistant web app: sign-in, then Today, Threads, New thread, each thread, Automations and Settings. */
@@ -330,7 +385,7 @@ export function App() {
           expiredGeneration.current = generation.current;
           if (abandonedGeneration.current === generation.current) {
             generation.current++;
-            forgetDrafts();
+            forgetDrafts(true);
             setKept(null);
             setSession(null);
             load();
@@ -467,6 +522,8 @@ export function App() {
               aria-label="Main"
               onKeyDown={(event) => {
                 if (event.key !== "Escape" || !menuOpen) return;
+                // Closing the menu is all Escape does: no Undo as well.
+                event.preventDefault();
                 setMenuOpen(false);
                 menu.current
                   ?.querySelector<HTMLElement>(".shell-menu-button")
@@ -474,6 +531,8 @@ export function App() {
               }}
             >
               <WaitingSign />
+              {/* A phone's open Today question puts Back, Snooze and "⋯" here in place of the menu. */}
+              <div id="shell-question" className="shell-question" />
               <Button
                 type="button"
                 variant="secondary"
@@ -511,12 +570,15 @@ export function App() {
                 </ul>
                 {/* Settings shows this control in its own section: one per page. */}
                 {page !== "settings" && (
-                  <Notifications client={client} session={active} />
+                  <Notifications
+                    client={client}
+                    session={active}
+                    explainSetup={false}
+                  />
                 )}
-                <Button
-                  variant="secondary"
+                <SignOut
                   disabled={signingOut}
-                  onClick={async () => {
+                  onSignOut={async () => {
                     const current = scope();
                     setSigningOut(true);
                     setSignOutIncomplete(false);
@@ -572,9 +634,7 @@ export function App() {
                       setSigningOut(false);
                     }
                   }}
-                >
-                  Sign out
-                </Button>
+                />
                 {signOutIncomplete && (
                   <p role="alert" className="body">
                     Couldn't sign out. You're still signed in. Try again.

@@ -24,12 +24,17 @@ test("a standing instruction given in Today is listed in Automations, where with
     .waitFor();
   await card.getByText(text, { exact: true }).waitFor();
   assert.equal(await card.locator("b").count(), 0);
-  await card.getByLabel("Give it", { exact: true }).check();
-  await card.getByRole("button", { name: "Answer" }).click();
-  // Once the answer's 5-second Undo window ends.
-  await page
-    .getByText(/^Answered “.+”\. No decisions left\.$/)
-    .waitFor({ timeout: 10_000 });
+  // Tapping the option answers with it, once its 5-second Undo window ends.
+  await card.getByRole("button", { name: /^Give it/ }).click();
+  await until(
+    () =>
+      (
+        f.db.prepare("SELECT status FROM questions WHERE id = ?").get(id) as {
+          status: string;
+        }
+      ).status === "answered",
+    10_000,
+  );
 
   await page.goto(`${web.origin}/automations`);
   const section = page.getByRole("region", { name: "Standing instructions" });

@@ -178,15 +178,6 @@ export function recordedAnswer(decision: AssistantDecision): string {
     : statusLabel(decision);
 }
 
-/** Who asked a decision or posted a Notice from outside cab, by its credential; null for cab's own. */
-export function outsideNote(
-  decision: Pick<AssistantDecision, "outside" | "kind">,
-): string | null {
-  return decision.outside
-    ? `${decision.kind === "notice" ? "Posted" : "Asked"} from outside cab by ${decision.outside.name}`
-    : null;
-}
-
 /**
  * Where a decision's reply to its outside asker stands, as its card says it; null when none is owed.
  */
@@ -240,28 +231,20 @@ export function sourceLink(
 
 /**
  * The frame row of a Today card: who asked (the credential, or cab for its own), the avatar's
- * initials and hue (0 to 8, from the name), the link to the source, or
- * "no link here" when an outside decision has nothing to open on this device, and when it was
- * asked, or "Updated" and when its asker last updated it, as `closureNote` words times.
+ * initials and hue (0 to 8, from the name), and when it was asked, or "Updated" and when its
+ * asker last updated it, as `closureNote` words times. The source is the toolbar's.
  */
 export function cardFrame(
-  decision: Pick<
-    AssistantDecision,
-    "outside" | "source" | "createdAt" | "updatedAt"
-  >,
-  ios: boolean,
+  decision: Pick<AssistantDecision, "outside" | "createdAt" | "updatedAt">,
   now: number,
   locales?: Intl.LocalesArgument,
 ): {
   name: string;
   initials: string;
   hue: number;
-  link: { href: string; newTab: boolean } | null;
-  note: string | null;
   asked: string;
 } {
   const name = decision.outside?.name ?? "cab";
-  const source = sourceLink(decision, ios);
   const words = name.match(/[\p{L}\p{N}]+/gu) ?? [name];
   const initials = (
     words.length > 1
@@ -272,8 +255,6 @@ export function cardFrame(
     name,
     initials,
     hue: [...name].reduce((sum, c) => sum + c.codePointAt(0)!, 0) % 9,
-    link: source?.href ? { href: source.href, newTab: source.newTab } : null,
-    note: decision.outside && !source?.href ? "no link here" : null,
     asked:
       decision.updatedAt === undefined
         ? shortDate(decision.createdAt, now, locales)
@@ -660,4 +641,62 @@ export function todaySections<
   return sections
     .filter(([, items]) => items.length > 0)
     .map(([key, items]) => ({ key, title: sectionTitles[key], items }));
+}
+
+/** An action's words in the Undo bar: their first line, cut at 60 characters. */
+function brief(text: string): string {
+  const line = text.split("\n", 1)[0] ?? "";
+  return line.length > 60 ? `${line.slice(0, 59)}…` : line;
+}
+
+/** What the Undo bar says while an answer waits: 'Answering “Hold off”'. */
+export const answeringLabel = (words: string) => `Answering “${brief(words)}”`;
+
+/** What the Undo bar says while a dismissal waits: 'Dismissing “Ship 4.2?”'. */
+export const dismissingLabel = (title: string) =>
+  `Dismissing “${brief(title)}”`;
+
+/** What the Undo bar says while a snooze waits; `until` is already formatted. */
+export const snoozingLabel = (until: string) => `Snoozing until ${until}`;
+
+/** What the Undo bar leaves for assistive technology once Undo takes an action back. */
+export const undoneNote = "Undone.";
+
+/** Why an action waits for Retry or Discard: `label` is what the Undo bar said. */
+export const unconfirmedNote = (label: string) =>
+  `${label}: we couldn't confirm this was recorded. Retry sends the same request and never records it twice.`;
+
+/** The Retry button of an action whose outcome is unknown. */
+export const retryLabel = (kind: "answer" | "dismiss" | "snooze") =>
+  kind === "answer"
+    ? "Retry answer"
+    : kind === "dismiss"
+      ? "Retry dismiss"
+      : "Retry";
+
+/** Why Sign out stopped: actions whose outcome is unknown would lose their Retry. */
+export function signOutBlockedNote(unconfirmed: number): string {
+  return unconfirmed === 1
+    ? "Couldn't sign out: 1 choice isn't confirmed as recorded. Retry or discard it on its question, or in the bar at the foot of the page, then sign out."
+    : `Couldn't sign out: ${unconfirmed} choices aren't confirmed as recorded. Retry or discard each on its question, or in the bar at the foot of the page, then sign out.`;
+}
+
+/** A choice this tab couldn't store, so it was neither queued nor sent. */
+export const notQueuedNote =
+  "Couldn't keep this choice in this tab, so nothing was sent. Try again.";
+
+/** The Undo bar's label for an optional question answered with nothing. */
+export const blankAnswerLabel = "Answering with no answer";
+
+/** Why own words can't be sent yet: shorter or longer than the question allows. */
+export function textBoundsNote(
+  length: number,
+  minLength: number | undefined,
+  maxLength: number | undefined,
+): string | null {
+  if (minLength !== undefined && length > 0 && length < minLength)
+    return `Write at least ${minLength} ${minLength === 1 ? "character" : "characters"}.`;
+  if (maxLength !== undefined && length > maxLength)
+    return `Keep it to ${maxLength} ${maxLength === 1 ? "character" : "characters"} or fewer.`;
+  return null;
 }

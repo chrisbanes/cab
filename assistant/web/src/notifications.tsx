@@ -55,9 +55,12 @@ export function Notifications({
   session,
   onChange,
   recheck = 0,
+  explainSetup = true,
 }: {
   client: AssistantClient;
   session: Session;
+  /** Whether it says how to set alerts up when cab can't send them: Settings does, the menu doesn't. */
+  explainSetup?: boolean;
   /** Called after turning alerts on or off here, whatever came of it. */
   onChange?: () => void;
   /** A new value reads again whether alerts are on here. */
@@ -223,9 +226,11 @@ export function Notifications({
   if (!configured)
     return (
       <div className="notifications">
-        <p className="metadata" role="status">
-          {unconfiguredNotice}
-        </p>
+        {explainSetup && (
+          <p className="metadata" role="status">
+            {unconfiguredNotice}
+          </p>
+        )}
         {state === "on" && (
           <Button
             variant="secondary"

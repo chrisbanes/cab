@@ -99,6 +99,12 @@
   --focus: #11131a;
   /* Navigation and phone header: ink in both themes. */
   --ink: #11131a;
+  --ink-hover: #2b3140;
+  --on-ink: #ffffff;
+  /* Secondary text on amber, such as a recommended option's consequence. */
+  --accent-fill-muted-text: #3a2c00;
+  /* Behind a phone's menu sheet. */
+  --scrim: #0b0d1280;
   --attn: #7a3d00;
   --attn-soft: #d9770624;
   --attn-border: #d9770673;

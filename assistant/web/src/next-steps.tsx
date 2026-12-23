@@ -94,7 +94,11 @@ export function NextSteps({
       aria-label="Next steps"
       tabIndex={-1}
       onKeyDown={(event) => {
-        if (event.key === "Escape" && undo.pending) cancel();
+        // Handled here, so the app's Escape doesn't also undo a decision's action.
+        if (event.key === "Escape" && undo.pending) {
+          event.preventDefault();
+          cancel();
+        }
       }}
     >
       <ul className="next-steps-list">

@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { browserTest as test, signedInPage } from "./fixtures.js";
+import type { Page } from "playwright";
+import { browserTest as test, signedInPage, until } from "./fixtures.js";
 
-test("an outside decision's thread names who asked and offers no move", async (t, browser) => {
+/** The app's Undo bar, shown while an action's window runs. */
+const undoBar = (page: Page) => page.locator(".undo-bar[data-shown]");
+
+test("an outside decision's thread shows what was asked, names who asked on its card and offers no move", async (t, browser) => {
   const { f, web, page } = await signedInPage(t, browser);
   const { credential } = f.service.credentials.issue({
     name: "Build bot",
@@ -18,9 +22,7 @@ test("an outside decision's thread names who asked and offers no move", async (t
   await page.goto(`${web.origin}/threads/${response.decision.threadId}`);
   const task = page.locator(`#task-${response.decision.taskId}`);
   await task
-    .locator(".task-request", {
-      hasText: "Asked from outside cab by Build bot",
-    })
+    .locator(".task-request", { hasText: "Ship the release tonight?" })
     .waitFor();
   assert.equal(
     await task
@@ -32,10 +34,10 @@ test("an outside decision's thread names who asked and offers no move", async (t
     await page.getByRole("button", { name: /^Move .* to…$/ }).count(),
     0,
   );
-  // The decision card names who asked too.
+  // The decision card names who asked.
   await page
-    .locator(`#decision-${response.decision.id}`)
-    .getByText("Asked from outside cab by Build bot")
+    .locator(`#decision-${response.decision.id} .decision-frame`)
+    .getByText("Build bot", { exact: true })
     .waitFor();
 });
 
@@ -56,7 +58,7 @@ test("an update in the thread view ends the Undo window running on its decision,
   await page.goto(`${web.origin}/threads/${threadId}`);
   const card = page.locator(`#decision-${id}`);
   await card.getByRole("button", { name: "Dismiss" }).click();
-  const undoing = card.getByText("Dismissing…");
+  const undoing = undoBar(page).getByText(/^Dismissing /);
   await undoing.waitFor();
   await assistant.updateFromOutside(
     id,
@@ -73,7 +75,7 @@ test("an update in the thread view ends the Undo window running on its decision,
   await card.getByRole("heading", { name: "Ship 4.3?" }).waitFor();
 });
 
-test("an outside decision's Today card names its asker, linked to the source it was asked from, or says there is no link", async (t, browser) => {
+test("an outside decision's Today card names its asker, with Open in its source when it has one", async (t, browser) => {
   const { f, web, page } = await signedInPage(t, browser);
   // A long name, so on a phone the frame must give way to its time and chip.
   const name = "Fantasy football league captain bot";
@@ -104,33 +106,32 @@ test("an outside decision's Today card names its asker, linked to the source it 
   // The question due soonest opens first; this one opens from its row.
   await page.locator(`#today-row-${linked.decision.id}`).click();
   const card = page.locator(`#decision-${linked.decision.id}`);
-  // The frame's name opens the source beside cab.
-  const asker = card.locator(".decision-frame").getByRole("link");
-  // Its opens-elsewhere icon is hidden from assistive technology.
-  assert.equal(await asker.innerText(), name);
-  assert.equal(await asker.locator('svg[aria-hidden="true"]').count(), 1);
+  // The frame names the asker; the toolbar's Open in Web opens the source beside cab.
+  await card
+    .locator(".decision-frame")
+    .getByText(name, { exact: true })
+    .waitFor();
+  assert.equal(
+    await card.locator(".decision-frame").getByRole("link").count(),
+    0,
+  );
+  const source = card.getByRole("link", { name: "Open in Web" });
+  // Its icon is hidden from assistive technology.
+  assert.equal(await source.locator('svg[aria-hidden="true"]').count(), 1);
+  assert.equal(await source.getAttribute("href"), url);
   const [opened] = await Promise.all([
     page.context().waitForEvent("page"),
-    asker.click(),
+    source.click(),
   ]);
   await opened.waitForLoadState();
   assert.equal(opened.url(), url);
   await opened.close();
-  // The question offers Continue in the source too.
-  await card.getByText(`Asked from outside cab by ${name}`).waitFor();
-  assert.equal(
-    await card
-      .getByRole("link", { name: "Continue in Web" })
-      .getAttribute("href"),
-    url,
-  );
 
-  // Without a source, the name is plain and the frame says so.
+  // Without a source, the name is plain and nothing offers to open it.
   await page.locator(`#today-row-${plain.decision.id}`).click();
   const other = page.locator(`#decision-${plain.decision.id}`);
   const frame = other.locator(".decision-frame");
   await frame.getByText(name, { exact: true }).waitFor();
-  await frame.getByText("no link here").waitFor();
   // At risk is the question's solid amber line, under the frame.
   await other
     .locator(".decision-why")
@@ -158,12 +159,12 @@ test("an outside decision's Today card names its asker, linked to the source it 
     assert.equal(fit.pageFits, true);
   }
   assert.equal(
-    await other.getByRole("link", { name: /^Continue in/ }).count(),
+    await other.getByRole("link", { name: "Open in Web" }).count(),
     0,
   );
 });
 
-test("a failed reply comes back to Today with Copy reply, a link to its source and Done", async (t, browser) => {
+test("a failed reply comes back to Today with Copy reply, Open in its source and Done", async (t, browser) => {
   const { f, web, page } = await signedInPage(t, browser);
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"], {
     origin: web.origin,
@@ -216,7 +217,7 @@ test("a failed reply comes back to Today with Copy reply, a link to its source a
   );
   const [opened] = await Promise.all([
     page.context().waitForEvent("page"),
-    card.getByRole("link", { name: "Fantasy bot", exact: true }).click(),
+    card.getByRole("link", { name: "Open in Web" }).click(),
   ]);
   await opened.waitForLoadState();
   assert.equal(opened.url(), url);
@@ -359,33 +360,37 @@ test("a Notice's card shows its body and when it expires, with Dismiss alone, wh
     await card.getByText("No files were skipped.").waitFor();
     await card.getByRole("cell", { name: "412 GB" }).waitFor();
     await card.getByText(/^Expires /).waitFor();
-    assert.deepEqual(
-      await card
-        .locator(".decision-actions")
-        .locator("button, summary")
-        .allInnerTexts(),
-      ["Dismiss"],
+    // Dismiss alone: nothing to answer or snooze.
+    await card.getByRole("button", { name: "Dismiss" }).waitFor();
+    assert.equal(
+      await card.locator('summary[aria-label="Snooze decision"]').count(),
+      0,
     );
+    assert.equal(await card.locator("form, .message-bar").count(), 0);
   }
   await page.getByText("1 Notice", { exact: true }).waitFor();
 
   const dismiss = card.getByRole("button", { name: "Dismiss" });
   await dismiss.click();
-  await card.getByText("Dismissing…").waitFor();
-  await card.getByRole("button", { name: "Undo" }).click();
+  await undoBar(page)
+    .getByText("Dismissing “Nightly backup finished”")
+    .waitFor();
+  await undoBar(page).getByRole("button", { name: "Undo" }).click();
   await dismiss.waitFor();
   assert.equal(dismissedAt(), null);
 
+  // Past the double-tap guard, on the installed clock.
+  await page.clock.runFor(600);
   await dismiss.click();
-  await card.getByText("Dismissing…").waitFor();
+  await undoBar(page)
+    .getByText(/^Dismissing /)
+    .waitFor();
   await page.clock.runFor(5000);
   await card.waitFor({ state: "detached" });
-  assert.notEqual(dismissedAt(), null);
+  await until(() => dismissedAt() !== null);
   await page
     .getByRole("status")
-    .filter({
-      hasText: "Dismissed “Nightly backup finished”. No decisions left.",
-    })
+    .filter({ hasText: "No decisions left." })
     .waitFor({ state: "attached" });
 });
 

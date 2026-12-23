@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AssistantDecision } from "../server/contracts.js";
 import {
+  answeringLabel,
   cardCount,
   cardFrame,
   cardNoun,
@@ -12,20 +13,26 @@ import {
   collapsedFacts,
   decisionChip,
   decisionCount,
+  dismissingLabel,
   earlierNote,
   lineageNote,
   moreEvidenceLabel,
-  outsideNote,
   preparationNote,
   recommendedAnswer,
   recordedAnswer,
   replyNote,
+  retryLabel,
   settledAnnouncement,
   settledNote,
   sourceLink,
   settledElsewhereNote,
+  signOutBlockedNote,
   snoozeChoices,
+  textBoundsNote,
+  snoozingLabel,
+  unconfirmedNote,
   undoCancelledNote,
+  undoneNote,
   waitingCount,
   evidenceStatusLabels,
   keyedOptions,
@@ -371,21 +378,6 @@ test("snoozing offers an hour from now or 9:00 tomorrow", () => {
   );
 });
 
-test("a decision asked from outside cab names the credential it was asked with", () => {
-  assert.equal(
-    outsideNote(
-      decision({
-        outside: {
-          credentialId: "00000000-0000-4000-8000-000000000004",
-          name: "Build bot",
-        },
-      }),
-    ),
-    "Asked from outside cab by Build bot",
-  );
-  assert.equal(outsideNote(decision({})), null);
-});
-
 test("a decision's reply says where delivery to its source stands, with why it failed", () => {
   const t3 = { app: "t3" as const, links: { app: null, web: null } };
   const reply = (
@@ -456,7 +448,7 @@ test("a source opens by its app link off iOS and its web address on iOS, or says
     );
 });
 
-test("a card's frame names its asker, links to the source it opens, or says no link reaches it", () => {
+test("a card's frame names its asker, with initials, a steady hue and when it was asked", () => {
   // Local times, as the frame shows them.
   const now = new Date(2026, 11, 15, 10, 0).getTime();
   const createdAt = new Date(2026, 11, 15, 9, 5).getTime();
@@ -464,46 +456,20 @@ test("a card's frame names its asker, links to the source it opens, or says no l
     outside: { credentialId: "c", name: "release-bot" },
     createdAt,
   };
-  const linked = cardFrame(
-    {
-      ...outside,
-      source: {
-        app: "github",
-        links: { app: null, web: "https://github.com/o/r/pull/1" },
-      },
-    },
-    false,
-    now,
-    "en-GB",
-  );
-  assert.deepEqual(linked, {
+  const frame = cardFrame(outside, now, "en-GB");
+  assert.deepEqual(frame, {
     name: "release-bot",
     initials: "RB",
-    hue: linked.hue,
-    link: {
-      href: "https://github.com/o/r/pull/1",
-      newTab: true,
-    },
-    note: null,
+    hue: frame.hue,
     asked: "09:05",
   });
-  assert.ok(Number.isInteger(linked.hue) && linked.hue >= 0 && linked.hue < 9);
+  assert.ok(Number.isInteger(frame.hue) && frame.hue >= 0 && frame.hue < 9);
   // The same name always takes the same hue.
-  assert.equal(cardFrame(outside, false, now).hue, linked.hue);
-  for (const source of [
-    undefined,
-    { app: "t3", links: { app: null, web: null } } as const,
-  ]) {
-    const plain = cardFrame({ ...outside, source }, false, now, "en-GB");
-    assert.equal(plain.link, null);
-    assert.equal(plain.note, "no link here");
-  }
-  assert.deepEqual(cardFrame({ createdAt }, false, now, "en-GB"), {
+  assert.equal(cardFrame(outside, now).hue, frame.hue);
+  assert.deepEqual(cardFrame({ createdAt }, now, "en-GB"), {
     name: "cab",
     initials: "CA",
-    hue: cardFrame({ createdAt }, true, now).hue,
-    link: null,
-    note: null,
+    hue: cardFrame({ createdAt }, now).hue,
     asked: "09:05",
   });
 });
@@ -513,7 +479,7 @@ test("an updated decision's frame says so with the update's time, and a cancelle
   const createdAt = new Date(2026, 11, 14, 9, 5).getTime();
   const updatedAt = new Date(2026, 11, 15, 9, 40).getTime();
   assert.equal(
-    cardFrame({ createdAt, updatedAt }, false, now, "en-GB").asked,
+    cardFrame({ createdAt, updatedAt }, now, "en-GB").asked,
     "Updated 09:40",
   );
   assert.equal(
@@ -823,7 +789,6 @@ test("a Notice's card says what it is: its context, when it expires, who posted 
     tone: "idle",
     words: "Expires 18:00",
   });
-  assert.equal(outsideNote(notice), "Posted from outside cab by Backup bot");
   assert.equal(
     settledAnnouncement({ ...notice, status: "dismissed" }),
     "Dismissed “Nightly backup finished”.",
@@ -858,4 +823,51 @@ test("a card count tells Notices from decisions", () => {
 test("the evidence behind Today's disclosure is counted as checks", () => {
   assert.equal(moreEvidenceLabel(1), "1 more check");
   assert.equal(moreEvidenceLabel(5), "5 more checks");
+});
+
+test("the Undo bar names what waits by its first line, cut at 60 characters", () => {
+  assert.equal(answeringLabel("Hold off"), "Answering “Hold off”");
+  assert.equal(answeringLabel("The 9:15\nthen a taxi"), "Answering “The 9:15”");
+  assert.equal(
+    answeringLabel("x".repeat(61)),
+    `Answering “${"x".repeat(59)}…”`,
+  );
+  assert.equal(answeringLabel("x".repeat(60)), `Answering “${"x".repeat(60)}”`);
+  assert.equal(dismissingLabel("Ship 4.2?"), "Dismissing “Ship 4.2?”");
+  assert.equal(snoozingLabel("13:00"), "Snoozing until 13:00");
+  assert.equal(undoneNote, "Undone.");
+});
+
+test("an unconfirmed action says what it was, and its Retry names its kind", () => {
+  assert.equal(
+    unconfirmedNote("Answering “Hold off”"),
+    "Answering “Hold off”: we couldn't confirm this was recorded. Retry sends the same request and never records it twice.",
+  );
+  assert.equal(retryLabel("answer"), "Retry answer");
+  assert.equal(retryLabel("dismiss"), "Retry dismiss");
+  assert.equal(retryLabel("snooze"), "Retry");
+});
+
+test("a sign-out stopped by unconfirmed actions counts them", () => {
+  assert.equal(
+    signOutBlockedNote(1),
+    "Couldn't sign out: 1 choice isn't confirmed as recorded. Retry or discard it on its question, or in the bar at the foot of the page, then sign out.",
+  );
+  assert.equal(
+    signOutBlockedNote(3),
+    "Couldn't sign out: 3 choices aren't confirmed as recorded. Retry or discard each on its question, or in the bar at the foot of the page, then sign out.",
+  );
+});
+
+test("own words outside a question's length bounds say which bound, and blank words pass", () => {
+  assert.equal(textBoundsNote(1, 5, undefined), "Write at least 5 characters.");
+  assert.equal(textBoundsNote(1, 2, 1), "Write at least 2 characters.");
+  assert.equal(textBoundsNote(0, 5, undefined), null);
+  assert.equal(textBoundsNote(5, 5, 10), null);
+  assert.equal(textBoundsNote(11, 5, 10), "Keep it to 10 characters or fewer.");
+  assert.equal(
+    textBoundsNote(2, undefined, 1),
+    "Keep it to 1 character or fewer.",
+  );
+  assert.equal(textBoundsNote(3, 1, undefined), null);
 });
