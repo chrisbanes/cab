@@ -933,14 +933,14 @@ html,
   font-size: 15px;
 }
 
-/* Preflight makes an svg a block. This one is inline, and the word joiner, kept out of the
-   link's text, forbids the line break an icon otherwise allows before itself. */
-.opens-elsewhere::before {
-  content: "\2060";
+/* Preflight makes an svg a block; the ↗ after a link is inline. A line may still break before
+   an inline icon, so it shares a nowrap box with the words it follows. */
+:is(.decision-asker, .opens-elsewhere) svg {
+  display: inline;
 }
 
-.opens-elsewhere svg {
-  display: inline;
+.opens-elsewhere {
+  white-space: nowrap;
 }
 
 .decision-asker,
@@ -1546,6 +1546,11 @@ input:focus-visible ~ .decision-key {
   .today-detail :is(.decision-details, .metadata) a {
     display: inline-flex;
     min-height: 44px;
+  }
+
+  /* The Earlier day follows its sentence as text, which a flex link would set beside it. */
+  .today-detail .decision-earlier a {
+    display: block;
   }
 }
 

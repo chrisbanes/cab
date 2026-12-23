@@ -289,19 +289,14 @@ select {
     flex-direction: column;
   }
 
+  /* The page fills the rest of the window, and may shrink to it where the shell's height is set. */
   .shell > .page {
     flex: 1 1 auto;
-  }
-
-  /* Fill the rest of the window and scroll inside their panes. */
-  .shell > .thread-workspace,
-  .shell > .today-page {
     min-height: 0;
   }
 
   /* Pinned, so Safari takes the status bar's colour from it. */
   .shell-nav {
-    position: sticky;
     z-index: 5;
     flex: none;
     height: auto;

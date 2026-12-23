@@ -1445,6 +1445,23 @@ test("a digit never answers with an option that is not on screen", async (t, bro
   await page.keyboard.press("Escape");
   await card.getByText("Answering Hold off…").waitFor({ state: "detached" });
 
+  // Behind the phone's pinned header is out of view too.
+  await page.setViewportSize({ width: 700, height: 320 });
+  await page.goto(new URL(`/today/${id}`, page.url()).href);
+  await card.getByLabel("Merge it").waitFor();
+  const middle = await card
+    .locator(".decision-option", { hasText: "Merge it" })
+    .evaluate((option) => {
+      const { top, height } = option.getBoundingClientRect();
+      window.scrollBy(0, top + height / 2 - 25);
+      const moved = option.getBoundingClientRect();
+      return moved.top + moved.height / 2;
+    });
+  // Its middle is in the window, under the 60px header.
+  assert.ok(middle > 0 && middle < 60, `${middle}`);
+  await page.keyboard.press("1");
+  assert.equal(await page.getByText(/Answering/).count(), 0);
+
   // A phone's list shows no question: no digit or Enter reaches one.
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(new URL("/today", page.url()).href);
