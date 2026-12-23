@@ -1837,17 +1837,22 @@ export function Today({
   const decisions = items.flatMap((i) =>
     i.kind === "decision" ? [i.decision] : [],
   );
-  // Plain `/today` keeps the decision it opened while that stays open, else the first.
+  // Plain `/today` keeps the decision it opened while that stays open, else the first; after a
+  // gone address ("") it opens nothing until the operator picks one.
   const [auto, setAuto] = useState<string | null>(null);
   // An address shows only its own item, never a stand-in the keys could answer.
   const selected =
     addressed !== null
       ? (items.find((i) => i.id === addressed) ?? null)
-      : (items.find((i) => i.id === auto && i.kind === "decision") ??
-        items.find((i) => i.kind === "decision") ??
-        null);
+      : auto === ""
+        ? null
+        : (items.find((i) => i.id === auto && i.kind === "decision") ??
+          items.find((i) => i.kind === "decision") ??
+          null);
   useEffect(() => {
-    if (addressed === null && auto === null && selected) setAuto(selected.id);
+    if (addressed !== null && auto === "") setAuto(null);
+    else if (addressed === null && auto === null && selected)
+      setAuto(selected.id);
   }, [addressed, auto, selected]);
   // The item whose pane should take focus once it shows.
   const focusNext = useRef<string | null>(null);
@@ -1922,7 +1927,8 @@ export function Today({
       !items.some((i) => i.id === addressed) &&
       before.selected?.id !== addressed
     ) {
-      setAnnouncement("That question is no longer open.");
+      setAnnouncement("That question is no longer in Today.");
+      setAuto("");
       onSelect(null, true);
       return;
     }

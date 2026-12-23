@@ -298,7 +298,8 @@ fixed application dimensions.
   `/today/‹decision id›`; plain `/today` is the list, and where there is room the first
   question opens beside it and stays open across refreshes while it stays open. An address
   whose question is no longer open opens nothing in its place: it is replaced by `/today`,
-  and the status line says "That question is no longer open." Alerts and `/threads/‹id›?decision=‹id›` links open the question
+  the status line says "That question is no longer in Today.", and no question opens until
+  the operator picks one. Alerts and `/threads/‹id›?decision=‹id›` links open the question
   in its thread. Layouts by width:
   - **1100px and wider:** the navigation, then the list (280–390px), then the question pane,
     each scrolling on its own.

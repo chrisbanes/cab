@@ -2909,10 +2909,14 @@ test("an address whose question is no longer open shows no other question under 
   assert.ok(gone && left);
   await answerElsewhere(f, gone, "The 9:15");
   await page.goto(`${web.origin}/today/${gone}`);
-  await page.getByText("That question is no longer open.").waitFor();
+  await page.getByText("That question is no longer in Today.").waitFor();
   assert.equal(new URL(page.url()).pathname, "/today");
   assert.equal(await page.locator(`#decision-${gone}`).count(), 0);
-  // Plain Today opens what is still open, beside the list.
+  // Nothing opens in its place until the operator picks one.
+  await page.locator(`#today-row-${left}`).waitFor();
+  await page.waitForTimeout(300);
+  assert.equal(await page.locator(`#decision-${left}`).isVisible(), false);
+  await page.locator(`#today-row-${left}`).click();
   await page.locator(`#decision-${left}`).getByRole("heading").waitFor();
 });
 
