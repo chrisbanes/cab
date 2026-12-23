@@ -397,7 +397,7 @@ select {
 
   .shell-question .tool:hover,
   .shell-question .action-menu[open] > .tool {
-    background: #2b3140;
+    background: var(--ink-hover);
   }
 
   /* The sheet keeps the page's own colours, not the ink header's. */

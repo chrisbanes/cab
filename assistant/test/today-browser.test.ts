@@ -51,7 +51,7 @@ const afterTap = (page: Page) => page.waitForTimeout(600);
 
 /** Sends a card's answer: its message bar's words, or its selections with Answer. */
 async function sendAnswer(card: Locator) {
-  const send = card.getByRole("button", { name: "Submit" });
+  const send = card.getByRole("button", { name: "Send", exact: true });
   if (await send.count()) await send.click();
   else await card.getByRole("button", { name: "Answer", exact: true }).click();
 }
@@ -226,7 +226,7 @@ test("when a decision leaves Today, focus moves to the next, then the previous, 
   const other = hotelCard.getByLabel("Your own words");
   await other.fill("The Harbour, late checkout");
   await afterTap(page);
-  await hotelCard.getByRole("button", { name: "Submit" }).click();
+  await hotelCard.getByRole("button", { name: "Send", exact: true }).click();
   await until(async () => (await focusedId(page)) === "today-heading");
   await page.getByText("No decisions left.", { exact: true }).waitFor();
   // Nothing is left to open, so the address is plain Today again.
@@ -1469,7 +1469,7 @@ test("own words in the message bar are never replaced by a key, and Enter in the
   const field = card.getByLabel("Your own words");
   // Nothing to send until something is written.
   assert.equal(
-    await card.getByRole("button", { name: "Submit" }).isDisabled(),
+    await card.getByRole("button", { name: "Send", exact: true }).isDisabled(),
     true,
   );
   await field.fill("Merge after the freeze");

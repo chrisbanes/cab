@@ -56,7 +56,11 @@ properties and maps the shadcn names onto them. Keep this table in step with it.
 | `--fg` | `#11131A` | `#EEF1F7` | Primary text, checked radios and checkboxes |
 | `--fg-2` | `#454C5C` | `#B9C0CF` | Secondary text |
 | `--fg-3` | `#596173` | `#98A1B3` | Muted text (at least 4.5:1 on every ground) |
-| `--ink` | `#11131A` | `#11131A` | Navigation and phone header ground, in both themes |
+| `--ink` | `#11131A` | `#11131A` | Navigation and phone header ground, in both themes; the Undo bar |
+| `--ink-hover` | `#2B3140` | `#2B3140` | A control's hover and open state on ink |
+| `--on-ink` | `#FFFFFF` | `#FFFFFF` | Text on ink, such as the Undo bar's |
+| `--accent-fill-muted-text` | `#3A2C00` | `#3A2C00` | Secondary text on amber, such as a recommended option's consequence |
+| `--scrim` | `#0B0D1280` | `#0B0D1280` | Behind a phone's menu sheet |
 | `--shimmer` | `#11131A` | `#EEF1F7` | Highlight sweeping across live status text |
 | `--accent-fill` | `#FBBF24` | `#FBBF24` | Primary action fill (shadcn `--primary`) |
 | `--accent-fill-hover` | `#F5B30B` | `#F5B30B` | Primary action fill on hover |
@@ -257,7 +261,7 @@ fixed application dimensions.
   the recommended one marked "Recommended", and a tap starts the action at once. A lone
   free-text question, or a lone single-choice question that takes custom text, has a message
   bar at the question's end: one growing field ("Write your answer", or "Your own words"
-  labelled for the custom text) with a round Submit button, kept at the bottom of what
+  labelled for the custom text) with a round arrow icon button named "Send", kept at the bottom of what
   scrolls and, on a phone in Today, fixed above the keyboard and home indicator. On desktop
   Enter in the bar sends and Shift+Enter starts a line; Escape leaves the bar for the card.
   Several questions, or a multiple choice, keep their radio buttons and checkboxes with one
@@ -339,7 +343,7 @@ fixed application dimensions.
 
   When the open question leaves (answered, snoozed, dismissed, or settled elsewhere) the next
   item of the same kind opens in its place, else the previous, and its address replaces the
-  old one (on plain `/today` it opens without an address). A status line above the list says what happened: 'That decision is no longer
+  old one (on plain `/today` it opens without an address). A status line, announced but not shown so the list never shifts, says what happened: 'That decision is no longer
   open. Moved to the next decision.' or '… No decisions left.', or only where focus went when
   the operator's own action took it (the Undo bar says what). Focus follows to the new question when it
   was in the pane, and otherwise stays where it was. Every open card and every Reading item

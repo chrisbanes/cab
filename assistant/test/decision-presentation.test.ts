@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AssistantDecision } from "../server/contracts.js";
 import {
+  answeringLabel,
   cardCount,
   cardFrame,
   cardNoun,
@@ -12,6 +13,7 @@ import {
   collapsedFacts,
   decisionChip,
   decisionCount,
+  dismissingLabel,
   earlierNote,
   lineageNote,
   moreEvidenceLabel,
@@ -19,12 +21,17 @@ import {
   recommendedAnswer,
   recordedAnswer,
   replyNote,
+  retryLabel,
   settledAnnouncement,
   settledNote,
   sourceLink,
   settledElsewhereNote,
+  signOutBlockedNote,
   snoozeChoices,
+  snoozingLabel,
+  unconfirmedNote,
   undoCancelledNote,
+  undoneNote,
   waitingCount,
   evidenceStatusLabels,
   keyedOptions,
@@ -815,4 +822,38 @@ test("a card count tells Notices from decisions", () => {
 test("the evidence behind Today's disclosure is counted as checks", () => {
   assert.equal(moreEvidenceLabel(1), "1 more check");
   assert.equal(moreEvidenceLabel(5), "5 more checks");
+});
+
+test("the Undo bar names what waits by its first line, cut at 60 characters", () => {
+  assert.equal(answeringLabel("Hold off"), "Answering “Hold off”");
+  assert.equal(answeringLabel("The 9:15\nthen a taxi"), "Answering “The 9:15”");
+  assert.equal(
+    answeringLabel("x".repeat(61)),
+    `Answering “${"x".repeat(59)}…”`,
+  );
+  assert.equal(answeringLabel("x".repeat(60)), `Answering “${"x".repeat(60)}”`);
+  assert.equal(dismissingLabel("Ship 4.2?"), "Dismissing “Ship 4.2?”");
+  assert.equal(snoozingLabel("13:00"), "Snoozing until 13:00");
+  assert.equal(undoneNote, "Undone.");
+});
+
+test("an unconfirmed action says what it was, and its Retry names its kind", () => {
+  assert.equal(
+    unconfirmedNote("Answering “Hold off”"),
+    "Answering “Hold off”: we couldn't confirm this was recorded. Retry sends the same request and never records it twice.",
+  );
+  assert.equal(retryLabel("answer"), "Retry answer");
+  assert.equal(retryLabel("dismiss"), "Retry dismiss");
+  assert.equal(retryLabel("snooze"), "Retry");
+});
+
+test("a sign-out stopped by unconfirmed actions counts them", () => {
+  assert.equal(
+    signOutBlockedNote(1),
+    "Couldn't sign out: 1 choice isn't confirmed as recorded. Retry or discard it on Today, then sign out.",
+  );
+  assert.equal(
+    signOutBlockedNote(3),
+    "Couldn't sign out: 3 choices aren't confirmed as recorded. Retry or discard them on Today, then sign out.",
+  );
 });

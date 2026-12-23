@@ -239,3 +239,101 @@ test("signing out during an Undo window sends the action first, and one not conf
     .getByText("Not confirmed")
     .waitFor();
 });
+
+test("an action recorded though its answer was lost is resent under its own command before signing out, and on showing the page again", async (t, browser) => {
+  const { f, web, page } = await signedInPage(t, browser);
+  const [first, second] = await asked(f, ["Ship it?", "Tag it?"]);
+  assert.ok(first && second);
+  // Each first send reaches the service, but its answer never reaches the page, as when a
+  // phone locks mid-send; later sends go through.
+  const bodies: Record<string, { commandId: string }[]> = {};
+  for (const id of [first, second])
+    await page.route(`**/decisions/${id}/answer`, async (route) => {
+      bodies[id] ??= [];
+      const sent = bodies[id];
+      sent.push(route.request().postDataJSON());
+      if (sent.length > 1) return route.continue();
+      await route.fetch();
+      return route.abort();
+    });
+
+  // Shown again, the page resends it; Today no longer lists the question, which was recorded.
+  await page.goto(`${web.origin}/today/${first}`);
+  await page
+    .locator(`#decision-${first}`)
+    .getByRole("button", { name: "Yes" })
+    .click();
+  await page.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      get: () => "hidden",
+    });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await until(() => stored(f, first).status === "answered");
+  await until(() => bodies[first]?.length === 1);
+  await page.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      get: () => "visible",
+    });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await until(async () => (await storedActions(page)).length === 0);
+  assert.equal(bodies[first]?.length, 2);
+  assert.equal(bodies[first]?.[1]?.commandId, bodies[first]?.[0]?.commandId);
+
+  // Sign out resends one whose outcome is unknown, finds it recorded and signs out. The
+  // wait clears the double-tap guard, which would refuse this tap so soon after the last.
+  await page.waitForTimeout(600);
+  await page
+    .locator(`#decision-${second}`)
+    .getByRole("button", { name: "Yes" })
+    .click();
+  await until(() => stored(f, second).status === "answered", 10_000);
+  await until(
+    async () => (await page.locator(`#today-row-${second}`).count()) === 0,
+    15_000,
+  );
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await page.getByLabel("Password").waitFor();
+  assert.equal(bodies[second]?.length, 2);
+  assert.equal(bodies[second]?.[1]?.commandId, bodies[second]?.[0]?.commandId);
+});
+
+test("a replay whose outcome stays unknown brings the question back as Not confirmed, its answer kept for Retry", async (t, browser) => {
+  const { f, web, page } = await signedInPage(t, browser);
+  const [id] = await asked(f, ["Ship it?"]);
+  assert.ok(id);
+  await page.goto(`${web.origin}/today/${id}`);
+  await page
+    .locator(`#decision-${id}`)
+    .getByRole("button", { name: "Yes" })
+    .click();
+  await undoBar(page).waitFor();
+  const [commandId] = await storedActions(page);
+  assert.ok(commandId);
+  const key = `cab.assistant.pending-action.v1:${commandId}`;
+  const record = await page.evaluate((key) => sessionStorage.getItem(key), key);
+  assert.ok(record);
+  await page.keyboard.press("Escape");
+  await undoBar(page).waitFor({ state: "detached" });
+  await page.evaluate(
+    ([key, value]) => sessionStorage.setItem(key!, value!),
+    [key, record],
+  );
+  await page.route(`**/decisions/${id}/answer`, (route) => route.abort());
+  await page.reload();
+  const row = page.locator(`#today-row-${id}`);
+  await row.getByText("Not confirmed").waitFor({ timeout: 10_000 });
+  await row.click();
+  const card = page.locator(`#decision-${id}`);
+  await card.getByText(/^Answering “Yes”: we couldn't confirm/).waitFor();
+  await card.getByRole("button", { name: "Retry answer" }).waitFor();
+  assert.equal(
+    await card.getByRole("radio", { name: "Yes" }).isChecked(),
+    true,
+  );
+  assert.equal(stored(f, id).status, "open");
+  assert.deepEqual(await storedActions(page), [commandId]);
+});

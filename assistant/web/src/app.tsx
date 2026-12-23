@@ -22,6 +22,7 @@ import { lenient } from "../../server/lenient.js";
 import { Automations, WatchCreate, WatchDetail } from "./automations.js";
 import { Button } from "./components.js";
 import { Notifications } from "./notifications.js";
+import { signOutBlockedNote } from "./decision-presentation.js";
 import { usePendingActions } from "./pending-actions.js";
 import { useLooks } from "./looks.js";
 import { Settings } from "./settings.js";
@@ -271,12 +272,7 @@ function SignOut({
       </Button>
       {unconfirmed > 0 && (
         <p role="alert" className="body">
-          Couldn't sign out:{" "}
-          {unconfirmed === 1
-            ? "1 choice isn't"
-            : `${unconfirmed} choices aren't`}{" "}
-          confirmed as recorded. Retry or discard{" "}
-          {unconfirmed === 1 ? "it" : "them"} on Today, then sign out.
+          {signOutBlockedNote(unconfirmed)}
         </p>
       )}
     </>

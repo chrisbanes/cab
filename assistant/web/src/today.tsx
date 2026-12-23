@@ -46,6 +46,7 @@ import { randomUUID } from "./browser-crypto.js";
 import { Button, ResourceStatus, When } from "./components.js";
 import { shortDate } from "./date-presentation.js";
 import {
+  answeringLabel,
   cardCount,
   cardFrame,
   cardNoun,
@@ -55,6 +56,7 @@ import {
   contextLine,
   decisionChip,
   type DecisionChip,
+  dismissingLabel,
   notConfirmedChip,
   collapsedFacts,
   draftClearedNote,
@@ -74,6 +76,7 @@ import {
   sourceLink,
   settledElsewhereNote,
   snoozeChoices,
+  snoozingLabel,
   settledNote,
   watchNote,
   webLink,
@@ -519,7 +522,7 @@ export function SnoozeMenu({
   );
 }
 
-/** Today's keys, which the "?" button and a phone's "⋯" menu show. */
+/** Today's keys, which the "?" button beside the Today heading shows. */
 function KeyList() {
   return (
     <dl className="key-list metadata">
@@ -652,12 +655,6 @@ function FactStatus({ item }: { item: Fact }) {
     </>
   );
 }
-
-/** An answer's words in the Undo bar: its first line, cut short. */
-const brief = (text: string) => {
-  const line = text.split("\n", 1)[0] ?? "";
-  return line.length > 60 ? `${line.slice(0, 59)}…` : line;
-};
 
 /**
  * One decision: a toolbar with its asker, source, Snooze and Dismiss, then its question, evidence
@@ -866,7 +863,7 @@ export function DecisionCard({
     begin({
       kind: "answer",
       answers: answer,
-      label: `Answering “${brief(words)}”`,
+      label: answeringLabel(words),
     });
   const answerOption = (optionId: string) => {
     const option = tap?.options.find((o) => o.id === optionId);
@@ -899,12 +896,12 @@ export function DecisionCard({
   };
   const title = cardTitle(decision);
   const dismiss = () =>
-    begin({ kind: "dismiss", label: `Dismissing “${brief(title)}”` });
+    begin({ kind: "dismiss", label: dismissingLabel(title) });
   const snoozeFor = (until: number) =>
     begin({
       kind: "snooze",
       until,
-      label: `Snoozing until ${shownTime(until)}`,
+      label: snoozingLabel(shownTime(until)),
     });
   // Whether an option is on screen: its middle inside the scrolling pane, or the window.
   const onScreen = (index: number) => {
@@ -1493,7 +1490,7 @@ function MessageBar({
       <button
         type="button"
         className="message-send"
-        aria-label="Submit"
+        aria-label="Send"
         disabled={disabled || !value.trim()}
         onClick={onSend}
       >

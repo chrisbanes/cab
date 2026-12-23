@@ -18,12 +18,17 @@ import { ClientError } from "./api.js";
 import type { AssistantClient } from "./assistant-api.js";
 import { randomUUID } from "./browser-crypto.js";
 import { Button } from "./components.js";
-import { undoCancelledNote } from "./decision-presentation.js";
+import {
+  retryLabel,
+  unconfirmedNote,
+  undoCancelledNote,
+  undoneNote,
+} from "./decision-presentation.js";
 import { store } from "./safe-storage.js";
 import { Alert } from "./ui/alert.js";
 
 /** How long an answer, dismissal or snooze waits for Undo before it is sent. */
-export const undoMs = 5000;
+const undoMs = 5000;
 // A second tap this soon after an action starts is ignored, so a double tap can't act on the next question.
 const doubleTapMs = 500;
 // How long a sent action stays hidden waiting for Today's refresh, so its question never flashes back.
@@ -79,13 +84,13 @@ export interface PendingAction extends ActionRecord {
 export type PendingStart = Omit<ActionRecord, "commandId" | "startedAt">;
 
 /** A line a decision's question shows about its last action: refused, or cancelled by an update. */
-export interface PendingNote {
+interface PendingNote {
   text: string;
   variant: "default" | "destructive";
 }
 
 /** How a sent action ended: the decision the service returned, or the code it was refused with. */
-export interface PendingOutcome {
+interface PendingOutcome {
   action: PendingAction;
   decision: AssistantDecision | null;
   refused: string | null;
@@ -217,6 +222,7 @@ export function PendingActionsProvider({
       timers.delete(commandId);
       actions.delete(commandId);
       store(() => sessionStorage, actionPrefix + commandId, null);
+      bump();
     };
     const refusal = (action: PendingAction, code: string) =>
       action.kind === "snooze"
@@ -270,7 +276,6 @@ export function PendingActionsProvider({
         ]);
         clearTimeout(timer);
         remove(commandId);
-        bump();
       } catch (error) {
         const code =
           error instanceof ClientError ? error.code : "command-outcome-unknown";
@@ -281,7 +286,6 @@ export function PendingActionsProvider({
           return;
         }
         remove(commandId);
-        bump();
         setNote(decisionId, {
           text: refusal(action, code),
           variant: "destructive",
@@ -307,15 +311,30 @@ export function PendingActionsProvider({
       inFlight.set(commandId, sending);
       return sending;
     };
-    const waiting = () =>
-      [...actions.values()].filter((a) => a.phase === "window");
+    const inPhase = (phase: PendingAction["phase"]) =>
+      [...actions.values()].filter((a) => a.phase === phase);
+    const waiting = () => inPhase("window");
+    /**
+     * Resends each unconfirmed action under its own command id: one the service did record
+     * returns that record, so nothing records twice. Its question stays shown meanwhile.
+     */
+    const resend = (keepalive = false) => {
+      for (const action of inPhase("unconfirmed")) {
+        put({ ...action, retried: true });
+        void send(action.commandId, keepalive);
+      }
+    };
+    /** Sends every action still in its window at once, and resends each unconfirmed one. */
+    const sendAll = (keepalive = false) => {
+      for (const action of waiting()) void send(action.commandId, keepalive);
+      resend(keepalive);
+    };
     const cancel = (
       decision: Pick<AssistantDecision, "id" | "status" | "kind">,
     ) => {
       const action = ofDecision(decision.id);
       if (action?.phase !== "window") return;
       remove(action.commandId);
-      bump();
       setNote(decision.id, {
         text: undoCancelledNote(decision),
         variant: "default",
@@ -366,8 +385,7 @@ export function PendingActionsProvider({
         if (!last) return false;
         remove(last.commandId);
         lastStart = -Infinity;
-        setSaid("Undone.");
-        bump();
+        setSaid(undoneNote);
         for (const l of listeners) l.reopened?.(last.decisionId);
         return true;
       },
@@ -381,13 +399,13 @@ export function PendingActionsProvider({
         const action = ofDecision(decisionId);
         if (action?.phase !== "unconfirmed") return;
         remove(action.commandId);
-        bump();
       },
+      sendAll,
+      resend,
       flush: async () => {
-        for (const action of waiting()) void send(action.commandId);
+        sendAll();
         while (inFlight.size) await Promise.allSettled(inFlight.values());
-        return [...actions.values()].filter((a) => a.phase === "unconfirmed")
-          .length;
+        return inPhase("unconfirmed").length;
       },
       replay: () => {
         for (const record of storedActions()) {
@@ -414,11 +432,12 @@ export function PendingActionsProvider({
 
   // Timers don't run in a hidden or frozen page: leaving sends every waiting action at once.
   useEffect(() => {
-    const leave = () => {
-      for (const action of api.waiting()) void api.send(action.commandId, true);
-    };
+    const leave = () => api.sendAll(true);
+    // Shown again, an action whose send was cut off (a send at hiding that lost its answer) is
+    // resent under its own command id.
     const hidden = () => {
       if (document.visibilityState === "hidden") leave();
+      else if (latest.current.scope) api.resend();
     };
     document.addEventListener("visibilitychange", hidden);
     window.addEventListener("pagehide", leave);
@@ -537,11 +556,10 @@ export function UnconfirmedNotice({ decisionId }: { decisionId: string }) {
   if (action?.phase !== "unconfirmed") return null;
   return (
     <Alert variant="warning" role="alert">
-      {action.label}: we couldn't confirm this was recorded. Retry sends the
-      same request and never records it twice.
+      {unconfirmedNote(action.label)}
       <span className="command-retry">
         <Button type="button" onClick={() => pending.retry(decisionId)}>
-          {retryLabels[action.kind]}
+          {retryLabel(action.kind)}
         </Button>
         <Button
           type="button"
@@ -554,9 +572,3 @@ export function UnconfirmedNotice({ decisionId }: { decisionId: string }) {
     </Alert>
   );
 }
-
-const retryLabels = {
-  answer: "Retry answer",
-  dismiss: "Retry dismiss",
-  snooze: "Retry",
-} as const;

@@ -642,3 +642,41 @@ export function todaySections<
     .filter(([, items]) => items.length > 0)
     .map(([key, items]) => ({ key, title: sectionTitles[key], items }));
 }
+
+/** An action's words in the Undo bar: their first line, cut at 60 characters. */
+function brief(text: string): string {
+  const line = text.split("\n", 1)[0] ?? "";
+  return line.length > 60 ? `${line.slice(0, 59)}…` : line;
+}
+
+/** What the Undo bar says while an answer waits: 'Answering “Hold off”'. */
+export const answeringLabel = (words: string) => `Answering “${brief(words)}”`;
+
+/** What the Undo bar says while a dismissal waits: 'Dismissing “Ship 4.2?”'. */
+export const dismissingLabel = (title: string) =>
+  `Dismissing “${brief(title)}”`;
+
+/** What the Undo bar says while a snooze waits; `until` is already formatted. */
+export const snoozingLabel = (until: string) => `Snoozing until ${until}`;
+
+/** What the Undo bar leaves for assistive technology once Undo takes an action back. */
+export const undoneNote = "Undone.";
+
+/** Why an action waits for Retry or Discard: `label` is what the Undo bar said. */
+export const unconfirmedNote = (label: string) =>
+  `${label}: we couldn't confirm this was recorded. Retry sends the same request and never records it twice.`;
+
+/** The Retry button of an action whose outcome is unknown. */
+export const retryLabel = (kind: "answer" | "dismiss" | "snooze") =>
+  kind === "answer"
+    ? "Retry answer"
+    : kind === "dismiss"
+      ? "Retry dismiss"
+      : "Retry";
+
+/** Why Sign out stopped: actions whose outcome is unknown would lose their Retry. */
+export function signOutBlockedNote(unconfirmed: number): string {
+  return unconfirmed === 1
+    ? "Couldn't sign out: 1 choice isn't confirmed as recorded. Retry or discard it on Today, then sign out."
+    : `Couldn't sign out: ${unconfirmed} choices aren't confirmed as recorded. Retry or discard them on Today, then sign out.`;
+}
