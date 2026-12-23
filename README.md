@@ -91,8 +91,9 @@ other developers, after a two-week own-use pilot
   ([updating](docs/ask.md#updating)).
 - **Notices ([#2231](https://github.com/chrisbanes/cab/issues/2231)).** An agent posts a
   status or result that asks nothing, with `cab_notify`, `cab-assistant notify` or the API. It
-  shows in Today at once with when it expires (24 hours by default, 7 days at most) and
-  Dismiss alone. It never alerts, whatever the credential's delivery policy, and sends no reply
+  shows in Today at once, or waits behind the "N new" button while the list is open, with when
+  it expires (24 hours by default, 7 days at most) and Dismiss alone. It never
+  alerts, whatever the credential's delivery policy, and sends no reply
   ([notices](docs/ask.md#notices)).
 - **Auto-clear.** The asking credential can withdraw an open decision, and a decision
   with `expiresAt` is withdrawn unanswered at that time. Either way it leaves Today, and
@@ -103,6 +104,8 @@ other developers, after a two-week own-use pilot
   Stopped on you, Holding up work, Waiting on you, Not delivered, Notices, Snoozed, Sent and
   Reading. Sent keeps each answer from the last day (at most 20), saying whether its reply is
   queued or delivered, or that cab only recorded it, and opens it read-only.
+  A question or Notice that arrives while the list is open waits behind an "N new" button,
+  so rows don't move as you read. Every page follows the system's light or dark theme.
   Each decision is answered, dismissed, or snoozed on its own; the open question shows who asked, its deadline, what the
   agent says it blocks, up to four facts with the rest of the evidence behind a disclosure, and its options, with its
   actions kept in reach while you scroll. A single-choice question is answered by tapping an

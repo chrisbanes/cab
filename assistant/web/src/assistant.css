@@ -943,6 +943,15 @@ html,
   --avatar-hue: 350;
 }
 
+/* A known agent's glyph, drawn by cab in its own hue with no tile. */
+.agent-glyph {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+}
+
 /* The question's title: 20/600 on the thread page, 28/700 in Today's pane and 25/700 on phones. */
 .decision-title {
   font-size: 20px;
@@ -1060,6 +1069,37 @@ html,
 .today-section {
   display: grid;
   gap: var(--space-4);
+}
+
+/* The count, and the button for held arrivals: the row keeps the button's height, so no row below
+   moves when it shows. */
+.today-list > .today-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+  min-height: 32px;
+}
+
+/* In a narrow list the count gives way: a second line would move the rows. */
+.today-bar > .today-batch {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.today-bar > .today-new {
+  flex: none;
+  white-space: nowrap;
+  border-color: var(--fg);
+  background: var(--fg);
+  color: var(--bg);
+}
+
+.today-bar > .today-new:hover {
+  background: var(--fg-2);
 }
 
 /* Plain bold titles with a count. */
@@ -2242,6 +2282,7 @@ kbd {
 @media (pointer: coarse) {
   .today [data-slot="button"],
   .today .control,
+  .today-list > .today-bar,
   .today-row,
   .decision-more > summary,
   .decision .decision-option,

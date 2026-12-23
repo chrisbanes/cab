@@ -10,7 +10,10 @@ import {
   until,
   untilTaskWorkSettles,
 } from "./fixtures.js";
-import { draftClearedNote } from "../web/src/decision-presentation.js";
+import {
+  arrivalsWaitingNote,
+  draftClearedNote,
+} from "../web/src/decision-presentation.js";
 
 /** Opens a decision at its own address by its row in Today's list, as a person does. */
 async function openCard(card: Locator) {
@@ -3027,7 +3030,7 @@ test("plain Today keeps the question it opened across refreshes, even when anoth
   await page.reload();
   const card = page.locator(`#decision-${first}`);
   await card.getByLabel("Answer").fill("The 9:15");
-  // A question at risk now sorts first.
+  // A question at risk now waits behind the button; shown, it sorts first.
   await askedIn(f, "Fix the boiler", [
     {
       question: "Which engineer should come?",
@@ -3035,8 +3038,9 @@ test("plain Today keeps the question it opened across refreshes, even when anoth
     },
   ]);
   await page
-    .getByRole("region", { name: "At risk" })
-    .waitFor({ timeout: 10_000 });
+    .getByRole("button", { name: "1 new, at risk", exact: true })
+    .click({ timeout: 10_000 });
+  await page.getByRole("region", { name: "At risk" }).waitFor();
   await page.waitForTimeout(500);
   assert.equal(new URL(page.url()).pathname, "/today");
   assert.equal(await card.isVisible(), true);
@@ -3051,4 +3055,169 @@ test("plain Today keeps the question it opened across refreshes, even when anoth
   await page.reload();
   await page.locator(`#today-row-${first}`).waitFor();
   assert.equal(await page.locator(".today-row[aria-current]").count(), 0);
+});
+
+/** Today's rows, top to bottom, with where each sits. */
+const rowPlaces = (page: Page) =>
+  page
+    .locator(".today-row")
+    .evaluateAll((rows) =>
+      rows.map((row) => [row.id.slice(10), row.getBoundingClientRect().top]),
+    );
+
+test("new questions wait behind a button without moving a row, are announced once, and show from it", async (t, browser) => {
+  const { f, page } = await signedInPage(t, browser);
+  // The list is empty, so the first questions show at once.
+  const { ids } = await askedIn(f, "Plan the trip", [
+    { question: "Which train?" },
+    { question: "Which hotel?" },
+  ]);
+  const [train, hotel] = ids;
+  assert.ok(train && hotel);
+  await page.locator(`#today-row-${hotel}`).waitFor({ timeout: 10_000 });
+  await page.locator(`#today-row-${train}`).click();
+  const trainCard = page.locator(`#decision-${train}`);
+  const answer = trainCard.getByLabel("Answer");
+  await answer.fill("The 9:15");
+  await page.getByRole("region", { name: "Reading" }).waitFor();
+  await page.waitForTimeout(300);
+  // Every text a live region reads out from here on.
+  await page.evaluate(() => {
+    const said: string[] = [];
+    (window as unknown as { said: string[] }).said = said;
+    for (const region of document.querySelectorAll(".today > [role=status]"))
+      new MutationObserver(() => {
+        if (region.textContent) said.push(region.textContent);
+      }).observe(region, {
+        childList: true,
+        characterData: true,
+        subtree: true,
+      });
+  });
+  const said = () =>
+    page.evaluate(() => (window as unknown as { said: string[] }).said);
+
+  const { credential } = f.service.credentials.issue({
+    name: "Claude Code",
+    scope: "read-write",
+  });
+  const ask = async (question: string, deadline?: string) =>
+    (
+      await f.service.assistant.askFromOutside(
+        credential.id,
+        {
+          commandId: randomUUID(),
+          question,
+          ...(deadline ? { deadline } : {}),
+        },
+        f.service.access(),
+        () => {},
+      )
+    ).response.decision.id;
+  const before = await rowPlaces(page);
+  const first = await ask("Ship 4.2?");
+  await page
+    .getByRole("button", { name: "1 new", exact: true })
+    .waitFor({ timeout: 10_000 });
+  const risky = await ask(
+    "Renew the certificate?",
+    new Date(Date.now() + 60_000).toISOString(),
+  );
+  const button = page.getByRole("button", {
+    name: "2 new, 1 at risk",
+    exact: true,
+  });
+  await button.waitFor({ timeout: 10_000 });
+  // Nothing moved: not a row, the open question, its draft or the focus in it.
+  assert.deepEqual(await rowPlaces(page), before);
+  assert.equal(await page.locator(`#decision-${first}`).count(), 0);
+  assert.equal(await answer.inputValue(), "The 9:15");
+  assert.equal(
+    await answer.evaluate((field) => field === document.activeElement),
+    true,
+  );
+  await page.locator(".today-batch").getByText("2 decisions").waitFor();
+  // The sign still counts them all.
+  await page.locator(".shell-sign").getByText("4 waiting").waitFor();
+  assert.deepEqual(await said(), [arrivalsWaitingNote]);
+
+  // The button shows them, and focus goes to the first new row; the open question stays.
+  await button.click();
+  assert.equal(await focusedId(page), `today-row-${risky}`);
+  await page.locator(`#today-row-${first}`).waitFor();
+  assert.equal(await page.locator(".today-new").count(), 0);
+  assert.equal(new URL(page.url()).pathname, `/today/${train}`);
+  assert.equal(await answer.inputValue(), "The 9:15");
+  // The asker's glyph is hidden from assistive technology, and its name is written beside it.
+  const frame = page.locator(`#today-row-${first} .today-row-frame`);
+  assert.equal(
+    await frame
+      .locator('.agent-glyph[data-glyph="claude"][aria-hidden="true"]')
+      .count(),
+    1,
+  );
+  await frame.getByText("Claude Code", { exact: true }).waitFor();
+
+  // A new batch is announced again, and an address opens the question it held.
+  const last = await ask("Merge the branch?");
+  await page
+    .getByRole("button", { name: "1 new", exact: true })
+    .waitFor({ timeout: 10_000 });
+  assert.deepEqual(await said(), [arrivalsWaitingNote, arrivalsWaitingNote]);
+  await page.evaluate((path) => {
+    history.pushState(null, "", path);
+    dispatchEvent(new PopStateEvent("popstate"));
+  }, `/today/${last}`);
+  await page.locator(`#decision-${last}`).getByRole("heading").waitFor();
+  assert.equal(await page.locator(".today-new").count(), 0);
+});
+
+test("when the last question shown leaves, those held show at once and the first opens with focus", async (t, browser) => {
+  const { f, page } = await signedInPage(t, browser);
+  const {
+    ids: [train],
+  } = await askedIn(f, "Plan the trip", [{ question: "Which train?" }]);
+  assert.ok(train);
+  const card = page.locator(`#decision-${train}`);
+  await card.waitFor({ timeout: 10_000 });
+  const {
+    ids: [boiler],
+  } = await askedIn(f, "Fix the boiler", [{ question: "Which engineer?" }]);
+  assert.ok(boiler);
+  await page.locator(".today-new").waitFor({ timeout: 10_000 });
+  await card.getByRole("button", { name: "Dismiss" }).click();
+  await until(async () => (await focusedId(page)) === `decision-${boiler}`);
+  assert.equal(await page.locator(".today-new").count(), 0);
+  await page
+    .locator(".today-status")
+    .getByText("Moved to the next decision.", { exact: true })
+    .waitFor();
+});
+
+test("a question settled elsewhere leaves while others are held, and the open one keeps its place, focus and draft", async (t, browser) => {
+  const { f, page } = await signedInPage(t, browser);
+  const { ids } = await askedIn(f, "Plan the trip", [
+    { question: "Which train?" },
+    { question: "Which hotel?" },
+  ]);
+  const [train, hotel] = ids;
+  assert.ok(train && hotel);
+  await page.locator(`#today-row-${hotel}`).click({ timeout: 10_000 });
+  const answer = page.locator(`#decision-${hotel}`).getByLabel("Answer");
+  await answer.fill("The Harbour");
+  await askedIn(f, "Fix the boiler", [{ question: "Which engineer?" }]);
+  const button = page.getByRole("button", { name: "1 new", exact: true });
+  await button.waitFor({ timeout: 10_000 });
+  await answerElsewhere(f, train, "The 7:40");
+  await page
+    .locator(`[data-section="sent"] #today-row-${train}`)
+    .waitFor({ timeout: 10_000 });
+  assert.equal(new URL(page.url()).pathname, `/today/${hotel}`);
+  assert.equal(await answer.inputValue(), "The Harbour");
+  assert.equal(
+    await answer.evaluate((field) => field === document.activeElement),
+    true,
+  );
+  // Those held still wait.
+  assert.equal(await button.count(), 1);
 });

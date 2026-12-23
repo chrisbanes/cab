@@ -281,7 +281,8 @@ only once.
 | `commandId`  | A UUID keying the request. Without it, the server makes one.               |
 
 It posts a Notice, a card that asks nothing, and returns `{"apiVersion":1,"decision":{…}}` as JSON
-text, with `kind` `notice`. The Notice shows in Today at once, never alerts you and takes only a
+text, with `kind` `notice`. The Notice shows in Today at once, or waits behind the "N new"
+button while the list is open, never alerts you and takes only a
 dismissal; nothing is sent back to the agent when you dismiss it or it expires, so there is nothing
 to wait for. `question`, `options`, `recommended`, `deadline`, `preparationMinutes`, `stopped` and
 `holdsUp` are refused.

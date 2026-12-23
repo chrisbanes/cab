@@ -290,6 +290,28 @@ export function cardFrame(
   };
 }
 
+/** Whole words, in any case. */
+const named = (words: string) =>
+  new RegExp(`(?<![\\p{L}\\p{N}])${words}(?![\\p{L}\\p{N}])`, "iu");
+
+/** Each agent cab draws a glyph for, with the words in a credential's name that mean it. */
+const agentNames = {
+  claude: named("claude"),
+  codex: named("codex"),
+  antigravity: named("antigravity"),
+  pi: named("pi"),
+  opencode: named("open ?code"),
+  cursor: named("cursor"),
+};
+export type AgentGlyph = keyof typeof agentNames;
+
+/** The glyph of the agent a credential's name mentions as a whole word; null leaves its initials. */
+export function agentGlyph(name: string): AgentGlyph | null {
+  for (const [glyph, words] of Object.entries(agentNames))
+    if (words.test(name)) return glyph as AgentGlyph;
+  return null;
+}
+
 /**
  * The one context line a Today card shows under its title: a Notice's context, or a lone
  * question's description, unless it only repeats the title; null for none.
@@ -678,6 +700,44 @@ export function todaySections<
     .filter(([, items]) => items.length > 0)
     .map(([key, items]) => ({ key, title: sectionTitles[key], items }));
 }
+
+/**
+ * The open decisions Today's list shows, so arrivals wait rather than move its rows: those it
+ * already showed, and the one its address opens. All of them while it is opening (`all`), or when
+ * none it showed is still `listed`. One that left, as by a snooze, waits when it comes back.
+ * Returns `shown` itself when nothing changes.
+ */
+export function admittedIds(
+  shown: ReadonlySet<string>,
+  open: readonly string[],
+  {
+    listed,
+    addressed,
+    all,
+  }: { listed: readonly string[]; addressed: string | null; all: boolean },
+): ReadonlySet<string> {
+  const next =
+    all || !listed.some((id) => shown.has(id))
+      ? open
+      : open.filter((id) => shown.has(id) || id === addressed);
+  return next.length === shown.size && next.every((id) => shown.has(id))
+    ? shown
+    : new Set(next);
+}
+
+/** The button that shows held arrivals: "3 new", "3 new, 1 at risk", or "1 new, at risk". */
+export function newArrivalsLabel(
+  held: readonly Pick<AssistantDecision, "atRisk">[],
+): string {
+  const risk = held.filter((d) => d.atRisk).length;
+  const words = `${held.length} new`;
+  if (!risk) return words;
+  return held.length === 1 ? `${words}, at risk` : `${words}, ${risk} at risk`;
+}
+
+/** Read out once when arrivals start to wait; it stays the same while more join them. */
+export const arrivalsWaitingNote =
+  "New questions or Notices are waiting. Show them from Today's list.";
 
 /** An action's words in the Undo bar: their first line, cut at 60 characters. */
 function brief(text: string): string {

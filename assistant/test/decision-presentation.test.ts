@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AssistantDecision } from "../server/contracts.js";
 import {
+  admittedIds,
+  agentGlyph,
   answeringLabel,
   cardCount,
   cardFrame,
@@ -17,6 +19,7 @@ import {
   earlierNote,
   lineageNote,
   moreEvidenceLabel,
+  newArrivalsLabel,
   preparationNote,
   recommendedAnswer,
   recordedAnswer,
@@ -935,4 +938,70 @@ test("own words outside a question's length bounds say which bound, and blank wo
     "Keep it to 1 character or fewer.",
   );
   assert.equal(textBoundsNote(3, 1, undefined), null);
+});
+
+test("a known agent's glyph comes from a whole word of its name, and any other name keeps its initials", () => {
+  for (const [name, glyph] of [
+    ["Claude Code on laptop", "claude"],
+    ["my-claude", "claude"],
+    ["CODEX", "codex"],
+    ["Antigravity", "antigravity"],
+    ["pi", "pi"],
+    ["OpenCode", "opencode"],
+    ["Open Code on desk", "opencode"],
+    ["Cursor agent", "cursor"],
+    ["Claudette", null],
+    ["Pipeline bot", null],
+    ["Codexical", null],
+    ["Precursor", null],
+    ["Build bot", null],
+    ["cab", null],
+  ] as const)
+    assert.equal(agentGlyph(name), glyph, name);
+});
+
+test("the button for held arrivals counts them and names any at risk", () => {
+  const calm = { atRisk: false },
+    risky = { atRisk: true };
+  assert.equal(newArrivalsLabel([calm]), "1 new");
+  assert.equal(newArrivalsLabel([risky]), "1 new, at risk");
+  assert.equal(newArrivalsLabel([calm, calm, calm]), "3 new");
+  assert.equal(newArrivalsLabel([calm, risky, calm]), "3 new, 1 at risk");
+});
+
+test("Today's list admits everything as it opens or once empty, and otherwise holds arrivals", () => {
+  const admit = (
+    shown: string[],
+    open: string[],
+    options: Partial<Parameters<typeof admittedIds>[2]> = {},
+  ) => [
+    ...admittedIds(new Set(shown), open, {
+      listed: open,
+      addressed: null,
+      all: false,
+      ...options,
+    }),
+  ];
+  assert.deepEqual(admit(["a"], ["a", "b"], { all: true }), ["a", "b"]);
+  assert.deepEqual(admit(["a"], ["b", "a"]), ["a"]);
+  // An address lets in its own question alone.
+  assert.deepEqual(admit(["a"], ["a", "b", "c"], { addressed: "c" }), [
+    "a",
+    "c",
+  ]);
+  // None shown is left, or the last one's Undo window hides it.
+  assert.deepEqual(admit(["a"], ["b"]), ["b"]);
+  assert.deepEqual(admit(["a"], ["a", "b"], { listed: ["b"] }), ["a", "b"]);
+  // One that left waits when it comes back.
+  assert.deepEqual(admit(["a", "b"], ["a"]), ["a"]);
+  // The same set when nothing changes, so a render settles.
+  const same = new Set(["a"]);
+  assert.equal(
+    admittedIds(same, ["a", "b"], {
+      listed: ["a", "b"],
+      addressed: null,
+      all: false,
+    }),
+    same,
+  );
 });
