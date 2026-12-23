@@ -2299,7 +2299,8 @@ test("on touch every control in Today is at least 44px high, and the asker's nam
       )
       .evaluateAll((controls) =>
         controls
-          .filter((c) => c.getClientRects().length > 0)
+          // Shown ones only: a closed menu's items are laid out, mid-animation, but not shown.
+          .filter((c) => c.checkVisibility())
           .map(
             (c) => [c.textContent, c.getBoundingClientRect().height] as const,
           )
