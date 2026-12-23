@@ -105,7 +105,8 @@ export function cardCount(
 
 /**
  * How many questions wait on the operator, which lights the sign: Today's open decisions, never a
- * Notice, a snoozed decision or Reading. Null when unknown: not read yet, or the last read failed.
+ * Notice or Reading. A snoozed decision counts only while at risk, when Today lists it under At
+ * risk. Null when unknown: not read yet, or the last read failed.
  */
 export function waitingCount(state: {
   data: { decisions: readonly Pick<AssistantDecision, "kind">[] } | null;
@@ -312,11 +313,7 @@ export function lineageNote(
       : [];
   if (!lines.length || prior.disposedAt === null)
     return "Replaces an earlier decision";
-  // One question needs no number.
-  const summary =
-    prior.form!.questions.length === 1
-      ? lines[0]!.replace(/^Q1 · /, "")
-      : lines.join("; ");
+  const summary = lines.join("; ");
   return `Follows your ${format(prior.disposedAt)} choice: ${summary}`;
 }
 

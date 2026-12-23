@@ -296,7 +296,9 @@ fixed application dimensions.
   they still work. The caption under the Today heading says so from 761px; phones have no keys.
 - **Today:** a list of rows with one open question. Every open question has its own address,
   `/today/‹decision id›`; plain `/today` is the list, and where there is room the first
-  question opens beside it. Alerts and `/threads/‹id›?decision=‹id›` links open the question
+  question opens beside it and stays open across refreshes while it stays open. An address
+  whose question is no longer open opens nothing in its place: it is replaced by `/today`,
+  and the status line says "That question is no longer open." Alerts and `/threads/‹id›?decision=‹id›` links open the question
   in its thread. Layouts by width:
   - **1100px and wider:** the navigation, then the list (280–390px), then the question pane,
     each scrolling on its own.
@@ -320,9 +322,11 @@ fixed application dimensions.
   question waits on the operator, and unlit grey (`#6A7386`, `cab-sign-unlit.svg`) when none
   does. Going out it fades over 0.9s, with no fade under reduced motion; it lights at once.
   Beside it the count is always written ("2 waiting", `--fg-3`), so the sign is never the only
-  cue. The count is read from the server on its own, so a question that arrived but is not
-  listed yet counts. Notices, snoozed decisions and Reading never count. When the count is
-  unknown, before the first read or after a failed one, the sign and count keep their last
+  cue. The count and Today's list come from one read, made on sign-in, on each change, when
+  the tab is shown, and every 5 seconds while Today is open; no other page reads it on a
+  timer, so an unattended page does not keep the sign-in alive. Notices and Reading never
+  count, and a snoozed decision counts only while it is at risk and listed under At risk.
+  When the count is unknown, before the first read or after a failed one, the sign and count keep their last
   state; before any read the sign is unlit with no count. With nothing waiting, and the count
   known, Today says "Nothing needs you." (22/700, or "Nothing needs you until ‹next
   check-in›.") and "The light comes on when an agent asks.", with no picture; after a failed
@@ -330,10 +334,11 @@ fixed application dimensions.
 
   When the open question leaves (answered, snoozed, dismissed, or settled elsewhere) the next
   item of the same kind opens in its place, else the previous, and its address replaces the
-  old one. A status line above the list says what happened: 'Answered “Which train?”. Moved
+  old one (on plain `/today` it opens without an address). A status line above the list says what happened: 'Answered “Which train?”. Moved
   to the next decision.' or '… No decisions left.' Focus follows to the new question when it
-  was in the pane, and otherwise stays where it was. Every open card stays mounted while
-  hidden, so a draft, an Undo window or a Retry is kept when another question is opened.
+  was in the pane, and otherwise stays where it was. Every open card and every Reading item
+  stays mounted while hidden, so a draft, an Undo window or a Retry, including a Next step's,
+  is kept when another row is opened.
 
   The question pane is at most 640px wide, with no card border; its title is 28/700, and
   25/700 below 720px. A decision on its thread page uses the same question view, as a bordered

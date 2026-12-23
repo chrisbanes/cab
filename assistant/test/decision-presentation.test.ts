@@ -115,6 +115,19 @@ test("a decision that replaces another says what was chosen there, or only that 
     lineageNote(decision({ follows }), day),
     "Follows your day 2000 choice: Team owners",
   );
+  // Own words are kept whole, even ones that look like a question number.
+  assert.equal(
+    lineageNote(
+      decision({
+        follows: {
+          ...follows,
+          answers: { choice: { optionIds: [], text: "Q1 · Red" } },
+        },
+      }),
+      day,
+    ),
+    "Follows your day 2000 choice: Q1 · Red",
+  );
   const two: QuestionForm = {
     ...choiceForm,
     questions: [

@@ -1,6 +1,8 @@
 import {
+  createContext,
   type ReactNode,
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -1663,11 +1665,13 @@ function ReadingDetail({
   item,
   client,
   session,
+  hidden,
   onChosen,
 }: {
   item: Reading;
   client: AssistantClient;
   session: Session;
+  hidden: boolean;
   onChosen: () => void;
 }) {
   const headingId = `reading-${item.messageId}-title`;
@@ -1676,6 +1680,7 @@ function ReadingDetail({
       id={`reading-${item.messageId}`}
       className="decision reading-item"
       data-today
+      hidden={hidden}
       tabIndex={-1}
       aria-labelledby={headingId}
     >
@@ -1694,6 +1699,46 @@ function ReadingDetail({
       )}
     </article>
   );
+}
+
+type TodayResource = ReturnType<typeof useResource<AssistantTodayResponse>>;
+const TodayRead = createContext<TodayResource | null>(null);
+const useTodayRead = () => {
+  const read = useContext(TodayRead);
+  if (!read) throw new Error("Today's read needs a TodayReadProvider.");
+  return read;
+};
+
+/**
+ * One read of Today, for the page and the navigation's sign: on sign-in, on each change and when
+ * the tab is shown, never on a timer, so an unattended page does not keep the sign-in alive. An
+ * open Today polls it as well.
+ */
+export function TodayReadProvider({
+  client,
+  scope,
+  children,
+}: {
+  client: AssistantClient;
+  /** The signed-in session's CSRF token; null reads nothing. */
+  scope: string | null;
+  children: ReactNode;
+}) {
+  const loader = useCallback(
+    (signal: AbortSignal) => client.readToday(signal),
+    [client],
+  );
+  const read = useResource<AssistantTodayResponse>(scope, loader);
+  const { poll } = read;
+  useChanges(poll);
+  useEffect(() => {
+    const shown = () => {
+      if (document.visibilityState === "visible") void poll();
+    };
+    document.addEventListener("visibilitychange", shown);
+    return () => document.removeEventListener("visibilitychange", shown);
+  }, [poll]);
+  return <TodayRead value={read}>{children}</TodayRead>;
 }
 
 // Where the phone's list was scrolled when a row opened, so Back returns there.
@@ -1722,15 +1767,7 @@ export function Today({
   /** Opens an item, or the list alone for null; `replace` keeps the history entry. */
   onSelect: (id: string | null, replace: boolean) => void;
 }) {
-  const loader = useCallback(
-    (signal: AbortSignal) => client.readToday(signal),
-    [client],
-  );
-  const {
-    state,
-    refresh: read,
-    poll,
-  } = useResource<AssistantTodayResponse>(session.csrfToken, loader);
+  const { state, refresh: read, poll } = useTodayRead();
   // A newer refresh aborts the read before it, yet that read still resolves; waiters follow the latest.
   const latest = useRef<Promise<void>>(Promise.resolve());
   const refresh = useCallback(() => (latest.current = read()), [read]);
@@ -1771,11 +1808,16 @@ export function Today({
     }
     return callback;
   };
+  // Opening Today rereads it, and only an open Today polls; elsewhere the read follows changes
+  // and the tab being shown.
+  const mountedAt = useRef(Date.now());
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
   useEffect(() => {
     const timer = setInterval(() => void poll(), pollMs);
     return () => clearInterval(timer);
   }, [poll]);
-  useChanges(poll);
   const today = state.data;
   const sections = useMemo(
     () =>
@@ -1795,11 +1837,18 @@ export function Today({
   const decisions = items.flatMap((i) =>
     i.kind === "decision" ? [i.decision] : [],
   );
-  // The addressed item, or with none the first decision.
+  // Plain `/today` keeps the decision it opened while that stays open, else the first.
+  const [auto, setAuto] = useState<string | null>(null);
+  // An address shows only its own item, never a stand-in the keys could answer.
   const selected =
-    items.find((i) => i.id === addressed) ??
-    items.find((i) => i.kind === "decision") ??
-    null;
+    addressed !== null
+      ? (items.find((i) => i.id === addressed) ?? null)
+      : (items.find((i) => i.id === auto && i.kind === "decision") ??
+        items.find((i) => i.kind === "decision") ??
+        null);
+  useEffect(() => {
+    if (addressed === null && auto === null && selected) setAuto(selected.id);
+  }, [addressed, auto, selected]);
   // The item whose pane should take focus once it shows.
   const focusNext = useRef<string | null>(null);
   useLayoutEffect(() => {
@@ -1866,6 +1915,17 @@ export function Today({
     if (!today) return;
     const before = shown.current;
     shown.current = { selected, items };
+    // An address whose item is no longer listed, unless it just left from here.
+    if (
+      addressed !== null &&
+      (state.fetchedAt ?? 0) >= mountedAt.current &&
+      !items.some((i) => i.id === addressed) &&
+      before.selected?.id !== addressed
+    ) {
+      setAnnouncement("That question is no longer open.");
+      onSelect(null, true);
+      return;
+    }
     const gone = before.selected;
     if (!gone) return;
     const now = items.find((i) => i.id === gone.id);
@@ -1887,11 +1947,12 @@ export function Today({
       detail.current?.contains(active) === true;
     if (nextItem) {
       if (hadFocus) focusNext.current = paneId(nextItem);
-      // A plain `/today` already opens the next decision first.
       if (addressed !== null) onSelect(nextItem.id, true);
+      else setAuto(nextItem.id);
     } else {
       if (hadFocus) heading.current?.focus();
       if (addressed !== null) onSelect(null, true);
+      else setAuto(null);
     }
     // Why it left comes from where it is now, never from another item's note.
     const note = leftNote.current;
@@ -1908,7 +1969,7 @@ export function Today({
           : `No ${reply ? "replies" : "decisions"} left.`
       }`,
     );
-  }, [today, items, selected, addressed, onSelect]);
+  }, [today, items, selected, addressed, onSelect, state.fetchedAt]);
 
   const pane = (item: Item) =>
     item.kind === "snoozed" ? (
@@ -1930,14 +1991,6 @@ export function Today({
         onDone={() => {
           leftNote.current = { id: item.id, text: "Reply marked done." };
         }}
-      />
-    ) : item.kind === "reading" ? (
-      <ReadingDetail
-        key={item.id}
-        item={item.reading}
-        client={client}
-        session={session}
-        onChosen={refresh}
       />
     ) : null;
 
@@ -1997,7 +2050,10 @@ export function Today({
                 <TodayRow
                   key={item.id}
                   item={item}
-                  current={item === selected}
+                  // A phone's list alone has nothing open beside it.
+                  current={
+                    item === selected && !(addressed === null && narrow())
+                  }
                   unconfirmed={unconfirmedIds.has(item.id)}
                   onFollow={() => {
                     listScroll = window.scrollY;
@@ -2038,6 +2094,19 @@ export function Today({
               onSnoozed={() => void refresh()}
             />
           </div>
+        )}
+        {/* Every reply stays mounted too, so a Next step's Undo and Retry wait while another is open. */}
+        {items.map((item) =>
+          item.kind === "reading" ? (
+            <ReadingDetail
+              key={item.id}
+              item={item.reading}
+              client={client}
+              session={session}
+              hidden={item !== selected}
+              onChosen={refresh}
+            />
+          ) : null,
         )}
         {/* Every decision stays mounted, so its draft, Undo and Retry wait while another is open. */}
         {decisions.map((decision) => (
@@ -2114,27 +2183,8 @@ function SourceOpen({ decision }: { decision: AssistantDecision }) {
  * How many questions wait, where the roof sign goes: lit while any does, and keeping its last
  * state while the count is unknown. The count is always written, so the light is never the only cue.
  */
-export function WaitingSign({
-  client,
-  session,
-}: {
-  client: AssistantClient;
-  session: Session;
-}) {
-  // shortcut: reads Today apart from Today's own read; share one read if the doubled poll matters.
-  const loader = useCallback(
-    (signal: AbortSignal) => client.readToday(signal),
-    [client],
-  );
-  const { state, poll } = useResource<AssistantTodayResponse>(
-    session.csrfToken,
-    loader,
-  );
-  useEffect(() => {
-    const timer = setInterval(() => void poll(), pollMs);
-    return () => clearInterval(timer);
-  }, [poll]);
-  useChanges(poll);
+export function WaitingSign() {
+  const { state } = useTodayRead();
   const count = waitingCount(state);
   const [last, setLast] = useState<number | null>(null);
   if (count !== null && count !== last) setLast(count);

@@ -26,7 +26,7 @@ import { Settings } from "./settings.js";
 import { ThreadComposer } from "./thread-composer.js";
 import { ThreadInbox } from "./thread-inbox.js";
 import { ThreadWorkspace } from "./thread-workspace.js";
-import { Today, WaitingSign } from "./today.js";
+import { Today, TodayReadProvider, WaitingSign } from "./today.js";
 import { Alert } from "./ui/alert.js";
 import cabSign from "./assets/cab-sign.svg";
 
@@ -444,205 +444,210 @@ export function App() {
   ];
   return (
     <Changes session={session?.authenticated ? session.csrfToken : null}>
-      {gate && <div className="signed-out">{gate}</div>}
-      <div
-        className="shell"
-        inert={!!gate}
-        data-signed-out={gate ? "" : undefined}
+      <TodayReadProvider
+        client={client}
+        scope={session?.authenticated ? session.csrfToken : null}
       >
-        {/* The tab names a thread page without its message. */}
-        {!gate && (
-          <DocumentTitle title={page === "thread" ? "Thread" : title} />
-        )}
-        {/* Signed out, only the thread workspace stays, at the same place in the tree. */}
-        {!gate && (
-          <nav
-            ref={menu}
-            className="shell-nav dark"
-            aria-label="Main"
-            onKeyDown={(event) => {
-              if (event.key !== "Escape" || !menuOpen) return;
-              setMenuOpen(false);
-              menu.current
-                ?.querySelector<HTMLElement>(".shell-menu-button")
-                ?.focus();
-            }}
-          >
-            <WaitingSign client={client} session={active} />
-            <Button
-              type="button"
-              variant="secondary"
-              className="shell-menu-button"
-              aria-expanded={menuOpen}
-              aria-controls="shell-menu"
-              onClick={() => setMenuOpen(!menuOpen)}
+        {gate && <div className="signed-out">{gate}</div>}
+        <div
+          className="shell"
+          inert={!!gate}
+          data-signed-out={gate ? "" : undefined}
+        >
+          {/* The tab names a thread page without its message. */}
+          {!gate && (
+            <DocumentTitle title={page === "thread" ? "Thread" : title} />
+          )}
+          {/* Signed out, only the thread workspace stays, at the same place in the tree. */}
+          {!gate && (
+            <nav
+              ref={menu}
+              className="shell-nav dark"
+              aria-label="Main"
+              onKeyDown={(event) => {
+                if (event.key !== "Escape" || !menuOpen) return;
+                setMenuOpen(false);
+                menu.current
+                  ?.querySelector<HTMLElement>(".shell-menu-button")
+                  ?.focus();
+              }}
             >
-              <Menu aria-hidden="true" size={18} />
-              Menu
-            </Button>
-            <div
-              id="shell-menu"
-              className="shell-menu"
-              data-open={menuOpen || undefined}
-            >
-              <ul>
-                {nav.map(({ href, label, Icon }) => (
-                  <li key={href}>
-                    <a
-                      className="nav-link"
-                      href={href}
-                      aria-current={
-                        pathname === href ||
-                        (href === "/today" && page === "today")
-                          ? "page"
-                          : undefined
-                      }
-                    >
-                      <Icon aria-hidden="true" size={16} />
-                      {label}
-                    </a>
-                  </li>
-                ))}
-              </ul>
-              {/* Settings shows this control in its own section: one per page. */}
-              {page !== "settings" && (
-                <Notifications client={client} session={active} />
-              )}
+              <WaitingSign />
               <Button
+                type="button"
                 variant="secondary"
-                disabled={signingOut}
-                onClick={async () => {
-                  const current = scope();
-                  setSigningOut(true);
-                  setSignOutIncomplete(false);
-                  try {
-                    const ok = await bounded((signal) =>
-                      fetch("/api/logout", {
-                        method: "POST",
-                        credentials: "same-origin",
-                        headers: {
-                          "content-type": "application/json",
-                          "x-csrf-token": active.csrfToken,
-                        },
-                        body: "{}",
-                        signal,
-                      }),
-                    ).then(
-                      (response) => response.ok,
-                      () => false,
-                    );
-                    // A sign-in made while the sign-out was pending is newer: it stays.
-                    if (!current()) return;
-                    // Only a read can say whether an unconfirmed sign-out took effect, but not
-                    // while an ended session's form is showing: a sign-in there could lose its
-                    // cookie to the read.
-                    if (
-                      !ok &&
-                      expiredGeneration.current !== generation.current
-                    ) {
-                      // A 401 meanwhile must not queue a second read: every exit below moves the
-                      // generation, so the mark cannot outlive it.
-                      expiredGeneration.current = generation.current;
-                      const next = await reload();
-                      if (next?.authenticated) {
-                        abandonedGeneration.current = generation.current;
-                        setSignOutIncomplete(true);
+                className="shell-menu-button"
+                aria-expanded={menuOpen}
+                aria-controls="shell-menu"
+                onClick={() => setMenuOpen(!menuOpen)}
+              >
+                <Menu aria-hidden="true" size={18} />
+                Menu
+              </Button>
+              <div
+                id="shell-menu"
+                className="shell-menu"
+                data-open={menuOpen || undefined}
+              >
+                <ul>
+                  {nav.map(({ href, label, Icon }) => (
+                    <li key={href}>
+                      <a
+                        className="nav-link"
+                        href={href}
+                        aria-current={
+                          pathname === href ||
+                          (href === "/today" && page === "today")
+                            ? "page"
+                            : undefined
+                        }
+                      >
+                        <Icon aria-hidden="true" size={16} />
+                        {label}
+                      </a>
+                    </li>
+                  ))}
+                </ul>
+                {/* Settings shows this control in its own section: one per page. */}
+                {page !== "settings" && (
+                  <Notifications client={client} session={active} />
+                )}
+                <Button
+                  variant="secondary"
+                  disabled={signingOut}
+                  onClick={async () => {
+                    const current = scope();
+                    setSigningOut(true);
+                    setSignOutIncomplete(false);
+                    try {
+                      const ok = await bounded((signal) =>
+                        fetch("/api/logout", {
+                          method: "POST",
+                          credentials: "same-origin",
+                          headers: {
+                            "content-type": "application/json",
+                            "x-csrf-token": active.csrfToken,
+                          },
+                          body: "{}",
+                          signal,
+                        }),
+                      ).then(
+                        (response) => response.ok,
+                        () => false,
+                      );
+                      // A sign-in made while the sign-out was pending is newer: it stays.
+                      if (!current()) return;
+                      // Only a read can say whether an unconfirmed sign-out took effect, but not
+                      // while an ended session's form is showing: a sign-in there could lose its
+                      // cookie to the read.
+                      if (
+                        !ok &&
+                        expiredGeneration.current !== generation.current
+                      ) {
+                        // A 401 meanwhile must not queue a second read: every exit below moves the
+                        // generation, so the mark cannot outlive it.
+                        expiredGeneration.current = generation.current;
+                        const next = await reload();
+                        if (next?.authenticated) {
+                          abandonedGeneration.current = generation.current;
+                          setSignOutIncomplete(true);
+                          return;
+                        }
+                        // Signed out, or unreadable: as for a completed sign-out.
+                        if (!current()) return;
+                        generation.current++;
+                        forgetDrafts();
+                        setKept(null);
+                        if (!next) setSession(null);
                         return;
                       }
-                      // Signed out, or unreadable: as for a completed sign-out.
-                      if (!current()) return;
                       generation.current++;
                       forgetDrafts();
                       setKept(null);
-                      if (!next) setSession(null);
-                      return;
+                      setSession(null);
+                      load();
+                    } finally {
+                      // Held until the re-read settles, so a second sign-out cannot overlap it.
+                      setSigningOut(false);
                     }
-                    generation.current++;
-                    forgetDrafts();
-                    setKept(null);
-                    setSession(null);
-                    load();
-                  } finally {
-                    // Held until the re-read settles, so a second sign-out cannot overlap it.
-                    setSigningOut(false);
+                  }}
+                >
+                  Sign out
+                </Button>
+                {signOutIncomplete && (
+                  <p role="alert" className="body">
+                    Couldn't sign out. You're still signed in. Try again.
+                  </p>
+                )}
+              </div>
+            </nav>
+          )}
+          {page === "threads" || page === "thread" ? (
+            <ThreadWorkspace
+              client={client}
+              session={active}
+              generation={signedInGeneration}
+              signedIn={!gate}
+              threadId={thread ?? null}
+              search={search}
+              visit={visit}
+              title={threadTitle}
+              onTitle={setThreadTitle}
+            />
+          ) : gate ? null : (
+            <main className={page === "today" ? "page today-page" : "page"}>
+              {/* Today's heading tops its list. */}
+              {page !== "today" && <h1 className="page-heading">{title}</h1>}
+              {page === "today" ? (
+                <Today
+                  client={client}
+                  session={active}
+                  addressed={question}
+                  onSelect={(id, replace) =>
+                    navigate(id ? `/today/${id}` : "/today", replace)
                   }
-                }}
-              >
-                Sign out
-              </Button>
-              {signOutIncomplete && (
-                <p role="alert" className="body">
-                  Couldn't sign out. You're still signed in. Try again.
+                />
+              ) : page === "archived" || page === "snoozed" ? (
+                <ThreadInbox client={client} session={active} view={page} />
+              ) : page === "new" ? (
+                <ThreadComposer
+                  key={active.csrfToken}
+                  client={client}
+                  session={active}
+                  onStarted={(started) => navigate(`/threads/${started.id}`)}
+                />
+              ) : page === "automations" ? (
+                <Automations
+                  client={client}
+                  session={active}
+                  onImported={(id) => navigate(`/automations/${id}`)}
+                />
+              ) : page === "watch-new" ? (
+                <WatchCreate
+                  key={`${active.csrfToken}:${search}`}
+                  client={client}
+                  session={active}
+                  threadId={new URLSearchParams(search).get("thread")}
+                  onCreated={(id) => navigate(`/automations/${id}`)}
+                />
+              ) : page === "watch" && watch ? (
+                <WatchDetail
+                  key={`${active.csrfToken}:${watch}`}
+                  client={client}
+                  session={active}
+                  watchId={watch}
+                />
+              ) : page === "settings" ? (
+                <Settings client={client} session={active} />
+              ) : (
+                <p className="body">
+                  Nothing is at this address. Go to <a href="/today">Today</a>.
                 </p>
               )}
-            </div>
-          </nav>
-        )}
-        {page === "threads" || page === "thread" ? (
-          <ThreadWorkspace
-            client={client}
-            session={active}
-            generation={signedInGeneration}
-            signedIn={!gate}
-            threadId={thread ?? null}
-            search={search}
-            visit={visit}
-            title={threadTitle}
-            onTitle={setThreadTitle}
-          />
-        ) : gate ? null : (
-          <main className={page === "today" ? "page today-page" : "page"}>
-            {/* Today's heading tops its list. */}
-            {page !== "today" && <h1 className="page-heading">{title}</h1>}
-            {page === "today" ? (
-              <Today
-                client={client}
-                session={active}
-                addressed={question}
-                onSelect={(id, replace) =>
-                  navigate(id ? `/today/${id}` : "/today", replace)
-                }
-              />
-            ) : page === "archived" || page === "snoozed" ? (
-              <ThreadInbox client={client} session={active} view={page} />
-            ) : page === "new" ? (
-              <ThreadComposer
-                key={active.csrfToken}
-                client={client}
-                session={active}
-                onStarted={(started) => navigate(`/threads/${started.id}`)}
-              />
-            ) : page === "automations" ? (
-              <Automations
-                client={client}
-                session={active}
-                onImported={(id) => navigate(`/automations/${id}`)}
-              />
-            ) : page === "watch-new" ? (
-              <WatchCreate
-                key={`${active.csrfToken}:${search}`}
-                client={client}
-                session={active}
-                threadId={new URLSearchParams(search).get("thread")}
-                onCreated={(id) => navigate(`/automations/${id}`)}
-              />
-            ) : page === "watch" && watch ? (
-              <WatchDetail
-                key={`${active.csrfToken}:${watch}`}
-                client={client}
-                session={active}
-                watchId={watch}
-              />
-            ) : page === "settings" ? (
-              <Settings client={client} session={active} />
-            ) : (
-              <p className="body">
-                Nothing is at this address. Go to <a href="/today">Today</a>.
-              </p>
-            )}
-          </main>
-        )}
-      </div>
+            </main>
+          )}
+        </div>
+      </TodayReadProvider>
     </Changes>
   );
 }

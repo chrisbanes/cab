@@ -248,6 +248,38 @@ test("Today shows next steps under the reading item, never among decisions, and 
   );
 });
 
+test("a next step chosen in Today is still sent when another row opens during its Undo window", async (t, browser) => {
+  const { f, page } = await signedInPage(t, browser);
+  await offering(f, page);
+  const turn = f.runtime.turns + 1;
+  await page.getByRole("link", { name: "New thread" }).click();
+  await page.getByLabel("Message").fill("Plan the trip");
+  await page.getByRole("button", { name: "Send" }).click();
+  await until(() => f.runtime.turns === turn);
+  assert.equal(
+    (await f.runtime.ask(turn, { question: "Which train?" })).success,
+    true,
+  );
+  f.runtime.reply(turn, "Waiting on you.");
+  await page.getByRole("link", { name: "Today" }).click();
+  const readingRow = page
+    .getByRole("region", { name: "Reading" })
+    .locator(".today-row", { hasText: "Add the export" });
+  await readingRow.click();
+  const reading = page.locator('.today-detail > article[id^="reading-"]');
+  const sent = chosen(page);
+  await reading.getByRole("button", { name: steps[0]!.label }).click();
+  await reading.getByText("Sending “Open a pull request”…").waitFor();
+  // Another row opens mid-window; the step waits hidden, then is sent.
+  await page.locator(".today-row", { hasText: "Which train?" }).click();
+  await page
+    .locator('.today-detail > article[id^="decision-"]')
+    .getByText("Which train?")
+    .waitFor();
+  await until(() => sent.length === 1, 8000);
+  await until(() => recordedChoices(f) === 1);
+});
+
 test("a typed follow-up hides the next steps", async (t, browser) => {
   const { f, page } = await signedInPage(t, browser);
   await offering(f, page);

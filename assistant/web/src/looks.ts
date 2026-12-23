@@ -31,8 +31,12 @@ export function useLooks(
       void client.look("thread", true, csrfToken);
       return;
     }
-    // Signed in, `/` and `/login` show Today too.
-    if (!["/", "/today", "/login"].includes(pathname)) return;
+    // Signed in, `/` and `/login` show Today too, as does a question's own address.
+    if (
+      !["/", "/today", "/login"].includes(pathname) &&
+      !/^\/today\/[0-9a-f-]{36}$/.test(pathname)
+    )
+      return;
     // A tab loaded or focused in the background is not a look until it is shown.
     const shown = () => {
       if (document.visibilityState === "visible")

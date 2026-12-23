@@ -2880,3 +2880,73 @@ test("a reply not delivered is a row that opens with its recorded answer, the fa
     .getByText("Reply marked done. Moved to the next reply.")
     .waitFor();
 });
+
+test("away from Today the waiting count is never read on a timer, so an idle page keeps no sign-in alive", async (t, browser) => {
+  const { page } = await signedInPage(t, browser);
+  await page.getByRole("link", { name: "Settings" }).click();
+  await page.locator(".shell-sign").filter({ hasText: "0 waiting" }).waitFor();
+  const reads: string[] = [];
+  page.on("request", (request) => {
+    if (/\/api\/assistant\/v1\/today$/.test(new URL(request.url()).pathname))
+      reads.push(request.url());
+  });
+  // Longer than Today's poll, with nothing changing.
+  await page.waitForTimeout(6000);
+  assert.equal(reads.length, 0);
+  // An open Today rereads, then polls.
+  await page.getByRole("link", { name: "Today" }).click();
+  await until(() => reads.length >= 2, 8000);
+});
+
+test("an address whose question is no longer open shows no other question under it, and says so", async (t, browser) => {
+  const { f, web, page } = await signedInPage(t, browser);
+  const {
+    ids: [gone, left],
+  } = await askedIn(f, "Plan the trip", [
+    { question: "Which train?" },
+    { question: "Which hotel?" },
+  ]);
+  assert.ok(gone && left);
+  await answerElsewhere(f, gone, "The 9:15");
+  await page.goto(`${web.origin}/today/${gone}`);
+  await page.getByText("That question is no longer open.").waitFor();
+  assert.equal(new URL(page.url()).pathname, "/today");
+  assert.equal(await page.locator(`#decision-${gone}`).count(), 0);
+  // Plain Today opens what is still open, beside the list.
+  await page.locator(`#decision-${left}`).getByRole("heading").waitFor();
+});
+
+test("plain Today keeps the question it opened across refreshes, even when another moves above it", async (t, browser) => {
+  const { f, page } = await signedInPage(t, browser);
+  const {
+    ids: [first],
+  } = await askedIn(f, "Plan the trip", [{ question: "Which train?" }]);
+  assert.ok(first);
+  await page.reload();
+  const card = page.locator(`#decision-${first}`);
+  await card.getByLabel("Answer").fill("The 9:15");
+  // A question at risk now sorts first.
+  await askedIn(f, "Fix the boiler", [
+    {
+      question: "Which engineer should come?",
+      deadline: new Date(Date.now() + 60_000).toISOString(),
+    },
+  ]);
+  await page
+    .getByRole("region", { name: "At risk" })
+    .waitFor({ timeout: 10_000 });
+  await page.waitForTimeout(500);
+  assert.equal(new URL(page.url()).pathname, "/today");
+  assert.equal(await card.isVisible(), true);
+  assert.equal(await card.getByLabel("Answer").inputValue(), "The 9:15");
+  assert.equal(
+    await page.locator(`#today-row-${first}`).getAttribute("aria-current"),
+    "true",
+  );
+
+  // On a phone, where the list stands alone, no row is marked as open.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.reload();
+  await page.locator(`#today-row-${first}`).waitFor();
+  assert.equal(await page.locator(".today-row[aria-current]").count(), 0);
+});
