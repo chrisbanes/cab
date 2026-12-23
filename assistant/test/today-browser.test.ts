@@ -987,6 +987,8 @@ test("Enter answers a decision with its recommended option after an undo window,
   await until(async () => (await focusedId(page)) === "today-heading");
   await pastUndo(page);
   await until(() => recorded(f, second).status === "answered");
+  // The page's request event can reach the test after the service recorded the answer.
+  await until(() => sent.length === 2);
   assert.deepEqual(sent, [first, second]);
 });
 
@@ -1028,6 +1030,8 @@ test("Undo or Escape in the window sends nothing and reopens the decision on its
   await undoBar(page).waitFor();
   await page.getByRole("link", { name: "Threads" }).click();
   await until(() => recorded(f, id).status === "answered", 8000);
+  // The page's request event can reach the test after the service recorded the answer.
+  await until(() => sent.length > 0);
   assert.deepEqual(sent, [id]);
 });
 
