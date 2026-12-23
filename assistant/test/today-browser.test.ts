@@ -2931,7 +2931,7 @@ test("a reply not delivered is a row that opens with its recorded answer, the fa
     .waitFor();
 });
 
-test("away from Today the waiting count is never read on a timer, so an idle page keeps no sign-in alive", async (t, browser) => {
+test("away from Today the waiting count is never read on a timer", async (t, browser) => {
   const { page } = await signedInPage(t, browser);
   await page.getByRole("link", { name: "Settings" }).click();
   await page.locator(".shell-sign").filter({ hasText: "0 waiting" }).waitFor();

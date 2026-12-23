@@ -327,9 +327,10 @@ fixed application dimensions.
   does. Going out it fades over 0.9s, with no fade under reduced motion; it lights at once.
   Beside it the count is always written ("2 waiting", `--fg-3`), so the sign is never the only
   cue. The count and Today's list come from one read, made on sign-in, on each change, when
-  the tab is shown, and every 5 seconds while Today is open; no other page reads it on a
-  timer, so an unattended page does not keep the sign-in alive. Notices and Reading never
-  count, and a snoozed decision counts only while it is at risk and listed under At risk.
+  the tab is shown, and every 5 seconds while Today is open. Only an open Today reads it on a
+  timer, but a read after a change, after the change stream reconnects or when the tab is
+  shown still renews the sign-in, on any page. Notices and Reading never count, and a snoozed
+  decision counts only while it is at risk and listed under At risk.
   When the count is unknown, before the first read or after a failed one, the sign and count keep their last
   state; before any read the sign is unlit with no count. With nothing waiting, and the count
   known, Today says "Nothing needs you." (22/700, or "Nothing needs you until ‹next

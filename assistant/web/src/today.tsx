@@ -1753,9 +1753,10 @@ const useTodayRead = () => {
 };
 
 /**
- * One read of Today, for the page and the navigation's sign: on sign-in, on each change and when
- * the tab is shown, never on a timer, so an unattended page does not keep the sign-in alive. An
- * open Today polls it as well.
+ * One read of Today, for the page and the navigation's sign: on sign-in, on each change
+ * (including when the change stream reconnects) and when the tab is shown. Only an open Today
+ * also polls it on a timer. Every read renews the sign-in, so an open page on any screen stays
+ * signed in while changes arrive.
  */
 export function TodayReadProvider({
   client,
