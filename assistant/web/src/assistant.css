@@ -757,6 +757,7 @@ html,
 }
 
 .settings-section > h2,
+.settings-section > h3,
 .settings-section > p {
   margin: 0;
 }
@@ -783,6 +784,31 @@ html,
 
 .settings-section > .notifications {
   justify-items: start;
+}
+
+.settings-browsers {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.settings-browsers > li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-12);
+  padding: var(--space-12) 0;
+  border-top: 1px solid var(--line);
+}
+
+.settings-browsers > li > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.settings-browsers p {
+  margin: 0;
 }
 
 .settings-fields {

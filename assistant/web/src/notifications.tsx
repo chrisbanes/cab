@@ -24,7 +24,7 @@ function sameBytes(bound: ArrayBuffer | null, key: Uint8Array): boolean {
   );
 }
 
-async function browserSubscription() {
+export async function browserSubscription() {
   const registration = await navigator.serviceWorker.getRegistration("/");
   return (await registration?.pushManager.getSubscription()) ?? null;
 }
@@ -53,9 +53,15 @@ class Refused extends Error {}
 export function Notifications({
   client,
   session,
+  onChange,
+  recheck = 0,
 }: {
   client: AssistantClient;
   session: Session;
+  /** Called after turning alerts on or off here, whatever came of it. */
+  onChange?: () => void;
+  /** A new value reads again whether alerts are on here. */
+  recheck?: number;
 }) {
   const [state, setState] = useState<State>("loading");
   const [busy, setBusy] = useState(false);
@@ -171,6 +177,7 @@ export function Notifications({
     if (unconfigured) setConfigured(false);
     const checked = await check();
     setState(checked);
+    onChange?.();
     if (checked !== wanted && !unconfigured)
       setNotice(
         error instanceof Refused
@@ -182,7 +189,7 @@ export function Notifications({
     setBusy(false);
   };
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: once on load, with the session it started with
+  // biome-ignore lint/correctness/useExhaustiveDependencies: on load and each recheck, with the session it started with
   useEffect(() => {
     if (!supported()) {
       setState("unsupported");
@@ -205,7 +212,7 @@ export function Notifications({
     return () => {
       live = false;
     };
-  }, []);
+  }, [recheck]);
 
   if (state === "unsupported" || state === "loading") return null;
   // Unconfigured: never an opt-in, but an endpoint cab still holds active can be turned off.

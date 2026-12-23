@@ -882,6 +882,36 @@ export type AssistantPushSubscriptionResponse = z.infer<
   typeof assistantPushSubscriptionResponseSchema
 >;
 
+/** Asks for the browsers alerts go to; `endpoint` is the asking browser's own, when it has one. */
+export const assistantPushListSchema = assistantPushEndpointSchema.partial();
+
+/** An opaque name for a subscription: its endpoint's SHA-256, base64url. */
+export const assistantPushSubscriptionIdSchema = z
+  .string()
+  .regex(/^[A-Za-z0-9_-]{43}$/);
+
+/** The browsers alerts go to, newest first: never an endpoint or keys. */
+export const assistantPushListResponseSchema = z
+  .object({
+    apiVersion: z.literal(assistantApiVersion),
+    subscriptions: z.array(
+      z
+        .object({
+          id: assistantPushSubscriptionIdSchema,
+          /** The push service's host. */
+          service: z.string().min(1).max(253),
+          createdAt: timestamp,
+          /** Its endpoint is the one asked with. */
+          thisBrowser: z.boolean(),
+        })
+        .strict(),
+    ),
+  })
+  .strict();
+export type AssistantPushListResponse = z.infer<
+  typeof assistantPushListResponseSchema
+>;
+
 /** How often a watch runs, in minutes: every 5 minutes to once a week. */
 export const watchIntervalLimits = { min: 5, max: 10080 } as const;
 const watchInterval = z

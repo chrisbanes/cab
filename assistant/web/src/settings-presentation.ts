@@ -232,6 +232,15 @@ export function settingsRefusal(
   }
 }
 
+/** A push service by its maker, from its host; one cab doesn't know keeps its host. */
+export function pushServiceName(host: string): string {
+  if (host.endsWith(".push.apple.com")) return "Apple";
+  if (host === "fcm.googleapis.com") return "Google";
+  if (host === "updates.push.services.mozilla.com") return "Mozilla";
+  if (host.endsWith(".notify.windows.com")) return "Microsoft";
+  return host;
+}
+
 /** Why alerts can't be turned on here; on an iPhone or iPad in Safari the fix is the Home Screen. */
 export function alertsUnavailableMessage({
   secureContext,

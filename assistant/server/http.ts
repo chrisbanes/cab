@@ -116,6 +116,8 @@ const PUSH_KEY = `${assistantApiPrefix}/push/key`;
 const PUSH_SUBSCRIPTIONS = `${assistantApiPrefix}/push/subscriptions`;
 const PUSH_REVOKE = `${PUSH_SUBSCRIPTIONS}/revoke`;
 const PUSH_STATUS = `${PUSH_SUBSCRIPTIONS}/status`;
+const PUSH_LIST = `${PUSH_SUBSCRIPTIONS}/list`;
+const PUSH_REVOKE_ID = new RegExp(`^${PUSH_SUBSCRIPTIONS}/([^/]+)/revoke$`);
 /** Settings and credentials serve a signed-in browser only: a credential never lists or mints one. */
 const CHECK_INS = `${assistantApiPrefix}/settings/check-ins`;
 const CREDENTIALS = `${assistantApiPrefix}/credentials`;
@@ -567,7 +569,9 @@ export class AssistantHttp {
     if (
       path === PUSH_SUBSCRIPTIONS ||
       path === PUSH_REVOKE ||
-      path === PUSH_STATUS
+      path === PUSH_STATUS ||
+      path === PUSH_LIST ||
+      PUSH_REVOKE_ID.test(path)
     )
       return { method: "POST", kind: "command", path, sessionOnly: true };
     if (path === CHECK_INS || path === CREDENTIALS)
@@ -736,7 +740,7 @@ export class AssistantHttp {
    * Answers, dismisses or snoozes the decision a decision path names; archives, restores or
    * snoozes a thread; pins or unpins it; links or revokes a thread's context; moves a task; creates, edits, removes or links a
    * watch or cancels its occurrence; or makes a push endpoint active,
-   * revokes it or reports whether it is active; or records a look; or acknowledges a failed reply;
+   * revokes it or reports whether it is active; or lists the active ones or revokes one by id; or records a look; or acknowledges a failed reply;
    * or connects or disconnects a coding agent on this host;
    * or asks, updates or withdraws an outside decision for `credentialId`. `authorized` runs inside its write transaction. Returns the
    * status and body.
@@ -1015,6 +1019,18 @@ export class AssistantHttp {
       };
     if (path === PUSH_STATUS)
       return { status: 200, body: assistant.subscriptionStatus(body) };
+    if (path === PUSH_LIST)
+      return { status: 200, body: assistant.subscriptions(body) };
+    const pushRevoke = PUSH_REVOKE_ID.exec(path);
+    if (pushRevoke)
+      return {
+        status: 200,
+        body: assistant.revokeSubscriptionById(
+          segment(pushRevoke[1]),
+          body,
+          authorized,
+        ),
+      };
     if (path === LOOKS)
       return {
         status: 200,
