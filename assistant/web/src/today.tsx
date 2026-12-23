@@ -1056,9 +1056,12 @@ export function DecisionCard({
         <span className="tool-label">End snooze</span>
       </button>
     );
+  // A settled decision's deadline or snooze no longer applies; only a failed reply still asks.
   const chip = unconfirmed
     ? notConfirmedChip
-    : decisionChip(decision, Date.now(), null);
+    : open || decision.reply?.status === "failed"
+      ? decisionChip(decision, Date.now(), null)
+      : null;
   // Snooze, Dismiss and the source in one bar above the question; a phone's open Today question
   // has them in the ink header instead.
   const toolbar = (
@@ -2389,7 +2392,15 @@ export function Today({
     const now = items.find((i) => i.id === gone.id);
     // An item stays open as it changes, except a decision that leaves the open ones.
     if (now && (gone.kind !== "decision" || now.kind === "decision")) return;
-    if (gone.kind === "reading" || gone.kind === "sent") return;
+    // A reply or answer that left stays where it was, without opening a neighbour.
+    if (gone.kind === "reading" || gone.kind === "sent") {
+      if (addressed === gone.id) {
+        setAnnouncement("That question is no longer in Today.");
+        setAuto("");
+        onSelect(null, true);
+      }
+      return;
+    }
     const peers = (list: Item[]) =>
       list.filter((i) => i.kind === gone.kind).map((i) => i.id);
     const next = focusAfterLeaving(

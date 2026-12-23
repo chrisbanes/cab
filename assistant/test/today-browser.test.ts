@@ -374,6 +374,40 @@ test("an answer leaves Waiting for Sent, opens read-only with its thread link, a
   assert.equal(await row.count(), 1);
 });
 
+test("an open Sent answer shows no deadline chip, and its address clears when it leaves Sent", async (t, browser) => {
+  let now = Date.now();
+  const f = await createFixture(t, { agent: { runtime: "claude" } }, () => now);
+  const web = await f.startWeb();
+  const page = await browser.newPage({
+    viewport: { width: 1366, height: 900 },
+  });
+  t.after(() => page.close());
+  page.setDefaultTimeout(5000);
+  await signIn(page, web, "/today");
+  const {
+    ids: [id],
+  } = await askedIn(f, "Fix the boiler", [
+    {
+      question: "Which engineer should come?",
+      deadline: new Date(now + 2 * 3_600_000).toISOString(),
+    },
+  ]);
+  assert.ok(id);
+  await answerElsewhere(f, id, "The first one");
+  await page.goto(`${web.origin}/today/${id}`);
+  const pane = page.locator(".decision-sent");
+  await pane.locator(`#decision-${id}`).waitFor();
+  assert.equal(await pane.locator(".decision-chip").count(), 0);
+
+  // Past 24 hours it leaves Sent: the next read says so and clears the address.
+  now += 24 * 3_600_000;
+  await page
+    .getByText("That question is no longer in Today.")
+    .waitFor({ timeout: 10_000 });
+  assert.equal(new URL(page.url()).pathname, "/today");
+  assert.equal(await pane.count(), 0);
+});
+
 test("an answer whose outcome is unknown is only ever retried as that answer, even once its question is withheld", async (t, browser) => {
   const { f, page } = await signedInPage(t, browser);
   const [, train] = await askedThree(f, page);
