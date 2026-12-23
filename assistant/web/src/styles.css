@@ -346,6 +346,66 @@ select {
   }
 }
 
+/* A phone's open Today question: Back, Snooze and "⋯" take the header's place of the sign and
+   the Menu button; the list's header keeps navigation. */
+.shell-question {
+  display: none;
+}
+
+@media (max-width: 719px) {
+  .shell-nav:has(+ .page .today[data-open]),
+  .shell-nav:has(~ .page .today[data-open]) {
+    padding-inline-start: var(--space-8);
+  }
+
+  .shell:has(.today[data-open]) .shell-question {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: var(--space-4);
+    min-width: 0;
+  }
+
+  .shell:has(.today[data-open]) :is(.shell-sign, .shell-menu-button) {
+    display: none;
+  }
+
+  .shell-question > .today-back {
+    order: -1;
+    margin-inline-end: auto;
+    padding-inline: 6px 12px;
+    color: var(--fg);
+    font-size: 17px;
+  }
+
+  .shell-question .question-tools {
+    display: flex;
+    align-items: center;
+    gap: var(--space-4);
+  }
+
+  .shell-question .tool {
+    min-width: 44px;
+    min-height: 44px;
+    justify-content: center;
+    color: var(--fg);
+  }
+
+  .shell-question .tool-label {
+    display: none;
+  }
+
+  .shell-question .tool:hover,
+  .shell-question .action-menu[open] > .tool {
+    background: #2b3140;
+  }
+
+  /* The sheet keeps the page's own colours, not the ink header's. */
+  .shell-question .menu-panel {
+    color-scheme: inherit;
+  }
+}
+
 @media (max-width: 720px) {
   .page {
     padding-bottom: max(var(--space-20), env(safe-area-inset-bottom));

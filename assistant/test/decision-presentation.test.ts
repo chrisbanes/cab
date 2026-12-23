@@ -15,7 +15,6 @@ import {
   earlierNote,
   lineageNote,
   moreEvidenceLabel,
-  outsideNote,
   preparationNote,
   recommendedAnswer,
   recordedAnswer,
@@ -371,21 +370,6 @@ test("snoozing offers an hour from now or 9:00 tomorrow", () => {
   );
 });
 
-test("a decision asked from outside cab names the credential it was asked with", () => {
-  assert.equal(
-    outsideNote(
-      decision({
-        outside: {
-          credentialId: "00000000-0000-4000-8000-000000000004",
-          name: "Build bot",
-        },
-      }),
-    ),
-    "Asked from outside cab by Build bot",
-  );
-  assert.equal(outsideNote(decision({})), null);
-});
-
 test("a decision's reply says where delivery to its source stands, with why it failed", () => {
   const t3 = { app: "t3" as const, links: { app: null, web: null } };
   const reply = (
@@ -456,7 +440,7 @@ test("a source opens by its app link off iOS and its web address on iOS, or says
     );
 });
 
-test("a card's frame names its asker, links to the source it opens, or says no link reaches it", () => {
+test("a card's frame names its asker, with initials, a steady hue and when it was asked", () => {
   // Local times, as the frame shows them.
   const now = new Date(2026, 11, 15, 10, 0).getTime();
   const createdAt = new Date(2026, 11, 15, 9, 5).getTime();
@@ -464,46 +448,20 @@ test("a card's frame names its asker, links to the source it opens, or says no l
     outside: { credentialId: "c", name: "release-bot" },
     createdAt,
   };
-  const linked = cardFrame(
-    {
-      ...outside,
-      source: {
-        app: "github",
-        links: { app: null, web: "https://github.com/o/r/pull/1" },
-      },
-    },
-    false,
-    now,
-    "en-GB",
-  );
-  assert.deepEqual(linked, {
+  const frame = cardFrame(outside, now, "en-GB");
+  assert.deepEqual(frame, {
     name: "release-bot",
     initials: "RB",
-    hue: linked.hue,
-    link: {
-      href: "https://github.com/o/r/pull/1",
-      newTab: true,
-    },
-    note: null,
+    hue: frame.hue,
     asked: "09:05",
   });
-  assert.ok(Number.isInteger(linked.hue) && linked.hue >= 0 && linked.hue < 9);
+  assert.ok(Number.isInteger(frame.hue) && frame.hue >= 0 && frame.hue < 9);
   // The same name always takes the same hue.
-  assert.equal(cardFrame(outside, false, now).hue, linked.hue);
-  for (const source of [
-    undefined,
-    { app: "t3", links: { app: null, web: null } } as const,
-  ]) {
-    const plain = cardFrame({ ...outside, source }, false, now, "en-GB");
-    assert.equal(plain.link, null);
-    assert.equal(plain.note, "no link here");
-  }
-  assert.deepEqual(cardFrame({ createdAt }, false, now, "en-GB"), {
+  assert.equal(cardFrame(outside, now).hue, frame.hue);
+  assert.deepEqual(cardFrame({ createdAt }, now, "en-GB"), {
     name: "cab",
     initials: "CA",
-    hue: cardFrame({ createdAt }, true, now).hue,
-    link: null,
-    note: null,
+    hue: cardFrame({ createdAt }, now).hue,
     asked: "09:05",
   });
 });
@@ -513,7 +471,7 @@ test("an updated decision's frame says so with the update's time, and a cancelle
   const createdAt = new Date(2026, 11, 14, 9, 5).getTime();
   const updatedAt = new Date(2026, 11, 15, 9, 40).getTime();
   assert.equal(
-    cardFrame({ createdAt, updatedAt }, false, now, "en-GB").asked,
+    cardFrame({ createdAt, updatedAt }, now, "en-GB").asked,
     "Updated 09:40",
   );
   assert.equal(
@@ -823,7 +781,6 @@ test("a Notice's card says what it is: its context, when it expires, who posted 
     tone: "idle",
     words: "Expires 18:00",
   });
-  assert.equal(outsideNote(notice), "Posted from outside cab by Backup bot");
   assert.equal(
     settledAnnouncement({ ...notice, status: "dismissed" }),
     "Dismissed “Nightly backup finished”.",

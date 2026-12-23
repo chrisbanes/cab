@@ -211,11 +211,12 @@ export class AssistantClient {
     decisionId: string,
     input: AssistantSnooze,
     csrfToken: string,
+    sending?: Sending,
   ) {
     return this.request(
       assistantDecisionResponseSchema,
       `${assistantApiPrefix}/decisions/${encodeURIComponent(decisionId)}/snooze`,
-      post(input, csrfToken),
+      post(input, csrfToken, sending),
     );
   }
 
@@ -325,11 +326,12 @@ export class AssistantClient {
     decisionId: string,
     input: AssistantDecisionAnswer,
     csrfToken: string,
+    sending?: Sending,
   ) {
     return this.request(
       assistantDecisionResponseSchema,
       `${assistantApiPrefix}/decisions/${encodeURIComponent(decisionId)}/answer`,
-      post(input, csrfToken),
+      post(input, csrfToken, sending),
     );
   }
 
@@ -337,11 +339,12 @@ export class AssistantClient {
     decisionId: string,
     input: AssistantDecisionDismiss,
     csrfToken: string,
+    sending?: Sending,
   ) {
     return this.request(
       assistantDecisionResponseSchema,
       `${assistantApiPrefix}/decisions/${encodeURIComponent(decisionId)}/dismiss`,
-      post(input, csrfToken),
+      post(input, csrfToken, sending),
     );
   }
 
@@ -577,6 +580,11 @@ export class AssistantClient {
       });
     } catch (error) {
       if (error instanceof Error && error.name === "AbortError") throw error;
+      // shortcut: browsers cap the bodies of keepalive requests in flight (64 KiB in all) and
+      // refuse one past it; it is sent again as an ordinary request, under the same command id,
+      // which a closing page may not finish. Upgrade if answers grow near that cap.
+      if (init.keepalive)
+        return this.request(schema, path, { ...init, keepalive: false });
       throw new ClientError(unknown, 503);
     }
     if (response.status === 401) {
@@ -603,9 +611,19 @@ export class AssistantClient {
   }
 }
 
-function post(input: unknown, csrfToken: string): RequestInit {
+/** `keepalive`: the request outlives the page, as when it is sent while the page is hidden or closing. */
+export interface Sending {
+  keepalive?: boolean;
+}
+
+function post(
+  input: unknown,
+  csrfToken: string,
+  sending: Sending = {},
+): RequestInit {
   return {
     method: "POST",
+    ...(sending.keepalive ? { keepalive: true } : {}),
     headers: {
       "content-type": "application/json",
       "x-csrf-token": csrfToken,

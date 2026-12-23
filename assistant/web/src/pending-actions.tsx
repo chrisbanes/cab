@@ -1,0 +1,562 @@
+import {
+  createContext,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+} from "react";
+import { z } from "zod";
+import type {
+  AssistantDecision,
+  AssistantTodayResponse,
+} from "../../server/contracts.js";
+import { questionAnswersSchema } from "../../server/questions.js";
+import { ClientError } from "./api.js";
+import type { AssistantClient } from "./assistant-api.js";
+import { randomUUID } from "./browser-crypto.js";
+import { Button } from "./components.js";
+import { undoCancelledNote } from "./decision-presentation.js";
+import { store } from "./safe-storage.js";
+import { Alert } from "./ui/alert.js";
+
+/** How long an answer, dismissal or snooze waits for Undo before it is sent. */
+export const undoMs = 5000;
+// A second tap this soon after an action starts is ignored, so a double tap can't act on the next question.
+const doubleTapMs = 500;
+// How long a sent action stays hidden waiting for Today's refresh, so its question never flashes back.
+const settleMs = 5000;
+
+// An answer typed or chosen but not sent, kept in this tab per decision until it is settled.
+export const draftKey = (decisionId: string) =>
+  `cab.assistant.decision-draft.v1:${decisionId}`;
+
+// One key per action, so a reload or reopened tab finds every action not yet confirmed.
+const actionPrefix = "cab.assistant.pending-action.v1:";
+
+export const refusalCopy: Record<string, string> = {
+  conflict:
+    "This decision changed or was already settled. Showing the latest; choose again to send a new answer.",
+  "invalid-input": "Answer every required question.",
+  forbidden: "cab can't show this question safely, so it can't be answered.",
+};
+
+const noticeConflictCopy =
+  "This Notice changed or was already settled. Showing the latest.";
+
+/** What an action sends, recorded before its window starts and resent unchanged by every replay. */
+const actionSchema = z.object({
+  commandId: z.string(),
+  decisionId: z.string(),
+  /** Its thread, which a conflict rereads to see whether it was settled elsewhere. */
+  threadId: z.string(),
+  kind: z.enum(["answer", "dismiss", "snooze"]),
+  /** The decision's revision when the action started: an answer or dismissal's expected revision. */
+  revision: z.number(),
+  /** The decision is a Notice, which a conflict names. */
+  notice: z.boolean(),
+  answers: questionAnswersSchema.optional(),
+  until: z.number().optional(),
+  /** What the Undo bar says: "Answering “Hold off”". */
+  label: z.string(),
+  startedAt: z.number(),
+});
+type ActionRecord = z.infer<typeof actionSchema>;
+
+/**
+ * An action and where it stands: `window` while Undo can take it back, `sending`, `done` while
+ * Today's refresh catches up, or `unconfirmed` when its outcome is unknown, awaiting Retry or
+ * Discard.
+ */
+export interface PendingAction extends ActionRecord {
+  phase: "window" | "sending" | "done" | "unconfirmed";
+  /** Sent again by Retry, which keeps its question in view until it is confirmed. */
+  retried?: boolean;
+}
+
+export type PendingStart = Omit<ActionRecord, "commandId" | "startedAt">;
+
+/** A line a decision's question shows about its last action: refused, or cancelled by an update. */
+export interface PendingNote {
+  text: string;
+  variant: "default" | "destructive";
+}
+
+/** How a sent action ended: the decision the service returned, or the code it was refused with. */
+export interface PendingOutcome {
+  action: PendingAction;
+  decision: AssistantDecision | null;
+  refused: string | null;
+}
+
+interface Listener {
+  /** Undo took back the latest action on this decision. */
+  reopened?: (decisionId: string) => void;
+  settled?: (outcome: PendingOutcome) => void;
+}
+
+interface PendingActions {
+  /**
+   * Starts an action's window, recording it first. False when ignored: a second tap within half
+   * a second, or the decision already has an action. `defer` runs the re-render that shows it,
+   * such as inside a view transition.
+   */
+  start: (start: PendingStart, defer?: (commit: () => void) => void) => boolean;
+  of: (decisionId: string) => PendingAction | undefined;
+  /**
+   * Decisions Today lists and counts as gone: an action's window runs, or it is being sent, unless
+   * by Retry, or Today's refresh is catching up with it.
+   */
+  hidden: ReadonlySet<string>;
+  note: (decisionId: string) => PendingNote | undefined;
+  clearNote: (decisionId: string) => void;
+  /** Resends an unconfirmed action as it was, under its own command id. */
+  retry: (decisionId: string) => void;
+  /** Lets an unconfirmed action go, sending nothing more. */
+  discard: (decisionId: string) => void;
+  /** Takes back the latest action whose window runs; false when none does. */
+  undo: () => boolean;
+  /** The decision was updated or settled during its window: nothing is sent, and it says why. */
+  cancel: (decision: Pick<AssistantDecision, "id" | "status" | "kind">) => void;
+  /** Sends every action now and waits for each outcome; resolves to how many stay unconfirmed. */
+  flush: () => Promise<number>;
+  subscribe: (listener: Listener) => () => void;
+}
+
+const Pending = createContext<PendingActions | null>(null);
+
+export function usePendingActions(): PendingActions {
+  const pending = useContext(Pending);
+  if (!pending)
+    throw new Error("Pending actions need a PendingActionsProvider.");
+  return pending;
+}
+
+/** Every action a reload or reopened tab finds stored, oldest first; a malformed one is skipped. */
+function storedActions(): ActionRecord[] {
+  let keys: string[];
+  try {
+    keys = Object.keys(sessionStorage).filter((key) =>
+      key.startsWith(actionPrefix),
+    );
+  } catch {
+    return [];
+  }
+  return keys
+    .flatMap((key) => {
+      try {
+        const action = actionSchema.parse(
+          JSON.parse(sessionStorage.getItem(key) ?? ""),
+        );
+        return key === actionPrefix + action.commandId ? [action] : [];
+      } catch {
+        return [];
+      }
+    })
+    .sort((a, b) => a.startedAt - b.startedAt);
+}
+
+const editable =
+  "input:not([type=radio]):not([type=checkbox]), textarea, select, [contenteditable], dialog, [role=dialog]";
+
+/**
+ * Answers, dismissals and snoozes started anywhere in the app (design/DESIGN.md "Today"). Each
+ * is recorded in this tab's storage, then waits five seconds for Undo while the operator carries
+ * on, on any page; Undo and Escape take back the latest first. No action is lost by leaving: a
+ * hidden or closing page sends every waiting action at once with `keepalive`, a reload replays
+ * each stored one under its own command id, and sign-out waits for `flush`. An unknown outcome
+ * keeps the action for Retry or Discard; a refusal or an update during the window brings the
+ * question back with a line saying why.
+ */
+export function PendingActionsProvider({
+  client,
+  scope,
+  today,
+  refresh,
+  children,
+}: {
+  client: AssistantClient;
+  /** The signed-in session's CSRF token; null while signed out. */
+  scope: string | null;
+  /** Today's latest read, whose revisions end a window on a decision updated meanwhile. */
+  today: AssistantTodayResponse | null;
+  refresh: () => Promise<void>;
+  children: ReactNode;
+}) {
+  const [version, bump] = useReducer((n: number) => n + 1, 0);
+  const [notes, setNotes] = useState<ReadonlyMap<string, PendingNote>>(
+    () => new Map(),
+  );
+  // What the Undo bar last said once no window runs, such as "Undone.", for assistive technology.
+  const [said, setSaid] = useState("");
+  const latest = useRef({ client, scope, refresh });
+  latest.current = { client, scope, refresh };
+  const api = useMemo(() => {
+    // By command id, in the order they started.
+    const actions = new Map<string, PendingAction>();
+    const timers = new Map<string, ReturnType<typeof setTimeout>>();
+    const inFlight = new Map<string, Promise<void>>();
+    const listeners = new Set<Listener>();
+    let lastStart = -Infinity;
+    const ofDecision = (decisionId: string) =>
+      [...actions.values()].find((a) => a.decisionId === decisionId);
+    const setNote = (decisionId: string, note: PendingNote | null) =>
+      setNotes((prior) => {
+        if (!note && !prior.has(decisionId)) return prior;
+        const next = new Map(prior);
+        if (note) next.set(decisionId, note);
+        else next.delete(decisionId);
+        return next;
+      });
+    const put = (action: PendingAction) =>
+      actions.set(action.commandId, action);
+    const remove = (commandId: string) => {
+      clearTimeout(timers.get(commandId));
+      timers.delete(commandId);
+      actions.delete(commandId);
+      store(() => sessionStorage, actionPrefix + commandId, null);
+    };
+    const refusal = (action: PendingAction, code: string) =>
+      action.kind === "snooze"
+        ? code === "conflict"
+          ? "Couldn't snooze. It changed meanwhile; showing the latest."
+          : "Couldn't snooze. Try again."
+        : code === "conflict" && action.notice
+          ? noticeConflictCopy
+          : (refusalCopy[code] ?? "Not recorded. Try again.");
+    const deliver = async (action: PendingAction, keepalive: boolean) => {
+      const { client, scope } = latest.current;
+      const { commandId, decisionId, revision } = action;
+      try {
+        if (!scope) throw new ClientError("unauthenticated", 401);
+        const { decision } =
+          action.kind === "answer"
+            ? await client.answerDecision(
+                decisionId,
+                {
+                  commandId,
+                  expectedRevision: revision,
+                  answers: action.answers ?? {},
+                },
+                scope,
+                { keepalive },
+              )
+            : action.kind === "dismiss"
+              ? await client.dismissDecision(
+                  decisionId,
+                  { commandId, expectedRevision: revision },
+                  scope,
+                  { keepalive },
+                )
+              : await client.snoozeDecision(
+                  decisionId,
+                  { commandId, until: action.until ?? null },
+                  scope,
+                  { keepalive },
+                );
+        put({ ...action, phase: "done" });
+        bump();
+        if (action.kind !== "snooze")
+          store(() => sessionStorage, draftKey(decisionId), null);
+        for (const l of listeners)
+          l.settled?.({ action, decision, refused: null });
+        // Hidden until Today's refresh lands, but never past a poll: a hung refresh must let go.
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        await Promise.race([
+          latest.current.refresh(),
+          new Promise((resolve) => (timer = setTimeout(resolve, settleMs))),
+        ]);
+        clearTimeout(timer);
+        remove(commandId);
+        bump();
+      } catch (error) {
+        const code =
+          error instanceof ClientError ? error.code : "command-outcome-unknown";
+        // Not known to be refused: kept, stored, for Retry under the same command id or Discard.
+        if (code === "command-outcome-unknown" || code === "unauthenticated") {
+          put({ ...action, phase: "unconfirmed" });
+          bump();
+          return;
+        }
+        remove(commandId);
+        bump();
+        setNote(decisionId, {
+          text: refusal(action, code),
+          variant: "destructive",
+        });
+        for (const l of listeners)
+          l.settled?.({ action, decision: null, refused: code });
+        void latest.current.refresh();
+      }
+    };
+    /** Sends a stored action once; a send already in flight for it is joined, never repeated. */
+    const send = (commandId: string, keepalive = false): Promise<void> => {
+      const running = inFlight.get(commandId);
+      if (running) return running;
+      const action = actions.get(commandId);
+      if (!action) return Promise.resolve();
+      clearTimeout(timers.get(commandId));
+      timers.delete(commandId);
+      put({ ...action, phase: "sending" });
+      bump();
+      const sending = deliver(action, keepalive).finally(() =>
+        inFlight.delete(commandId),
+      );
+      inFlight.set(commandId, sending);
+      return sending;
+    };
+    const waiting = () =>
+      [...actions.values()].filter((a) => a.phase === "window");
+    const cancel = (
+      decision: Pick<AssistantDecision, "id" | "status" | "kind">,
+    ) => {
+      const action = ofDecision(decision.id);
+      if (action?.phase !== "window") return;
+      remove(action.commandId);
+      bump();
+      setNote(decision.id, {
+        text: undoCancelledNote(decision),
+        variant: "default",
+      });
+    };
+    return {
+      actions,
+      ofDecision,
+      waiting,
+      send,
+      cancel,
+      setNote,
+      start: (
+        start: PendingStart,
+        defer: (commit: () => void) => void = (commit) => commit(),
+      ) => {
+        const now = performance.now();
+        if (now - lastStart < doubleTapMs || ofDecision(start.decisionId))
+          return false;
+        lastStart = now;
+        const action: PendingAction = {
+          ...start,
+          commandId: randomUUID(),
+          startedAt: Date.now(),
+          phase: "window",
+        };
+        const { phase: _, ...record } = action;
+        // Recorded before the window starts, so a reload finds it whatever happens next.
+        store(
+          () => sessionStorage,
+          actionPrefix + action.commandId,
+          JSON.stringify(record),
+        );
+        put(action);
+        timers.set(
+          action.commandId,
+          setTimeout(() => void send(action.commandId), undoMs),
+        );
+        defer(() => {
+          setNote(start.decisionId, null);
+          setSaid("");
+          bump();
+        });
+        return true;
+      },
+      undo: () => {
+        const last = waiting().at(-1);
+        if (!last) return false;
+        remove(last.commandId);
+        lastStart = -Infinity;
+        setSaid("Undone.");
+        bump();
+        for (const l of listeners) l.reopened?.(last.decisionId);
+        return true;
+      },
+      retry: (decisionId: string) => {
+        const action = ofDecision(decisionId);
+        if (action?.phase !== "unconfirmed") return;
+        put({ ...action, retried: true });
+        void send(action.commandId);
+      },
+      discard: (decisionId: string) => {
+        const action = ofDecision(decisionId);
+        if (action?.phase !== "unconfirmed") return;
+        remove(action.commandId);
+        bump();
+      },
+      flush: async () => {
+        for (const action of waiting()) void send(action.commandId);
+        while (inFlight.size) await Promise.allSettled(inFlight.values());
+        return [...actions.values()].filter((a) => a.phase === "unconfirmed")
+          .length;
+      },
+      replay: () => {
+        for (const record of storedActions()) {
+          if (actions.has(record.commandId)) continue;
+          put({ ...record, phase: "sending" });
+          void send(record.commandId);
+        }
+      },
+      subscribe: (listener: Listener) => {
+        listeners.add(listener);
+        return () => void listeners.delete(listener);
+      },
+    };
+  }, []);
+
+  // A reload or reopened tab replays every stored action once signed in; a replay that the
+  // service already recorded returns that record, so nothing records twice.
+  const replayed = useRef(false);
+  useEffect(() => {
+    if (!scope || replayed.current) return;
+    replayed.current = true;
+    api.replay();
+  }, [scope, api]);
+
+  // Timers don't run in a hidden or frozen page: leaving sends every waiting action at once.
+  useEffect(() => {
+    const leave = () => {
+      for (const action of api.waiting()) void api.send(action.commandId, true);
+    };
+    const hidden = () => {
+      if (document.visibilityState === "hidden") leave();
+    };
+    document.addEventListener("visibilitychange", hidden);
+    window.addEventListener("pagehide", leave);
+    return () => {
+      document.removeEventListener("visibilitychange", hidden);
+      window.removeEventListener("pagehide", leave);
+    };
+  }, [api]);
+
+  // An update to a decision during its window sends nothing; the question comes back saying why.
+  useEffect(() => {
+    if (!today) return;
+    const listed = new Map(
+      [...today.decisions, ...today.snoozed.map((s) => s.decision)].map((d) => [
+        d.id,
+        d,
+      ]),
+    );
+    for (const action of api.waiting()) {
+      const decision = listed.get(action.decisionId);
+      if (decision && decision.revision !== action.revision)
+        api.cancel(decision);
+    }
+  }, [today, api]);
+
+  // Escape undoes once nothing nearer handled it: an open menu, then a text field, come first.
+  useEffect(() => {
+    const pressed = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if ((event.target as Element | null)?.closest?.(editable)) return;
+      if (api.undo()) event.preventDefault();
+    };
+    document.addEventListener("keydown", pressed);
+    return () => document.removeEventListener("keydown", pressed);
+  }, [api]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `version` marks each change to the actions.
+  const value = useMemo<PendingActions>(() => {
+    const hidden = new Set<string>();
+    for (const action of api.actions.values())
+      if (
+        action.phase === "window" ||
+        action.phase === "done" ||
+        (action.phase === "sending" && !action.retried)
+      )
+        hidden.add(action.decisionId);
+    return {
+      start: api.start,
+      of: api.ofDecision,
+      hidden,
+      note: (decisionId) => notes.get(decisionId),
+      clearNote: (decisionId) => api.setNote(decisionId, null),
+      retry: api.retry,
+      discard: api.discard,
+      undo: api.undo,
+      cancel: api.cancel,
+      flush: api.flush,
+      subscribe: api.subscribe,
+    };
+  }, [api, notes, version]);
+  const shown = scope ? api.waiting().at(-1) : undefined;
+  return (
+    <Pending value={value}>
+      {children}
+      <UndoBar action={shown ?? null} said={said} onUndo={api.undo} />
+    </Pending>
+  );
+}
+
+/**
+ * The latest action's bar: what it does, Undo and a line that runs down its time left. Its polite
+ * live region is always rendered, so the action and an Undo are announced; with no window
+ * running it is hidden from sight.
+ */
+function UndoBar({
+  action,
+  said,
+  onUndo,
+}: {
+  action: PendingAction | null;
+  said: string;
+  onUndo: () => void;
+}) {
+  return (
+    <div className="undo-bar" data-shown={action ? "" : undefined}>
+      <p role="status" className="undo-bar-text body">
+        {action ? action.label : said}
+      </p>
+      {action && (
+        <>
+          <Button type="button" variant="secondary" onClick={onUndo}>
+            Undo
+          </Button>
+          <span
+            key={action.commandId}
+            className="undo-bar-time"
+            aria-hidden="true"
+            style={{
+              animationDuration: `${undoMs}ms`,
+              animationDelay: `${action.startedAt - Date.now()}ms`,
+            }}
+          />
+        </>
+      )}
+    </div>
+  );
+}
+
+/**
+ * A decision's unconfirmed action, if any: what it was, Retry, which resends exactly it under the
+ * same command id and never records it twice, and Discard.
+ */
+export function UnconfirmedNotice({ decisionId }: { decisionId: string }) {
+  const pending = usePendingActions();
+  const action = pending.of(decisionId);
+  if (action?.phase !== "unconfirmed") return null;
+  return (
+    <Alert variant="warning" role="alert">
+      {action.label}: we couldn't confirm this was recorded. Retry sends the
+      same request and never records it twice.
+      <span className="command-retry">
+        <Button type="button" onClick={() => pending.retry(decisionId)}>
+          {retryLabels[action.kind]}
+        </Button>
+        <Button
+          type="button"
+          variant="secondary"
+          onClick={() => pending.discard(decisionId)}
+        >
+          Discard
+        </Button>
+      </span>
+    </Alert>
+  );
+}
+
+const retryLabels = {
+  answer: "Retry answer",
+  dismiss: "Retry dismiss",
+  snooze: "Retry",
+} as const;

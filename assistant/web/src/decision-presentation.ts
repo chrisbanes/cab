@@ -178,15 +178,6 @@ export function recordedAnswer(decision: AssistantDecision): string {
     : statusLabel(decision);
 }
 
-/** Who asked a decision or posted a Notice from outside cab, by its credential; null for cab's own. */
-export function outsideNote(
-  decision: Pick<AssistantDecision, "outside" | "kind">,
-): string | null {
-  return decision.outside
-    ? `${decision.kind === "notice" ? "Posted" : "Asked"} from outside cab by ${decision.outside.name}`
-    : null;
-}
-
 /**
  * Where a decision's reply to its outside asker stands, as its card says it; null when none is owed.
  */
@@ -240,28 +231,20 @@ export function sourceLink(
 
 /**
  * The frame row of a Today card: who asked (the credential, or cab for its own), the avatar's
- * initials and hue (0 to 8, from the name), the link to the source, or
- * "no link here" when an outside decision has nothing to open on this device, and when it was
- * asked, or "Updated" and when its asker last updated it, as `closureNote` words times.
+ * initials and hue (0 to 8, from the name), and when it was asked, or "Updated" and when its
+ * asker last updated it, as `closureNote` words times. The source is the toolbar's.
  */
 export function cardFrame(
-  decision: Pick<
-    AssistantDecision,
-    "outside" | "source" | "createdAt" | "updatedAt"
-  >,
-  ios: boolean,
+  decision: Pick<AssistantDecision, "outside" | "createdAt" | "updatedAt">,
   now: number,
   locales?: Intl.LocalesArgument,
 ): {
   name: string;
   initials: string;
   hue: number;
-  link: { href: string; newTab: boolean } | null;
-  note: string | null;
   asked: string;
 } {
   const name = decision.outside?.name ?? "cab";
-  const source = sourceLink(decision, ios);
   const words = name.match(/[\p{L}\p{N}]+/gu) ?? [name];
   const initials = (
     words.length > 1
@@ -272,8 +255,6 @@ export function cardFrame(
     name,
     initials,
     hue: [...name].reduce((sum, c) => sum + c.codePointAt(0)!, 0) % 9,
-    link: source?.href ? { href: source.href, newTab: source.newTab } : null,
-    note: decision.outside && !source?.href ? "no link here" : null,
     asked:
       decision.updatedAt === undefined
         ? shortDate(decision.createdAt, now, locales)

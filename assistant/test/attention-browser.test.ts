@@ -144,10 +144,16 @@ test("a decision is snoozed and woken in Today, and its thread's snooze hides it
   const { threadId } = await askedOnce(f);
   await page.reload();
   await decisions(page).first().waitFor();
-  await page.locator('summary[aria-label="Snooze decision"]').click();
-  await page.getByRole("button", { name: "For 1 hour" }).click();
-  // Sent once its 5-second Undo window ends.
-  await until(async () => (await decisions(page).count()) === 0, 10_000);
+  await decisions(page)
+    .first()
+    .locator('summary[aria-label="Snooze decision"]')
+    .click();
+  await page.getByRole("menuitem", { name: "For 1 hour" }).click();
+  // It leaves the list at once, and is sent once its 5-second Undo window ends.
+  await until(async () => (await decisions(page).count()) === 0);
+  await page
+    .getByRole("region", { name: "Snoozed" })
+    .waitFor({ timeout: 10_000 });
   const asleep = await snoozed(page);
   await asleep.getByText(/^Snoozed · until /).waitFor();
   await asleep.getByRole("button", { name: "End snooze" }).click();
@@ -160,7 +166,7 @@ test("a decision is snoozed and woken in Today, and its thread's snooze hides it
     .click();
   const controls = page.getByRole("region", { name: "Thread attention" });
   await controls.locator('summary[aria-label="Snooze thread"]').click();
-  await controls.getByRole("button", { name: "Until tomorrow" }).click();
+  await controls.getByRole("menuitem", { name: "Until tomorrow" }).click();
   await controls
     .getByRole("status")
     .getByText(/^Snoozed until /)
@@ -452,15 +458,14 @@ test("an unconfirmed snooze keeps Retry when a poll moves its decision to Snooze
   const { decisionId } = await askedOnce(f);
   await page.reload();
   const bodies = await intercept(page, /\/decisions\/[^/]+\/snooze$/, ["lose"]);
-  await page.locator('summary[aria-label="Snooze decision"]').click();
-  await page.getByRole("button", { name: "For 1 hour" }).click();
-  // Sent once its Undo window ends. The snooze was recorded, so the next poll moves the
-  // decision, and why is announced.
-  await until(() => bodies.length === 1, 10_000);
   await page
-    .getByRole("status")
-    .getByText("Decision snoozed. No decisions left.")
-    .waitFor({ timeout: 10_000 });
+    .locator(`#decision-${decisionId}`)
+    .locator('summary[aria-label="Snooze decision"]')
+    .click();
+  await page.getByRole("menuitem", { name: "For 1 hour" }).click();
+  // Sent once its Undo window ends. The snooze was recorded, so the next poll moves the
+  // decision to Snoozed.
+  await until(() => bodies.length === 1, 10_000);
   const row = await snoozed(page);
   await row.getByText(/couldn't confirm/).waitFor();
   await row.getByRole("button", { name: "Retry" }).click();
@@ -491,7 +496,7 @@ test("End snooze leaves a completed thread's open page once its snooze expires",
   await signIn(page, web, `/threads/${response.thread.id}`);
   const controls = page.getByRole("region", { name: "Thread attention" });
   await controls.locator('summary[aria-label="Snooze thread"]').click();
-  await controls.getByRole("button", { name: "For 1 hour" }).click();
+  await controls.getByRole("menuitem", { name: "For 1 hour" }).click();
   const end = controls.getByRole("button", { name: "End snooze" });
   await end.waitFor();
   now += 2 * 60 * 60 * 1000;
@@ -499,7 +504,7 @@ test("End snooze leaves a completed thread's open page once its snooze expires",
   await controls.locator('summary[aria-label="Snooze thread"]').waitFor();
 });
 
-test("while a decision's snooze is in flight it can't be answered or dismissed, and its draft is kept", async (t, browser) => {
+test("while a decision's snooze is sent it is out of Today's list, so it can't be answered or dismissed", async (t, browser) => {
   const { f, page } = await signedInPage(t, browser);
   const { decisionId } = await askedOnce(f);
   await page.reload();
@@ -521,20 +526,10 @@ test("while a decision's snooze is in flight it can't be answered or dismissed, 
     await route.continue();
   });
   await card.locator('summary[aria-label="Snooze decision"]').click();
-  await card.getByRole("button", { name: "For 1 hour" }).click();
+  await card.getByRole("menuitem", { name: "For 1 hour" }).click();
   await until(() => held, 10_000);
-  assert.equal(
-    await card.getByRole("button", { name: "Answer" }).isDisabled(),
-    true,
-  );
-  assert.equal(
-    await card.getByRole("button", { name: "Dismiss" }).isDisabled(),
-    true,
-  );
-  await card
-    .locator("form")
-    .evaluate((form: HTMLFormElement) => form.requestSubmit());
-  assert.equal(await card.getByRole("textbox").inputValue(), "The 9:15");
+  assert.equal(await page.locator(`#today-row-${decisionId}`).count(), 0);
+  assert.equal(await card.count(), 0);
   release();
   await snoozed(page);
   assert.deepEqual(answers, []);
@@ -549,28 +544,39 @@ test("a browser with alerts on keeps Turn off, and only that, once attention.vap
   await a.page.getByText("Alerts on").waitFor();
   await a.f.configure({ agent: { runtime: "claude" } });
   await a.page.reload();
-  await a.page.getByText(unconfiguredNotice).waitFor();
+  // Settings says why; the shell leaves the setup to it.
+  await a.page.getByRole("link", { name: "Settings" }).click();
+  const settings = a.page.getByRole("region", { name: "Notifications" });
+  await settings.getByText(unconfiguredNotice).waitFor();
+  assert.equal(await a.page.getByText(unconfiguredNotice).count(), 1);
   assert.equal(
     await a.page.getByRole("button", { name: "Turn on alerts" }).count(),
     0,
   );
-  await a.page.getByRole("button", { name: "Turn off alerts" }).click();
+  await settings.getByRole("button", { name: "Turn off alerts" }).click();
   await until(() => active(a.rows()) === 0);
   await until(
     async () =>
       (await a.page.getByRole("button", { name: /alerts/ }).count()) === 0,
   );
-  await a.page.getByText(unconfiguredNotice).waitFor();
+  await settings.getByText(unconfiguredNotice).waitFor();
   assert.equal(await a.subscribed(), null);
 });
 
-test("Turn on pressed after attention.vapidSubject is removed shows why, not a failure, and stops offering it", async (t, browser) => {
+test("Turn on pressed after attention.vapidSubject is removed stops offering it, not a failure, and Settings shows why", async (t, browser) => {
   const a = await alertsPage(t, browser);
   await a.page.getByText("Alerts off").waitFor();
   await a.f.configure({ agent: { runtime: "claude" } });
   await a.page.getByRole("button", { name: "Turn on alerts" }).click();
-  await a.page.getByText(unconfiguredNotice).waitFor();
-  assert.equal(await a.page.getByRole("button", { name: /alerts/ }).count(), 0);
+  await until(
+    async () =>
+      (await a.page.getByRole("button", { name: /alerts/ }).count()) === 0,
+  );
   assert.equal(await a.page.getByText(/^Couldn't turn alerts on/).count(), 0);
   assert.deepEqual(a.rows(), []);
+  await a.page.getByRole("link", { name: "Settings" }).click();
+  await a.page
+    .getByRole("region", { name: "Notifications" })
+    .getByText(unconfiguredNotice)
+    .waitFor();
 });

@@ -141,10 +141,6 @@
   padding: 0;
 }
 
-.decision-cleared:empty {
-  display: none;
-}
-
 .decision,
 .reading-item {
   display: grid;
@@ -171,11 +167,6 @@
   overflow-wrap: anywhere;
 }
 
-.decision-earlier a {
-  color: var(--fg-3);
-  text-decoration: none;
-}
-
 /* The day alone is underlined. */
 .decision-earlier-day {
   text-decoration: underline;
@@ -188,15 +179,6 @@
 
 .decision-earlier a:hover {
   color: var(--fg);
-}
-
-/* 44px to touch, taking the gaps above and below it. */
-@media (pointer: coarse) {
-  .decision-earlier a {
-    display: block;
-    margin-block: calc(-1 * var(--space-8));
-    padding-block: 15px;
-  }
 }
 
 .decision-meta,
@@ -301,17 +283,6 @@ html,
   margin: 0;
 }
 
-/* During a decision's undo window its notice takes the place of the row's buttons, which stay laid out (hidden) so the row keeps its height. */
-.decision-actions[data-undo] > :not(.undo-notice) {
-  visibility: hidden;
-}
-
-.decision-actions[data-undo] > .undo-notice {
-  position: absolute;
-  inset: 0;
-  padding: inherit;
-}
-
 .undo-notice:empty,
 .decision-field > legend[data-hidden] {
   position: absolute;
@@ -359,13 +330,6 @@ html,
   overflow-wrap: anywhere;
 }
 
-/* Keys need a keyboard: phones don't show their caption. */
-@media (max-width: 760px) {
-  .today-keys {
-    display: none;
-  }
-}
-
 /* Context's Add names the request it adds for. */
 .context-add .decision-actions {
   align-items: center;
@@ -386,45 +350,11 @@ html,
   margin: 0;
 }
 
-.thread-attention-actions,
-.snooze-choices {
+.thread-attention-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-start;
   gap: var(--space-8);
-}
-
-/* The choices float over the page, so opening the menu never moves the row's other buttons; they open upward from Today's bottom row and down from the thread view's top bar. */
-.snooze-menu {
-  position: relative;
-}
-
-.snooze-choices {
-  position: absolute;
-  z-index: 3;
-  top: calc(100% + var(--space-4));
-  left: 0;
-  display: grid;
-  min-width: max-content;
-  padding: 6px;
-  border: 1px solid var(--line-strong);
-  border-radius: 8px;
-  background: var(--popover);
-  box-shadow: var(--menu-shadow);
-}
-
-.decision .snooze-choices {
-  top: auto;
-  bottom: calc(100% + var(--space-4));
-}
-
-.snooze-summary {
-  cursor: pointer;
-  list-style: none;
-}
-
-.snooze-summary::-webkit-details-marker {
-  display: none;
 }
 
 /* The decision a link opened: the list selection edge. */
@@ -889,7 +819,7 @@ html,
 }
 /* End Settings. */
 
-/* Within the card: the name and "no link here" give way, with an ellipsis, to the time and the chip; then the time does. */
+/* Within the card: the name gives way, with an ellipsis, to the time and the chip; then the time does. */
 .decision-frame {
   display: flex;
   align-items: center;
@@ -935,29 +865,19 @@ html,
 
 /* Preflight makes an svg a block; the ↗ after a link is inline. A line may still break before
    an inline icon, so it shares a nowrap box with the words it follows. */
-:is(.decision-asker, .opens-elsewhere) svg {
-  display: inline;
-}
-
-.opens-elsewhere {
-  white-space: nowrap;
-}
-
 .decision-asker,
-.decision-asker-note,
 .decision-asked {
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-/* "no link here" gives way before the name does. Shrink is weighted by width, and any fraction
-   of a pixel cut from the name shows an ellipsis, so the note's weight must dwarf the name's. */
 .decision-asker {
   flex-shrink: 1000;
 }
 
-.decision-asker-note {
-  flex-shrink: 1000000000;
+.decision-asked {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .decision-asked {
@@ -1248,10 +1168,6 @@ html,
   outline-offset: var(--space-8);
 }
 
-.today-back {
-  display: none;
-}
-
 .decision[data-today] > .decision-actions {
   position: sticky;
   top: auto;
@@ -1272,55 +1188,132 @@ html,
   scroll-margin-block: calc(7rem + env(safe-area-inset-bottom));
 }
 
-/* Options are a ruled list of full-width rows; the whole row chooses. */
+/* Options are filled rows with room between them. A tap answers with one when they are buttons;
+   when they only select, each row holds a drawn radio button or checkbox, and the whole row
+   chooses. */
 .decision .decision-option {
   position: relative;
-  padding: 11px var(--space-8);
-  border-top: 1px solid var(--line);
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: var(--space-12);
+  align-items: start;
+  width: 100%;
+  min-height: 56px;
+  padding: 14px var(--space-16);
+  border: 0;
+  border-radius: 12px;
+  background: var(--raised);
+  color: var(--fg);
+  font: inherit;
+  text-align: start;
+  transition:
+    transform 0.12s,
+    background-color 0.12s;
 }
 
-/* Rows meet on one hairline, and the last closes the list. */
-.decision .decision-option + .decision-option {
-  margin-top: calc(-1 * var(--space-8));
+.decision .decision-option:hover:not(:disabled) {
+  background: var(--line);
 }
 
-.decision .decision-option:not(:has(+ .decision-option)) {
-  border-bottom: 1px solid var(--line);
+.decision .decision-option[data-tap] {
+  grid-template-columns: minmax(0, 1fr);
+  cursor: pointer;
+  user-select: none;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.decision .decision-option[data-tap]:has(.decision-key) {
+  grid-template-columns: auto minmax(0, 1fr);
+}
+
+/* The key stands beside the label and its consequence, which stack in the last column. */
+.decision .decision-option[data-tap] > .decision-key {
+  grid-row: span 2;
+}
+
+.decision
+  .decision-option[data-tap]
+  > :is(.decision-option-label, .decision-consequence) {
+  grid-column: -2;
+}
+
+.decision .decision-option[data-tap]:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.decision .decision-option[data-tap]:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.decision .decision-option[data-tap]:disabled {
+  cursor: default;
+}
+
+/* The recommended option is filled amber, with ink text (over 9:1). */
+.decision .decision-option[data-recommended] {
+  background: var(--accent-fill);
+  color: var(--ink);
+}
+
+.decision .decision-option[data-recommended]:hover:not(:disabled) {
+  background: var(--accent-fill-hover);
+}
+
+.decision
+  .decision-option[data-recommended]
+  :is(.decision-recommended, .decision-consequence) {
+  color: #3a2c00;
+}
+
+/* The option a tap chose shows chosen as the question leaves. */
+.decision .decision-option[data-chosen] {
+  background: var(--fg);
+  color: var(--bg);
+}
+
+.decision
+  .decision-option[data-chosen]
+  :is(.decision-recommended, .decision-consequence) {
+  color: inherit;
 }
 
 .decision .decision-option:has(input:checked) {
-  background: var(--raised);
+  background: var(--line);
+  box-shadow: inset 0 0 0 2px var(--fg);
 }
 
-.decision .decision-option label::after {
+.decision .decision-option > label::after {
   content: "";
   position: absolute;
   inset: 0;
 }
 
-/* Markers: drawn radio buttons and checkboxes, outlined in --line-strong (at least 3:1). */
-.decision .decision-option {
-  align-items: start;
+.decision-option-text {
+  display: grid;
+  gap: 2px;
 }
 
-.decision .decision-option > label {
-  font-size: 15px;
-  font-weight: var(--weight-medium);
-}
-
-.decision .decision-option:has(input:checked) > label {
+.decision-option-label {
+  font-size: 16px;
   font-weight: var(--weight-semibold);
+}
+
+.decision-option .decision-consequence {
+  grid-column: auto;
+  font-size: 14.5px;
 }
 
 .decision-recommended {
   color: var(--fg-3);
   font-size: var(--type-sm);
-  font-weight: var(--weight-regular);
+  font-weight: var(--weight-medium);
 }
 
+/* Markers: drawn radio buttons and checkboxes, outlined in --line-strong (at least 3:1). */
 .decision .decision-option input,
-.decision-check,
-.decision-key {
+.decision-check {
   grid-area: 1 / 1;
   z-index: 1;
 }
@@ -1328,8 +1321,8 @@ html,
 .decision .decision-option input {
   appearance: none;
   position: relative;
-  width: 20px;
-  height: 20px;
+  width: 22px;
+  height: 22px;
   margin: 0;
   border: 1.5px solid var(--line-strong);
   border-radius: 50%;
@@ -1341,7 +1334,7 @@ html,
 }
 
 .decision .decision-option input[type="radio"]:checked {
-  border: 6px solid var(--fg);
+  border: 7px solid var(--fg);
 }
 
 .decision .decision-option input[type="checkbox"]:checked {
@@ -1371,49 +1364,32 @@ input:checked + .decision-check {
   visibility: visible;
 }
 
-/* On desktop an option's key is its marker; the input under it keeps its role and state. */
+/* On desktop a tappable option shows its key; phones have no keys. */
 .decision-key {
   display: grid;
   place-items: center;
-  width: 20px;
-  height: 20px;
-  border: 1.5px solid var(--line-strong);
+  width: 24px;
+  height: 24px;
+  border: 1.5px solid currentColor;
   border-radius: 4px;
-  background: var(--bg);
-  color: var(--fg-2);
   font-size: var(--type-sm);
   font-weight: var(--weight-semibold);
   pointer-events: none;
 }
 
-input:checked ~ .decision-key {
-  border-color: var(--fg);
-  background: var(--fg);
-  color: var(--bg);
-}
-
-input:focus-visible ~ .decision-key {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
-}
-
-/* Phones have no keys: the radio button is the marker. */
 @media (max-width: 760px) {
   .decision-key {
     display: none;
+  }
+
+  .decision .decision-option[data-tap]:has(.decision-key) {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
 .decision .decision-option .decision-consequence {
   position: relative;
   pointer-events: none;
-}
-
-/* Answer in your own words: the Other choice, a card after the options. */
-.decision-other {
-  justify-content: flex-start;
-  width: 100%;
-  border-style: dashed;
 }
 
 .decision-more > summary {
@@ -1479,14 +1455,6 @@ input:focus-visible ~ .decision-key {
     display: none;
   }
 
-  .today-back {
-    display: inline-flex;
-    align-items: center;
-    min-height: 44px;
-    color: var(--fg-2);
-    text-decoration: none;
-  }
-
   .today-row {
     padding-block: var(--space-12);
   }
@@ -1506,6 +1474,13 @@ input:focus-visible ~ .decision-key {
     z-index: 4;
     inset-inline: 0;
     bottom: 0;
+    padding-inline: 18px;
+  }
+
+  .today-detail .decision[data-today] > .decision-bottom {
+    position: fixed;
+    z-index: 4;
+    inset-inline: 0;
     padding-inline: 18px;
   }
 
@@ -1531,26 +1506,20 @@ input:focus-visible ~ .decision-key {
   .decision-more > summary,
   .decision .decision-option,
   .decision-settled > summary,
-  .snooze-choices [data-slot="button"],
+  .menu-item,
+  .tool,
   .shell-nav [data-slot="button"],
   .nav-link {
     min-height: 44px;
   }
 
-  .decision-more > summary,
-  .today-detail :is(.decision-details, .metadata) a {
+  .decision-more > summary {
     display: flex;
     align-items: center;
   }
 
-  .today-detail :is(.decision-details, .metadata) a {
-    display: inline-flex;
+  .decision-row-link {
     min-height: 44px;
-  }
-
-  /* The Earlier day follows its sentence as text, which a flex link would set beside it. */
-  .today-detail .decision-earlier a {
-    display: block;
   }
 }
 
@@ -1602,4 +1571,686 @@ input:focus-visible ~ .decision-key {
   font-size: 22px;
   font-weight: var(--weight-bold);
   line-height: 1.2;
+}
+
+/* The question's toolbar: who asked on the left; the source, Open in thread, Snooze and Dismiss on the right. */
+.decision-toolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  min-width: 0;
+}
+
+.decision-toolbar > .decision-frame {
+  flex: 1 1 auto;
+}
+
+.decision-tools {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+/* A toolbar button: an icon and its words, quiet until hovered or open. */
+.tool {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 36px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--fg-2);
+  font: inherit;
+  font-size: 14.5px;
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  text-decoration: none;
+  cursor: pointer;
+  list-style: none;
+  touch-action: manipulation;
+}
+
+.tool::-webkit-details-marker {
+  display: none;
+}
+
+.tool:hover,
+.action-menu[open] > .tool {
+  background: var(--raised);
+  color: var(--fg);
+}
+
+.tool:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.tool:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.tool:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* At a tablet's width the toolbar keeps its icons; their names stay for assistive technology. */
+@media (max-width: 1099px) {
+  .decision-tools .tool-label {
+    display: none;
+  }
+}
+
+/* A phone's open Today question has its tools in the ink header instead. */
+@media (max-width: 719px) {
+  .decision[data-today] .decision-tools {
+    display: none;
+  }
+}
+
+/* A menu: a popover under its button from 720px; on a phone, a sheet from the bottom over a scrim. */
+.action-menu {
+  position: relative;
+}
+
+.action-menu > summary {
+  cursor: pointer;
+  list-style: none;
+}
+
+.action-menu > summary::-webkit-details-marker {
+  display: none;
+}
+
+.menu-panel {
+  position: absolute;
+  z-index: 7;
+  top: calc(100% + var(--space-4));
+  right: 0;
+  min-width: 230px;
+  padding: 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--popover);
+  color: var(--popover-foreground);
+  box-shadow: var(--menu-shadow);
+  transform-origin: top right;
+  animation: menu-in 0.15s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+[data-look="button"] > .menu-panel {
+  right: auto;
+  left: 0;
+  transform-origin: top left;
+}
+
+.menu-heading {
+  margin: 6px 10px 4px;
+  color: var(--fg-3);
+}
+
+[role="menu"] {
+  display: grid;
+}
+
+.menu-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 38px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 15px;
+  text-align: start;
+  text-decoration: none;
+  cursor: pointer;
+  list-style: none;
+}
+
+.menu-item::-webkit-details-marker {
+  display: none;
+}
+
+.menu-item:hover,
+.menu-item:focus-visible {
+  background: var(--raised);
+  outline: none;
+}
+
+.menu-item:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--focus);
+}
+
+.menu-item:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.menu-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 6;
+}
+
+@keyframes menu-in {
+  from {
+    opacity: 0;
+    transform: scale(0.95);
+  }
+}
+
+@keyframes sheet-in {
+  from {
+    transform: translateY(100%);
+  }
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (max-width: 719px) {
+  .menu-scrim {
+    background: #0b0d1280;
+    animation: fade-in 0.2s linear;
+  }
+
+  .menu-panel {
+    position: fixed;
+    top: auto;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    padding: 10px 10px max(26px, env(safe-area-inset-bottom));
+    border: 0;
+    border-radius: 18px 18px 0 0;
+    box-shadow: none;
+    animation: sheet-in 0.28s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  [data-look="button"] > .menu-panel {
+    left: 0;
+  }
+
+  .menu-heading {
+    margin: 8px 14px 6px;
+    font-size: 14px;
+  }
+
+  .menu-item {
+    min-height: 54px;
+    padding: 0 14px;
+    font-size: 17px;
+  }
+}
+
+/* The keys, behind Today's "?" button and in a phone's "⋯" menu. */
+.key-list {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px 14px;
+  margin: 0;
+}
+
+.key-list dd {
+  margin: 0;
+}
+
+kbd {
+  padding: 1px 5px;
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  font: inherit;
+  font-size: var(--type-xs);
+}
+
+.today-list > .key-help {
+  position: relative;
+  justify-self: end;
+  margin-top: calc(-1 * var(--space-40));
+  padding: 0;
+}
+
+.key-help > summary {
+  list-style: none;
+}
+
+.key-help > summary::-webkit-details-marker {
+  display: none;
+}
+
+.key-help > .key-list {
+  position: absolute;
+  z-index: 7;
+  top: calc(100% + var(--space-4));
+  right: 0;
+  padding: var(--space-12);
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--popover);
+  box-shadow: var(--menu-shadow);
+  white-space: nowrap;
+}
+
+/* Keys need a keyboard: phones don't offer their help beside the list. */
+@media (max-width: 719px) {
+  .today-list > .key-help {
+    display: none;
+  }
+}
+
+/* A link in the question is a tappable row. */
+.decision-row-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+  justify-self: start;
+  min-height: 32px;
+  margin-inline-start: calc(-1 * var(--space-8));
+  padding: var(--space-4) var(--space-8);
+  border-radius: 8px;
+  color: var(--fg-2);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.decision-row-link:hover {
+  background: var(--raised);
+  color: var(--fg);
+}
+
+.decision-row-link > svg {
+  flex: none;
+}
+
+.decision-notices {
+  display: grid;
+  gap: var(--space-8);
+}
+
+.decision-notices:empty {
+  display: none;
+}
+
+/* The question's bottom: its message bar or Answer button, kept in view at the bottom of its
+   scroll area and above a phone's keyboard and home indicator. */
+.decision-bottom {
+  position: sticky;
+  bottom: var(--keyboard-inset, 0px);
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: var(--space-12);
+  padding-block: var(--space-12)
+    max(var(--space-16), env(safe-area-inset-bottom));
+  border-top: 1px solid var(--line);
+  background: var(--bg);
+}
+
+.decision:not([data-today]) > .decision-bottom {
+  background: var(--surface);
+}
+
+/* One growing field with a send button in a rounded bar. */
+.message-bar {
+  display: flex;
+  flex: 1;
+  align-items: flex-end;
+  gap: 6px;
+  max-width: 600px;
+  padding: 4px 4px 4px 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: 23px;
+  background: var(--raised);
+}
+
+.message-bar:focus-within {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+.message-bar > textarea {
+  flex: 1;
+  min-height: 36px;
+  margin: 0;
+  padding: 7px 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  font-size: 16px;
+  line-height: 22px;
+  resize: none;
+  box-shadow: none;
+}
+
+.message-bar > textarea:focus-visible {
+  box-shadow: none;
+  --tw-ring-shadow: 0 0 #0000;
+}
+
+.message-bar > textarea::placeholder {
+  color: var(--fg-3);
+  opacity: 1;
+}
+
+.message-send {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--accent-fill);
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.message-send:disabled {
+  background: none;
+  color: var(--fg-3);
+  cursor: default;
+}
+
+.message-send:not(:disabled):active {
+  transform: scale(0.93);
+}
+
+.message-send:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+@media (pointer: coarse), (max-width: 719px) {
+  .message-bar {
+    border-radius: 27px;
+  }
+
+  .message-bar > textarea {
+    min-height: 44px;
+    padding: 11px 0;
+  }
+
+  .message-send {
+    width: 44px;
+    height: 44px;
+  }
+}
+
+/* The Undo bar: the latest action, Undo and its time running down. It sits over the list from
+   720px and above the message bar on a phone, never over either; with no window running it is
+   hidden from sight, its live region kept. */
+.undo-bar {
+  position: fixed;
+  z-index: 5;
+  left: var(--space-12);
+  bottom: max(var(--space-12), env(safe-area-inset-bottom));
+  display: flex;
+  align-items: center;
+  width: min(366px, calc(100vw - 2 * var(--space-12)));
+  min-height: 52px;
+  padding: 0 6px 0 16px;
+  overflow: hidden;
+  border-radius: 12px;
+  background: var(--ink);
+  color: #fff;
+  box-shadow: 0 8px 24px rgba(10, 14, 24, 0.28);
+  animation: undo-in 0.26s 0.12s cubic-bezier(0.16, 1, 0.3, 1) backwards;
+  view-transition-name: undo-bar;
+}
+
+.undo-bar:not([data-shown]) {
+  width: 1px;
+  height: 1px;
+  min-height: 0;
+  padding: 0;
+  clip-path: inset(50%);
+  animation: none;
+}
+
+.undo-bar-text {
+  flex: 1;
+  margin: 0;
+  overflow: hidden;
+  font-size: 15px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.undo-bar > [data-slot="button"] {
+  min-height: 44px;
+  border: 0;
+  background: none;
+  color: var(--accent-fill);
+  font-weight: var(--weight-bold);
+}
+
+.undo-bar > [data-slot="button"]:hover {
+  background: #2b3140;
+}
+
+.undo-bar > [data-slot="button"]:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+}
+
+.undo-bar-time {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 100%;
+  height: 3px;
+  background: var(--accent-fill);
+  transform-origin: left;
+  animation-name: undo-time;
+  animation-timing-function: linear;
+  animation-fill-mode: both;
+}
+
+@keyframes undo-in {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+}
+
+@keyframes undo-time {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+/* Over Today's list, clear of the navigation column. */
+@media (min-width: 1100px) {
+  .undo-bar {
+    left: calc(220px + var(--space-12));
+  }
+}
+
+/* On a phone, across the bottom above the message bar and keyboard; never over an open sheet. */
+@media (max-width: 719px) {
+  .undo-bar {
+    left: var(--space-12);
+    right: var(--space-12);
+    width: auto;
+    bottom: calc(
+      var(--message-bar-height, 0px) +
+      var(--keyboard-inset, 0px) +
+      max(var(--space-12), env(safe-area-inset-bottom))
+    );
+  }
+
+  body:has(.action-menu[open]) .undo-bar {
+    visibility: hidden;
+  }
+}
+
+/* Movement (design/DESIGN.md "Today"): an answered row leaves and the list closes the gap; the
+   next question comes in; on a phone questions slide in from the list and Back slides them away.
+   View transitions animate it; J and K and desktop row picks don't start one. */
+@media (min-width: 720px) {
+  .today-row {
+    view-transition-name: match-element;
+    view-transition-class: today-row;
+  }
+
+  .today-detail {
+    view-transition-name: today-detail;
+  }
+}
+
+::view-transition-group(*) {
+  animation-duration: 0.28s;
+  animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes slide-out-left {
+    to {
+      opacity: 0;
+      transform: translateX(-32px);
+    }
+  }
+
+  @keyframes slide-in-right {
+    from {
+      opacity: 0;
+      transform: translateX(32px);
+    }
+  }
+
+  @keyframes slide-out-right {
+    to {
+      opacity: 0;
+      transform: translateX(32px);
+    }
+  }
+
+  @keyframes slide-in-left {
+    from {
+      opacity: 0;
+      transform: translateX(-32px);
+    }
+  }
+
+  @keyframes page-out-left {
+    to {
+      transform: translateX(-28%);
+    }
+  }
+
+  @keyframes page-in-right {
+    from {
+      transform: translateX(100%);
+    }
+  }
+
+  @keyframes page-out-right {
+    to {
+      transform: translateX(100%);
+    }
+  }
+
+  @keyframes page-in-left {
+    from {
+      transform: translateX(-28%);
+    }
+  }
+
+  ::view-transition-old(.today-row):only-child {
+    animation: slide-out-left 0.15s ease-in both;
+  }
+
+  :root[data-move="next"]::view-transition-old(today-detail) {
+    animation: slide-out-left 0.14s ease-in both;
+  }
+
+  :root[data-move="next"]::view-transition-new(today-detail) {
+    animation: slide-in-right 0.26s 0.12s cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
+  :root[data-move="pop"]::view-transition-old(today-detail) {
+    animation: slide-out-right 0.14s ease-in both;
+  }
+
+  :root[data-move="pop"]::view-transition-new(today-detail) {
+    animation: slide-in-left 0.26s 0.12s cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
+  @media (max-width: 719px) {
+    :root:is([data-move="next"], [data-move="push"])::view-transition-old(
+      root
+    ) {
+      animation: page-out-left 0.32s cubic-bezier(0.16, 1, 0.3, 1) both;
+    }
+
+    :root:is([data-move="next"], [data-move="push"])::view-transition-new(
+      root
+    ) {
+      animation: page-in-right 0.32s cubic-bezier(0.16, 1, 0.3, 1) both;
+    }
+
+    :root[data-move="pop"]::view-transition-old(root) {
+      z-index: 1;
+      animation: page-out-right 0.32s cubic-bezier(0.16, 1, 0.3, 1) both;
+    }
+
+    :root[data-move="pop"]::view-transition-new(root) {
+      animation: page-in-left 0.32s cubic-bezier(0.16, 1, 0.3, 1) both;
+    }
+  }
+}
+
+/* Reduced motion: nothing slides or scales; short fades remain. */
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*) {
+    animation: none;
+  }
+
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation-duration: 0.12s;
+  }
+
+  .undo-bar {
+    animation-name: fade-in;
+  }
+
+  .undo-bar-time {
+    display: none;
+  }
+
+  .menu-panel {
+    animation: fade-in 0.1s linear;
+  }
+
+  .decision .decision-option {
+    transition: none;
+  }
+
+  .decision .decision-option[data-tap]:active:not(:disabled),
+  .tool:active:not(:disabled),
+  .message-send:not(:disabled):active {
+    transform: none;
+  }
+}
+
+/* A failed reply's links to its source and its thread. */
+.decision-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-12);
 }
