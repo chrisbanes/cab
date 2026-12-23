@@ -373,6 +373,8 @@ export const migrations: readonly string[] = [
   // (JSON array); both validated on read, null when not given.
   `ALTER TABLE questions ADD COLUMN stopped TEXT;
   ALTER TABLE questions ADD COLUMN holdsUp TEXT;`,
+  // Moves on every applied snooze or End snooze of the decision, so a stale one can be refused.
+  `ALTER TABLE questions ADD COLUMN snoozeRevision INTEGER NOT NULL DEFAULT 0;`,
 ];
 
 /** The newest schema this build writes. */

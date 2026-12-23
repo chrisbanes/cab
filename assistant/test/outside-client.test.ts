@@ -31,6 +31,7 @@ const answered: AssistantDecision = {
   createdAt: Date.now(),
   disposedAt: Date.now(),
   snoozedUntil: null,
+  snoozeRevision: 0,
   deadline: null,
   preparationMinutes: 0,
   atRisk: false,

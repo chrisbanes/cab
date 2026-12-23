@@ -234,6 +234,8 @@ export const assistantDecisionSchema = z
     disposedAt: timestamp.nullable(),
     /** When the decision's own snooze ends; null when it has none in force. */
     snoozedUntil: timestamp.nullable(),
+    /** Moves on every applied snooze or End snooze of this decision; 0 before any. */
+    snoozeRevision: z.number().int().nonnegative(),
     /** When the decision must be settled by, as its task set it; null when it has none. */
     deadline: timestamp.nullable(),
     /** How long before the deadline the operator needs to act. */
@@ -824,6 +826,17 @@ export const assistantSnoozeSchema = z
   .object({ commandId: uuid, until: timestamp.nullable() })
   .strict();
 export type AssistantSnooze = z.infer<typeof assistantSnoozeSchema>;
+
+/**
+ * A decision's snooze or End snooze. With `expectedSnoozeRevision`, refused `conflict` when the
+ * decision's snooze has changed since.
+ */
+export const assistantDecisionSnoozeSchema = assistantSnoozeSchema.extend({
+  expectedSnoozeRevision: z.number().int().nonnegative().optional(),
+});
+export type AssistantDecisionSnooze = z.infer<
+  typeof assistantDecisionSnoozeSchema
+>;
 
 /**
  * The service's VAPID public key, base64url, for `PushManager.subscribe`; null while push is

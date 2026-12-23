@@ -3717,6 +3717,14 @@ expire sends no reply. Its poster can read, list, update and withdraw it through
 outside-decision routes, as it can a decision; no other credential can through them.
 The rules are in [assistant API v1](design/assistant-api.md#notices).
 
+Snoozing a `cab-assistant` decision, or ending its snooze, changes neither its status, answers nor
+revision. Its snooze has a revision of its own that moves on every applied change. The web app sends
+the revision it showed when the operator chose, on every attempt and replay, so an unconfirmed or
+waiting snooze or End snooze never overwrites a newer one set elsewhere: it is refused, the question
+says it changed, and the latest is read. A snooze set elsewhere during the Undo window cancels the
+window. A caller that sends no revision applies as sent. The rules are in
+[assistant API v1](design/assistant-api.md#attention).
+
 Support a single question or a related set, free-text answers, single-choice and
 multiple-choice answers. Preserve question text, option labels and descriptions,
 selection constraints, and an explicit recommended option when supplied. Allow

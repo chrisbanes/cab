@@ -724,7 +724,11 @@ export function DecisionCard({
       (commandId) =>
         client.snoozeDecision(
           decision.id,
-          { commandId, until: null },
+          {
+            commandId,
+            until: null,
+            expectedSnoozeRevision: decision.snoozeRevision,
+          },
           session.csrfToken,
         ),
       "Couldn't end the snooze.",
@@ -842,7 +846,7 @@ export function DecisionCard({
   const begin = (
     start: Omit<
       PendingStart,
-      "decisionId" | "threadId" | "revision" | "notice"
+      "decisionId" | "threadId" | "revision" | "snoozeRevision" | "notice"
     >,
   ) => {
     if (settling) return false;
@@ -855,6 +859,7 @@ export function DecisionCard({
         decisionId: decision.id,
         threadId: decision.threadId,
         revision: decision.revision,
+        snoozeRevision: decision.snoozeRevision,
         notice: asksNothing,
       },
       today ? (commit) => moving("next", commit) : undefined,
@@ -1758,6 +1763,9 @@ function SnoozedDecision({
   command: CommandHandle;
 }) {
   const headingId = `snoozed-${decision.id}-title`;
+  // A snooze refused or cancelled because another won leaves its question here.
+  const pending = usePendingActions();
+  const note = pending.note(decision.id);
   return (
     <article
       id={`snoozed-${decision.id}`}
@@ -1787,6 +1795,11 @@ function SnoozedDecision({
         </a>
       </p>
       <UnconfirmedNotice decisionId={decision.id} />
+      {note && (
+        <Alert variant={note.variant} role="alert">
+          {note.text}
+        </Alert>
+      )}
       {command.notice}
       <div className="decision-actions">
         {decision.snoozedUntil === null ? (
@@ -1796,17 +1809,22 @@ function SnoozedDecision({
             type="button"
             variant="secondary"
             disabled={command.busy}
-            onClick={() =>
+            onClick={() => {
+              pending.clearNote(decision.id);
               command.run(
                 (commandId) =>
                   client.snoozeDecision(
                     decision.id,
-                    { commandId, until: null },
+                    {
+                      commandId,
+                      until: null,
+                      expectedSnoozeRevision: decision.snoozeRevision,
+                    },
                     session.csrfToken,
                   ),
                 "Couldn't end the snooze.",
-              )
-            }
+              );
+            }}
           >
             End snooze
           </Button>
