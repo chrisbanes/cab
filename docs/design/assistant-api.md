@@ -367,8 +367,8 @@ with the credential, inside the write transaction. `commandId` keys the request 
 withdrawal: a replay answers with the decision as it now stands.
 
 `POST /decisions/{decisionId}/withdraw` withdraws one it asked, with `read-write` scope. The
-body is strict: `{commandId, reason?}`, `reason` one line of 1 to 200 characters once trimmed,
-shown to the operator as the decision's `withdrawReason`. An open decision becomes
+body is strict: `{commandId, reason?}`, `reason` one line of 1 to 200 characters, not blank and
+kept as sent, shown to the operator as the decision's `withdrawReason`. An open decision becomes
 `withdrawn` with `disposedAt` now and a new `revision`, and its outside task closes; a decision
 already answered, dismissed, withdrawn or expired is returned as it stands, its answers,
 disposition and earlier reason untouched. Either answers `200` with `{apiVersion: 1, decision}`.
