@@ -262,22 +262,30 @@ select {
   }
 }
 
-@media (max-width: 720px) {
+/* From 1100px the navigation is the shell's first column, its menu's contents laid out in it. */
+.shell-menu-button {
+  display: none;
+}
+
+.shell-menu {
+  display: contents;
+}
+
+/* Below 1100px the navigation is one compact header: the sign, and a menu that holds the destinations, alerts setup and Sign out. */
+@media (max-width: 1099px) {
   .shell {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .page {
-    padding-bottom: max(var(--space-20), env(safe-area-inset-bottom));
-  }
-
   .shell-nav {
-    position: static;
+    position: relative;
+    z-index: 5;
     height: auto;
-    padding-top: max(var(--space-20), env(safe-area-inset-top));
     flex-direction: row;
-    flex-wrap: wrap;
     align-items: center;
+    justify-content: space-between;
+    padding: max(var(--space-8), env(safe-area-inset-top)) var(--space-12)
+      var(--space-8) var(--space-20);
   }
 
   .shell-nav > .brand-sign {
@@ -285,8 +293,31 @@ select {
     margin: 0;
   }
 
-  .shell-nav ul {
-    flex-direction: row;
+  .shell-menu-button {
+    display: inline-flex;
+    min-height: 44px;
+  }
+
+  .shell-menu {
+    position: absolute;
+    top: calc(100% + var(--space-4));
+    right: var(--space-8);
+    display: grid;
+    gap: var(--space-12);
+    width: min(280px, calc(100vw - var(--space-16)));
+    padding: var(--space-12);
+    border: 1px solid var(--line-strong);
+    border-radius: 8px;
+    background: var(--popover);
+    box-shadow: var(--menu-shadow);
+  }
+
+  .shell-menu:not([data-open]) {
+    display: none;
+  }
+
+  .shell-menu .nav-link {
+    min-height: 44px;
   }
 
   .shell:has(> .page.thread-workspace) {
@@ -296,5 +327,11 @@ select {
   /* Row 2 even when signed out, with no nav in row 1. */
   .page.thread-workspace {
     grid-row: 2;
+  }
+}
+
+@media (max-width: 720px) {
+  .page {
+    padding-bottom: max(var(--space-20), env(safe-area-inset-bottom));
   }
 }

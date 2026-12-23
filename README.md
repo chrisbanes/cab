@@ -94,18 +94,22 @@ other developers, after a two-week own-use pilot
 - **Auto-clear.** The asking credential can withdraw an open decision, and a decision
   with `expiresAt` is withdrawn unanswered at that time. Either way it leaves Today, and
   open pages update from the service's change stream.
-- **Today and quick actions.** Each decision is a compact card, answered, dismissed, or
-  snoozed on its own: who asked, its deadline and up to four facts show collapsed, and
-  the card opens in place, one at a time, for the rest of the evidence and its options.
-  An open card keeps its actions at its end while you scroll its evidence. A decision with one recommended
-  option is answered with it by one key (Enter, or its labelled button), and a
-  single-choice decision by key 1 to 9 for that option. Every answer waits out a 5-second
-  Undo, as Snooze and Dismiss do, and one not sent is kept in the tab; custom text sits behind "Answer in your own words". Decisions from one thread group under its
-  title, threads with a decision at risk first; J and K move between decisions. A card says
-  what you last answered in its thread.
+- **Today and quick actions.** Today is a list of rows with one question open, each at its
+  own address (`/today/‹id›`): beside the list on desktop and tablet widths, in place of it on
+  a phone, where Back returns to the list where you left it. Rows sit in sections: At risk,
+  Waiting on you, Not delivered, Notices, Snoozed and Reading. Each decision is answered,
+  dismissed, or snoozed on its own; the open question shows who asked, its deadline, up to
+  four facts with the rest of the evidence behind a disclosure, and its options, with its
+  actions kept in reach while you scroll. J and K move between rows from page load; a
+  decision with one recommended option is answered with it by Enter or its labelled button,
+  and a single-choice decision by key 1 to 9 for an option on screen. Every answer waits
+  out a 5-second Undo, as Snooze and Dismiss do, and one not sent is kept in the tab; custom
+  text sits behind "Answer in your own words". After an answer the next question opens and
+  a line says what was answered. A question says what you last answered in its thread.
 - **Check-in windows.** With named check-in times (`attention.checkIns` in
   `config.json`), a decision is measured against your next check-in, and an empty Today
-  shows when your next check-in is.
+  says nothing needs you until your next check-in. The navigation always shows how many
+  questions wait on you.
 - **Time-sensitive alerts.** Opt-in RFC 8291/8292 Web Push sends one content-free alert
   per newly at-risk decision, deep-linking straight to that decision, once
   `attention.vapidSubject` in `config.json` names a `mailto:` or `https:` contact for push

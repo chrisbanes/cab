@@ -91,7 +91,6 @@
 }
 
 /* Decisions (Today and the thread) and the Threads list. */
-.today,
 .thread-follow-up,
 .thread-tasks,
 .thread-decisions,
@@ -134,10 +133,6 @@
   margin-bottom: 0;
 }
 
-.decision-list,
-.decision-thread-list,
-.snoozed-list,
-.reading-list,
 .thread-rows {
   display: grid;
   gap: var(--space-16);
@@ -146,29 +141,8 @@
   padding: 0;
 }
 
-/* Every Today thread has a wrapper; only a thread with two or more decisions shows it, as a group under its subject header. */
-.decision-thread[data-grouped] {
-  display: grid;
-  gap: var(--space-8);
-  padding-inline-start: var(--space-12);
-  border-inline-start: 2px solid var(--line);
-}
-
-.decision-thread-header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--space-8);
-  margin: 0;
-}
-
 .decision-cleared:empty {
   display: none;
-}
-
-.decision-thread-title {
-  font-weight: 600;
-  overflow-wrap: anywhere;
 }
 
 .decision,
@@ -202,7 +176,7 @@
   text-decoration: none;
 }
 
-/* The day alone is underlined: the answer is cut, underline and all, while collapsed. */
+/* The day alone is underlined. */
 .decision-earlier-day {
   text-decoration: underline;
 }
@@ -213,20 +187,6 @@
 
 .decision-earlier a:hover {
   color: var(--fg);
-}
-
-/* Collapsed, it keeps to one line: the answer gives way, never the day. */
-.decision[data-today]:not([data-expanded]) .decision-earlier a {
-  display: flex;
-  gap: 0.5ch;
-  width: fit-content;
-  max-width: 100%;
-  white-space: nowrap;
-}
-
-.decision[data-today]:not([data-expanded]) .decision-earlier-answer {
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 /* 44px to touch, taking the gaps above and below it. */
@@ -265,6 +225,8 @@
 
 .decision-form,
 .decision-field {
+  /* Holds a visually hidden legend, which must not widen what scrolls. */
+  position: relative;
   display: grid;
   gap: var(--space-8);
   border: 0;
@@ -296,31 +258,38 @@
   gap: var(--space-8);
 }
 
-/* An open decision's one action bar stays at the top of its scroll area while its evidence and options scroll: the page, or the thread's reading pane on wide screens. On a phone it moves to the card's end and sticks to the viewport bottom, in thumb reach (the DOM and tab order stay put). */
+/* An open question's action row is its last part, and stays at the bottom of its scroll area,
+   in thumb reach, while its evidence and options scroll: Today's pane, the page, or the thread's
+   reading pane. */
 .decision > .decision-actions {
   position: sticky;
-  top: 0;
+  bottom: 0;
   z-index: 1;
   flex-wrap: wrap;
   align-items: center;
-  padding-block: var(--space-8);
-  background: inherit;
+  padding-block: var(--space-8) max(var(--space-8), env(safe-area-inset-bottom));
+  border-top: 1px solid var(--line);
+  background: var(--surface);
 }
 
-@media (max-width: 720px) {
-  .decision > .decision-actions {
-    top: auto;
-    bottom: 0;
-    order: 1;
-    border-top: 1px solid var(--line);
-    padding-bottom: max(var(--space-8), env(safe-area-inset-bottom));
-  }
+/* A focused field scrolls clear of the row, even wrapped to two rows. */
+html,
+.thread-workspace-reading {
+  scroll-padding-bottom: calc(6.5rem + env(safe-area-inset-bottom));
+}
 
-  /* A focused field scrolls clear of the bar, even wrapped to two rows; the page or the thread's reading pane scrolls. */
-  html,
-  .thread-workspace-reading {
-    scroll-padding-bottom: calc(6.5rem + env(safe-area-inset-bottom));
-  }
+/* A settled decision on its thread page: one line, which opens to the question. */
+.decision-settled > summary {
+  cursor: pointer;
+}
+
+.decision-settled[open] {
+  display: grid;
+  gap: var(--space-8);
+}
+
+.decision-settled[open] > summary {
+  margin-bottom: var(--space-8);
 }
 
 /* The key that chooses an option; its empty alternative text keeps it out of the option's name. */
@@ -357,7 +326,8 @@
   padding: inherit;
 }
 
-.undo-notice:empty {
+.undo-notice:empty,
+.decision-field > legend[data-hidden] {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -438,10 +408,28 @@
   gap: var(--space-8);
 }
 
-/* The gap only while open: closed, it would push the button out of line in its row. */
-.snooze-menu[open] {
+/* The choices float over the page, so opening the menu never moves the row's other buttons; they open upward from Today's bottom row and down from the thread view's top bar. */
+.snooze-menu {
+  position: relative;
+}
+
+.snooze-choices {
+  position: absolute;
+  z-index: 3;
+  top: calc(100% + var(--space-4));
+  left: 0;
   display: grid;
-  gap: var(--space-8);
+  min-width: max-content;
+  padding: 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--popover);
+  box-shadow: var(--menu-shadow);
+}
+
+.decision .snooze-choices {
+  top: auto;
+  bottom: calc(100% + var(--space-4));
 }
 
 .snooze-summary {
@@ -887,55 +875,7 @@
     max-width: none;
   }
 }
-@media (max-width: 720px) {
-  /* With Settings the shell has five destinations: on a phone they wrap, not widen the page. */
-  .shell-nav ul {
-    flex-wrap: wrap;
-  }
-}
 /* End Settings. */
-
-/* Today cards (design/DESIGN.md "Today cards"): one column of cards at most 352px wide, each with cab's frame row, the agent's body and the action row, collapsed until opened. */
-.today {
-  --today-card-width: 352px;
-}
-
-.decision[data-today] {
-  max-width: var(--today-card-width);
-  gap: var(--space-8);
-  padding: var(--space-12) 14px;
-}
-
-/* The action row is the card's last part, after a hairline, in place on a collapsed card. */
-.decision[data-today] > .decision-actions {
-  /* Relative, not static: it holds the undo notice laid over its buttons. */
-  position: relative;
-  order: 0;
-  padding-bottom: var(--space-8);
-  border-top: 1px solid var(--line);
-}
-
-/* An open card is about one phone screen at most, and never taller than the viewport; longer content scrolls within it. Its row stays at its end meanwhile, taking the card's bottom padding so nothing shows below it. */
-.decision[data-expanded] {
-  max-height: min(640px, 100dvh);
-  padding-bottom: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  /* A focused control scrolls clear of the row, even wrapped to two rows. */
-  scroll-padding-bottom: calc(7rem + env(safe-area-inset-bottom));
-}
-
-.decision[data-expanded] > .decision-actions {
-  position: sticky;
-  top: auto;
-  bottom: 0;
-  padding-bottom: max(var(--space-12), env(safe-area-inset-bottom));
-}
-
-/* A failed answer's alert scrolls clear of the action row, even wrapped to two rows. */
-.decision > [role="alert"] {
-  scroll-margin-block: calc(7rem + env(safe-area-inset-bottom));
-}
 
 /* Within the card: the name and "no link here" give way, with an ellipsis, to the time and the chip; then the time does. */
 .decision-frame {
@@ -959,9 +899,14 @@
   text-overflow: ellipsis;
 }
 
-.decision-asker,
-.decision-asker-note {
+/* "no link here" gives way before the name does. Shrink is weighted by width, and any fraction
+   of a pixel cut from the name shows an ellipsis, so the note's weight must dwarf the name's. */
+.decision-asker {
   flex-shrink: 1000;
+}
+
+.decision-asker-note {
+  flex-shrink: 1000000000;
 }
 
 .decision-asked {
@@ -1025,35 +970,12 @@
   --avatar-hue: 350;
 }
 
-/* The title is the card's disclosure: 14/500, two lines while collapsed. */
+/* The open question's title: 20/600. */
 .decision-title {
-  display: block;
-  width: 100%;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
-  font-size: 14px;
-  font-weight: var(--weight-medium);
-  line-height: var(--leading-1-25);
-  text-align: start;
+  font-size: 20px;
+  font-weight: var(--weight-semibold);
+  line-height: 1.3;
   overflow-wrap: anywhere;
-  cursor: pointer;
-}
-
-.decision-title:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
-}
-
-/* On a span inside the button, which every engine clamps. */
-.decision-title[aria-expanded="false"] .decision-title-text {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
-  overflow: hidden;
 }
 
 .decision-context {
@@ -1064,19 +986,393 @@
   white-space: pre-wrap;
 }
 
-.decision[data-today]:not([data-expanded]) .decision-context {
+.decision-details {
+  display: grid;
+  gap: var(--space-8);
+}
+
+/* Today (design/DESIGN.md "Today"): the list of rows beside the one open question. From 720px both show and scroll apart, filling the window; below it one shows at a time and the page scrolls. */
+.page.today-page {
+  max-width: none;
+  padding: 0;
+}
+
+.shell:has(> .page.today-page) {
+  height: 100dvh;
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.today {
+  display: grid;
+  grid-template-columns: minmax(280px, 390px) minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  height: 100%;
+}
+
+/* What last left the list: a visible line across the top, gone while empty. */
+.today-status {
+  grid-column: 1 / -1;
+  margin: 0;
+  padding: var(--space-8) var(--space-20);
+  border-bottom: 1px solid var(--line);
+  background: var(--raised);
+}
+
+.today-status:empty {
+  display: none;
+}
+
+.today-list,
+.today-detail {
+  grid-row: 2;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+}
+
+.today-list {
+  display: grid;
+  align-content: start;
+  gap: var(--space-8);
+  padding: var(--space-20) var(--space-8);
+  border-right: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.today-list > :not(.today-section) {
+  margin: 0;
+  padding-inline: var(--space-8);
+}
+
+.today .resource-status {
+  margin: 0;
+}
+
+.today-section {
+  display: grid;
+  gap: var(--space-4);
+}
+
+/* Plain bold titles with a count. */
+.today-section-heading {
+  margin: var(--space-12) 0 0;
+  padding: 0 var(--space-8);
+  font-size: 13px;
+  font-weight: var(--weight-semibold);
+}
+
+.today-section[data-section="risk"] .today-section-heading {
+  color: var(--attn);
+}
+
+.today-rows {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* A row: who asked, the chip and when on one line, then the title. */
+.today-row {
+  position: relative;
+  display: grid;
+  gap: var(--space-4);
+  padding: 9px var(--space-8);
+  border-radius: 6px;
+  color: inherit;
+  text-decoration: none;
+}
+
+.today-row:hover {
+  background: var(--raised);
+}
+
+.today-row:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+/* The open item: the list selection edge. */
+.today-row[aria-current] {
+  background: var(--overlay);
+}
+
+.today-row-frame {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.today-row-frame > .decision-chip {
+  margin-inline-start: auto;
+}
+
+.today-row-frame > .decision-asked {
+  flex: none;
+}
+
+.today-row-frame > .decision-asker {
+  color: var(--fg-2);
+}
+
+.today-row-title {
+  font-size: 14px;
+  font-weight: var(--weight-medium);
+  line-height: 1.35;
+  /* Wraps to two lines, then an ellipsis. */
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+.today-row[data-quiet] .today-row-title {
+  font-weight: var(--weight-regular);
+}
+
+.today-row-excerpt {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-/* A reply's failure shows whole: its card never opens to show the rest. */
-.decision[data-today] .decision-context.decision-failure {
-  overflow: visible;
-  white-space: pre-wrap;
+/* The question pane: its body scrolls, the action row stays at its bottom. */
+.today-detail {
+  display: grid;
+  align-content: start;
+  gap: var(--space-16);
+  padding: var(--space-28) var(--space-32) 0;
 }
 
-.decision-details:not([hidden]) {
+.today-detail > .decision,
+.today-detail .decision[data-today] {
+  max-width: 640px;
+  gap: var(--space-12);
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+.today-detail > .decision:focus-visible {
+  outline-offset: var(--space-8);
+}
+
+.today-back {
+  display: none;
+}
+
+.decision[data-today] > .decision-actions {
+  position: sticky;
+  top: auto;
+  bottom: 0;
+  order: 0;
+  padding-block: var(--space-12)
+    max(var(--space-12), env(safe-area-inset-bottom));
+  border-top: 1px solid var(--line);
+  background: var(--background);
+}
+
+/* A focused control scrolls clear of the action row, even wrapped to two rows. */
+.today-detail {
+  scroll-padding-bottom: calc(7rem + env(safe-area-inset-bottom));
+}
+
+.decision > [role="alert"] {
+  scroll-margin-block: calc(7rem + env(safe-area-inset-bottom));
+}
+
+/* Options are a ruled list of full-width rows; the whole row chooses. */
+.decision .decision-option {
+  position: relative;
+  padding: 11px var(--space-8);
+  border-top: 1px solid var(--line);
+}
+
+/* Rows meet on one hairline, and the last closes the list. */
+.decision .decision-option + .decision-option {
+  margin-top: calc(-1 * var(--space-8));
+}
+
+.decision .decision-option:not(:has(+ .decision-option)) {
+  border-bottom: 1px solid var(--line);
+}
+
+.decision .decision-option:has(input:checked) {
+  background: var(--raised);
+}
+
+.decision .decision-option label::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+.decision .decision-option input {
+  position: relative;
+  z-index: 1;
+}
+
+.decision .decision-option .decision-consequence {
+  position: relative;
+  pointer-events: none;
+}
+
+/* Answer in your own words: the Other choice, a card after the options. */
+.decision-other {
+  justify-content: flex-start;
+  width: 100%;
+  border-style: dashed;
+}
+
+.decision-more > summary {
+  cursor: pointer;
+  color: var(--fg-2);
+  padding-block: var(--space-4);
+}
+
+.decision-more > .decision-checks {
+  margin-top: var(--space-8);
+}
+
+@media (max-width: 1099px) {
+  .today {
+    grid-template-columns: minmax(260px, 320px) minmax(0, 1fr);
+  }
+
+  .shell:has(> .page.today-page) {
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  .page.today-page {
+    grid-row: 2;
+  }
+
+  .today-detail {
+    padding-inline: var(--space-24);
+  }
+}
+
+/* A phone: the list or the question, the page scrolls, and the action row sticks to the window's bottom in thumb reach. */
+@media (max-width: 719px) {
+  .shell:has(> .page.today-page) {
+    height: auto;
+  }
+
+  .today {
+    display: block;
+    height: auto;
+  }
+
+  .today-list,
+  .today-detail {
+    overflow: visible;
+  }
+
+  .today-list {
+    padding: var(--space-16) var(--space-8);
+    border-right: 0;
+    background: none;
+  }
+
+  .today-detail {
+    padding: var(--space-8) 18px 0;
+  }
+
+  .today[data-open] .today-list,
+  .today:not([data-open]) .today-detail {
+    display: none;
+  }
+
+  .today-back {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    color: var(--fg-2);
+    text-decoration: none;
+  }
+
+  .today-row {
+    padding-block: var(--space-12);
+  }
+
+  .today-row-title {
+    font-size: 15px;
+    white-space: normal;
+  }
+
+  /* Pinned to the window's bottom, in thumb reach however short the question; the pane keeps room for it. */
+  .today-detail {
+    padding-bottom: calc(6rem + env(safe-area-inset-bottom));
+  }
+
+  .today-detail .decision[data-today] > .decision-actions {
+    position: fixed;
+    z-index: 4;
+    inset-inline: 0;
+    bottom: 0;
+    padding-inline: 18px;
+  }
+
+  .decision[data-today] > .decision-actions > [data-slot="button"]:first-child {
+    flex: 1;
+  }
+
+  /* Nothing is open while the list shows alone. */
+  .today-row[aria-current] {
+    background: none;
+  }
+
+  html {
+    scroll-padding-bottom: calc(7rem + env(safe-area-inset-bottom));
+  }
+}
+
+/* On touch, every control is at least 44px high. */
+@media (pointer: coarse) {
+  .today [data-slot="button"],
+  .today .control,
+  .today-row,
+  .decision-more > summary,
+  .decision .decision-option,
+  .decision-settled > summary,
+  .snooze-choices [data-slot="button"],
+  .shell-nav [data-slot="button"],
+  .nav-link {
+    min-height: 44px;
+  }
+
+  .decision-more > summary,
+  .today-detail :is(.decision-details, .metadata) a {
+    display: flex;
+    align-items: center;
+  }
+
+  .today-detail :is(.decision-details, .metadata) a {
+    display: inline-flex;
+    min-height: 44px;
+  }
+}
+
+/* Where the roof sign goes (#2306 draws it): the waiting count, marked while any question waits. */
+.shell-sign {
+  margin-inline-end: auto;
+  color: var(--fg-3);
+}
+
+.shell-sign[data-lit] {
+  color: var(--attn);
+  font-weight: var(--weight-semibold);
+}
+
+.today-empty {
   display: grid;
-  gap: var(--space-8);
+  gap: var(--space-4);
+  padding: var(--space-8);
+}
+
+.today-empty > p {
+  margin: 0;
 }

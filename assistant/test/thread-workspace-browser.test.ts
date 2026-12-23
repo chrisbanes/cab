@@ -409,7 +409,8 @@ async function placeKept(
   assert.deepEqual(await caret(), [4, 7]);
   await near(before);
   showAlerts();
-  await page.locator(".notifications").waitFor();
+  // Below 1100px the alerts setup sits in the header's closed menu.
+  await page.locator(".notifications").waitFor({ state: "attached" });
   await near(before);
   // On a narrow screen, typing after the place is restored keeps the growing composer in view,
   // its caret line by line.

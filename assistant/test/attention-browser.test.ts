@@ -65,9 +65,17 @@ async function askedOnce(f: Fixture, deadline?: string) {
 }
 
 const decisions = (page: Page) =>
-  page.getByRole("region", { name: "Decisions" }).locator(".decision");
-const snoozed = (page: Page) =>
-  page.getByRole("region", { name: "Snoozed" }).locator(".snoozed-decision");
+  page.locator('.today-detail > article[id^="decision-"]');
+
+/** Opens the first row under Today's Snoozed and returns its question. */
+async function snoozed(page: Page) {
+  await page
+    .getByRole("region", { name: "Snoozed" })
+    .locator(".today-row")
+    .first()
+    .click();
+  return page.locator('.today-detail > article[id^="snoozed-"]');
+}
 
 test("an alert's link opened signed out leads through sign-in to its decision, marked, with nothing answered", async (t, browser) => {
   const f = await createFixture(t);
@@ -94,8 +102,9 @@ test("an alert's link opened signed out leads through sign-in to its decision, m
       (await page.evaluate(() => document.activeElement?.id)) ===
       `decision-${decisionId}`,
   );
-  await card.getByText("Open", { exact: true }).waitFor();
+  // At risk is its one state chip: no Open badge besides it.
   await card.getByText(/^▲ At risk · /).waitFor();
+  assert.equal(await card.getByText("Open", { exact: true }).count(), 0);
   assert.deepEqual(
     f.db
       .prepare(
@@ -138,23 +147,13 @@ test("a decision is snoozed and woken in Today, and its thread's snooze hides it
   await page.locator('summary[aria-label="Snooze decision"]').click();
   await page.getByRole("button", { name: "For 1 hour" }).click();
   // Sent once its 5-second Undo window ends.
-  await snoozed(page)
-    .first()
-    .getByText(/^◷ Snoozed · until /)
-    .waitFor({ timeout: 10_000 });
-  await until(async () => (await decisions(page).count()) === 0);
-  await snoozed(page)
-    .first()
-    .getByRole("button", { name: "End snooze" })
-    .click();
+  await until(async () => (await decisions(page).count()) === 0, 10_000);
+  const asleep = await snoozed(page);
+  await asleep.getByText(/^◷ Snoozed · until /).waitFor();
+  await asleep.getByRole("button", { name: "End snooze" }).click();
   await decisions(page).first().waitFor();
 
-  // Open in thread is in the opened card.
-  await decisions(page)
-    .first()
-    .getByRole("heading")
-    .getByRole("button")
-    .click();
+  // Open in thread is in the open question.
   await decisions(page)
     .first()
     .getByRole("link", { name: "Open in thread" })
@@ -167,11 +166,9 @@ test("a decision is snoozed and woken in Today, and its thread's snooze hides it
     .getByText(/^Snoozed until /)
     .waitFor();
   await page.getByRole("link", { name: "Today" }).click();
-  await snoozed(page)
-    .first()
-    .getByText(/^◷ Snoozed · until /)
-    .waitFor();
-  await snoozed(page).first().getByText("Snoozed with its thread").waitFor();
+  const withThread = await snoozed(page);
+  await withThread.getByText(/^◷ Snoozed · until /).waitFor();
+  await withThread.getByText("Snoozed with its thread").waitFor();
   assert.equal(await decisions(page).count(), 0);
   // Found again through Threads, which lists it under Snoozed meanwhile.
   await page.getByRole("link", { name: "Threads" }).click();
@@ -460,12 +457,12 @@ test("an unconfirmed snooze keeps Retry when a poll moves its decision to Snooze
   // Sent once its Undo window ends. The snooze was recorded, so the next poll moves the
   // decision, and why is announced.
   await until(() => bodies.length === 1, 10_000);
-  const row = snoozed(page).first();
-  await row.getByText(/couldn't confirm/).waitFor({ timeout: 10_000 });
   await page
     .getByRole("status")
     .getByText("Decision snoozed. No decisions left.")
-    .waitFor();
+    .waitFor({ timeout: 10_000 });
+  const row = await snoozed(page);
+  await row.getByText(/couldn't confirm/).waitFor();
   await row.getByRole("button", { name: "Retry" }).click();
   await until(() => bodies.length === 2);
   assert.deepEqual(bodies[1], bodies[0]);
@@ -507,7 +504,6 @@ test("while a decision's snooze is in flight it can't be answered or dismissed, 
   const { decisionId } = await askedOnce(f);
   await page.reload();
   const card = page.locator(`#decision-${decisionId}`);
-  await card.getByRole("heading").getByRole("button").click();
   await card.getByRole("textbox").fill("The 9:15");
   const answers: unknown[] = [];
   await page.route(/\/decisions\/[^/]+\/(answer|dismiss)$/, (route) => {
@@ -540,7 +536,7 @@ test("while a decision's snooze is in flight it can't be answered or dismissed, 
     .evaluate((form: HTMLFormElement) => form.requestSubmit());
   assert.equal(await card.getByRole("textbox").inputValue(), "The 9:15");
   release();
-  await snoozed(page).first().waitFor();
+  await snoozed(page);
   assert.deepEqual(answers, []);
 });
 
