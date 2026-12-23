@@ -296,7 +296,11 @@ export function PendingActionsProvider({
         remove(commandId);
       } catch (error) {
         clearTimeout(timeout);
-        if (gone) return;
+        // Still counted by a sign-out already draining, which would otherwise clear its record.
+        if (gone) {
+          put({ ...action, phase: "unconfirmed" });
+          return;
+        }
         const code =
           error instanceof ClientError ? error.code : "command-outcome-unknown";
         // Not known to be refused: kept, stored, for Retry under the same command id or Discard.
