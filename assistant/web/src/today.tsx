@@ -1251,7 +1251,7 @@ function CardFrame({
             : {})}
         >
           {frame.name}
-          <ArrowUpRight aria-hidden="true" size={12} />
+          <OpensElsewhere />
         </a>
       ) : (
         <span className="decision-asker">{frame.name}</span>
@@ -1272,6 +1272,15 @@ function CardFrame({
   );
 }
 
+/** The ↗ after a link, kept on the line of its last word. */
+function OpensElsewhere() {
+  return (
+    <span className="opens-elsewhere" aria-hidden="true">
+      <ArrowUpRight size={12} />
+    </span>
+  );
+}
+
 /** "Continue in ‹source›", with an opens-elsewhere icon: the way back to where it was asked. */
 function ContinueInSource({ decision }: { decision: AssistantDecision }) {
   const link = sourceLink(decision, onIos());
@@ -1285,7 +1294,7 @@ function ContinueInSource({ decision }: { decision: AssistantDecision }) {
           : {})}
       >
         Continue in {link.name}
-        <ArrowUpRight aria-hidden="true" size={12} />
+        <OpensElsewhere />
       </a>
     </p>
   );

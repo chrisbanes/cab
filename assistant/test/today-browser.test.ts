@@ -2271,6 +2271,39 @@ test("on a phone Today shows the list or one question, and Back returns to the l
   assert.equal(new URL(page.url()).pathname, "/today");
 });
 
+test("on a phone the header stays pinned at the top, and is as high on New thread as on Today", async (t, browser) => {
+  const { f, page } = await signedInPage(t, browser);
+  await askedThree(
+    f,
+    page,
+    Array.from({ length: 14 }, (_, i) => ({
+      question: `Which stop is number ${i + 1}?`,
+    })),
+  );
+  await page.setViewportSize({ width: 390, height: 844 });
+  const nav = page.getByRole("navigation", { name: "Main" });
+  const menu = nav.getByRole("button", { name: "Menu" });
+
+  await menu.click();
+  await nav.getByRole("link", { name: "Today" }).click();
+  await page.locator(".today-row").last().scrollIntoViewIfNeeded();
+  assert.ok((await page.evaluate(() => window.scrollY)) > 0);
+  const today = (await nav.boundingBox())!;
+  assert.equal(today.y, 0);
+
+  await menu.click();
+  await nav.getByRole("link", { name: "New thread" }).click();
+  await page.getByLabel("Message").waitFor();
+  assert.equal((await nav.boundingBox())!.height, today.height);
+  // What an in-page link or focused field scrolls to lands below the header.
+  assert.equal(
+    await page.evaluate(
+      () => getComputedStyle(document.documentElement).scrollPaddingTop,
+    ),
+    `${today.height}px`,
+  );
+});
+
 test("on touch every control in Today is at least 44px high, and no asker's name gives way to its note", async (t, browser) => {
   const f = await createFixture(t);
   const web = await f.startWeb();

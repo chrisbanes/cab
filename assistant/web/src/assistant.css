@@ -179,6 +179,7 @@
 /* The day alone is underlined. */
 .decision-earlier-day {
   text-decoration: underline;
+  white-space: nowrap;
 }
 
 .today .resource-status {
@@ -932,6 +933,16 @@ html,
   font-size: 15px;
 }
 
+/* Preflight makes an svg a block. This one is inline, and the word joiner, kept out of the
+   link's text, forbids the line break an icon otherwise allows before itself. */
+.opens-elsewhere::before {
+  content: "\2060";
+}
+
+.opens-elsewhere svg {
+  display: inline;
+}
+
 .decision-asker,
 .decision-asker-note,
 .decision-asked {
@@ -1430,14 +1441,6 @@ input:focus-visible ~ .decision-key {
 @media (max-width: 1099px) {
   .today {
     grid-template-columns: minmax(260px, 320px) minmax(0, 1fr);
-  }
-
-  .shell:has(> .page.today-page) {
-    grid-template-rows: auto minmax(0, 1fr);
-  }
-
-  .page.today-page {
-    grid-row: 2;
   }
 
   .today-detail {
