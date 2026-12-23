@@ -16,9 +16,8 @@ always match. Additive response fields are compatible with open tabs: the web ap
 ignores fields it does not know. Enum values stay strict: a tab opened before an upgrade that adds
 one, such as the decision `kind` `notice`, rejects Today or a thread once the response holds it, and
 works again after a reload. A new enum value does not bump `apiVersion`. A change that removes,
-renames or changes a field does. The outside client (`cab-assistant ask` and `cab-assistant mcp`)
-also ignores response fields it does not know, from this release on; clients installed before it
-still refuse them.
+renames or changes a field does. The outside client (`cab-assistant ask`, `notify` and `mcp`)
+also ignores response fields it does not know; older installed clients still refuse them.
 
 **Implemented:** starting a thread, follow-up messages that each start a task in it,
 reading a thread, recording each finished run's reply, one Inbox row per thread, Today,
