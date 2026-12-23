@@ -7,7 +7,7 @@ import {
   randomUUID,
 } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
@@ -389,13 +389,70 @@ export function browserTest(
   });
 }
 
+/**
+ * Fake `gh` and `t3` commands for repository tasks, with the config `sources` that name them. Each
+ * answers what the test set for a pull request or a thread, and fails for any other.
+ */
+export async function fakeRepositoryTools(t: Pick<TestContext, "after">) {
+  const dir = await mkdtemp(join(tmpdir(), "cab-fake-tools-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await mkdir(join(dir, "userdata"));
+  await writeFile(join(dir, "userdata", "environment-id"), "env-1\n");
+  const command = async (name: string, script: string) => {
+    const path = join(dir, name);
+    await writeFile(path, `#!/bin/sh\n${script}\n`);
+    await chmod(path, 0o755);
+    return path;
+  };
+  // gh pr view NUMBER --repo OWNER/REPO …
+  const gh = await command("gh", `cat "${dir}/pr-$(basename "$5")-$3"`);
+  // t3 thread show … -- ID
+  const t3 = await command("t3", `for id; do :; done; cat "${dir}/thread-$id"`);
+  return {
+    sources: {
+      github: { executable: gh },
+      t3: { executable: t3, baseDir: dir },
+    },
+    /** What GitHub says of a pull request in the repository named `repo`, whoever owns it. */
+    pullRequest: (
+      repo: string,
+      number: number,
+      state: "OPEN" | "CLOSED" | "MERGED",
+    ) =>
+      writeFile(
+        join(dir, `pr-${repo}-${number}`),
+        JSON.stringify({
+          state,
+          mergedAt: state === "MERGED" ? "2026-12-01T10:00:00Z" : null,
+        }),
+      ),
+    /** What T3 Code says of a thread. */
+    thread: (id: string, status: "running" | "completed", updatedAt: number) =>
+      writeFile(
+        join(dir, `thread-${id}`),
+        JSON.stringify({
+          thread: {
+            threadId: id,
+            status,
+            activeRunId: status === "running" ? "run-1" : null,
+            updatedAt: new Date(updatedAt).toISOString(),
+          },
+          messages: [],
+        }),
+      ),
+    /** The pull request or thread can no longer be read. */
+    lose: (file: `pr-${string}` | `thread-${string}`) => rm(join(dir, file)),
+  };
+}
+
 /** A signed-in Chromium page on a fixture with the web app served. */
 export async function signedInPage(
   t: TestContext,
   browser: Browser,
   path = "/today",
+  config?: Config,
 ) {
-  const f = await createFixture(t);
+  const f = await createFixture(t, config);
   const web = await f.startWeb();
   const page = await browser.newPage({
     viewport: { width: 1366, height: 900 },

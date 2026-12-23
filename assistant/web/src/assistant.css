@@ -1188,6 +1188,104 @@ html,
   white-space: nowrap;
 }
 
+/* Repositories in Today: the filter, a quiet lead, and a task's page. */
+.today-repositories {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4) var(--space-12);
+  min-width: 0;
+}
+
+.today-filter {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: var(--space-8);
+  min-width: 0;
+}
+
+.today-filter > select {
+  min-width: 0;
+  max-width: 220px;
+  text-overflow: ellipsis;
+}
+
+.today-outside {
+  padding: var(--space-4) 0;
+  border: 0;
+  background: none;
+  color: var(--fg-2);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.lead-note p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.task-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  justify-self: start;
+  color: inherit;
+}
+
+.task-values {
+  display: grid;
+  gap: var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.task-detail > p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* The steps a task passes through; the one it is at is bold. */
+.task-progress {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4) var(--space-8);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--fg-2);
+}
+
+.task-progress > li + li::before {
+  content: "›" / "";
+  margin-inline-end: var(--space-8);
+  font-weight: var(--weight-regular);
+}
+
+.task-progress > [aria-current] {
+  color: var(--fg);
+  font-weight: var(--weight-semibold);
+}
+
+.task-history-heading {
+  padding: 0;
+}
+
+.task-history {
+  display: grid;
+  gap: var(--space-12);
+  margin: 0;
+  padding: 0 0 var(--space-32);
+  list-style: none;
+}
+
+.task-history > li {
+  display: grid;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}
+
 /* The question pane: its body scrolls, the action row stays at its bottom. */
 .today-detail {
   display: grid;
@@ -2299,7 +2397,10 @@ kbd {
     align-items: center;
   }
 
-  .decision-row-link {
+  .decision-row-link,
+  .task-link,
+  .today-outside,
+  .today-filter > select {
     min-height: 44px;
   }
 }

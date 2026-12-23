@@ -3,16 +3,24 @@ import { readFile } from "node:fs/promises";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
-import { assistantApiVersion, outsideSourceAsSentSchema } from "./contracts.js";
 import {
+  assistantApiVersion,
+  assistantRepositoryTaskCreateSchema,
+  assistantRepositoryTaskUpdateSchema,
+  outsideSourceAsSentSchema,
+} from "./contracts.js";
+import {
+  addRepositoryTask,
   askDecision,
   OutsideClientError,
   listDecisions,
+  listRepositoryTasks,
   type OutsideConnection,
   outsideAsk,
   outsideNotice,
   readNextCheckIn,
   updateDecision,
+  updateRepositoryTask,
   waitForDecision,
   withdrawDecision,
 } from "./outside-client.js";
@@ -21,6 +29,8 @@ import { evidenceSchema } from "./questions.js";
 
 /** How long `cab_wait` waits by default: under Codex's 60-second default tool timeout. */
 const defaultWaitSeconds = 50;
+/** How many of a task's latest changes `cab_list_tasks` returns. */
+const listedHistory = 10;
 
 const text = (value: string, isError = false) => ({
   content: [{ type: "text" as const, text: value }],
@@ -113,6 +123,28 @@ const placeFields = {
     ),
 };
 
+const taskShape = assistantRepositoryTaskCreateSchema.shape;
+const taskChanges = assistantRepositoryTaskUpdateSchema.shape;
+const taskWords = {
+  title: "What the task is: one line of at most 200 characters",
+  stage:
+    "queued (up next), planning, working, reviewing, merging, stopped (it cannot go on), held (do not start it), done or cancelled",
+  note: "Where it stands now, in one line of at most 300 characters. Never put secrets in it",
+  issue: "Its GitHub issue number",
+  pr: "Its pull request number. cab reads from GitHub whether it has merged",
+  waitsFor: "The ids of the tasks in this repository it waits for",
+  files:
+    "The files it expects to change, so tasks that would clash don't run together",
+  thread: "The id of the T3 thread working the task",
+};
+
+/**
+ * The T3 thread this server's agent runs in, which T3 Code sets in its environment; undefined
+ * elsewhere, or when it is not a thread id.
+ */
+const callingThread = () =>
+  taskShape.caller.safeParse(process.env.T3CODE_THREAD_ID).data;
+
 /**
  * What the server tells every client about using cab, from the cab skill: its description is
  * line 1, the one line Codex shows before loading the tools, then the skill's body.
@@ -129,8 +161,8 @@ export async function mcpInstructions(): Promise<string> {
 }
 
 /**
- * `cab-assistant mcp`: serves `cab_ask`, `cab_notify`, `cab_wait`, `cab_update`, `cab_withdraw`, `cab_list_open` and
- * `cab_next_check_in` over stdio until stdin closes. Only the protocol goes to stdout. Tool
+ * `cab-assistant mcp`: serves `cab_ask`, `cab_notify`, `cab_wait`, `cab_update`, `cab_withdraw`, `cab_list_open`,
+ * `cab_next_check_in` and the repository task tools (`cab_add_task`, `cab_update_task`, `cab_list_tasks`) over stdio until stdin closes. Only the protocol goes to stdout. Tool
  * results carry `OutsideClientError` messages, which never quote the credential.
  */
 export async function serveMcp(
@@ -163,6 +195,12 @@ export async function serveMcp(
       inputSchema: {
         ...contentFields,
         ...placeFields,
+        task: z
+          .string()
+          .optional()
+          .describe(
+            "The id of the repository task it is about, from cab_add_task or cab_list_tasks; leave it out when it is about none",
+          ),
       },
     },
     async (args, { signal }) => {
@@ -459,6 +497,142 @@ export async function serveMcp(
         const nextCheckInAt = await readNextCheckIn(outside(signal));
         return text(
           JSON.stringify({ apiVersion: assistantApiVersion, nextCheckInAt }),
+        );
+      } catch (error) {
+        if (!(error instanceof OutsideClientError)) throw error;
+        return text(error.message, true);
+      }
+    },
+  );
+
+  server.registerTool(
+    "cab_add_task",
+    {
+      description:
+        "Add a task to a repository the operator added to cab, so it shows in their Today. cab keeps the record and " +
+        "runs nothing. Returns {apiVersion, task} as JSON; keep task.id. Check cab_list_tasks first: the task may be there already.",
+      inputSchema: z.strictObject({
+        repository: taskShape.repository.describe(
+          "The repository's GitHub name, owner/repo",
+        ),
+        title: taskShape.title.describe(taskWords.title),
+        stage: taskShape.stage.describe(
+          `${taskWords.stage}; queued by default`,
+        ),
+        note: taskShape.note.describe(taskWords.note),
+        issue: taskShape.issue.describe(taskWords.issue),
+        pr: taskShape.pr.describe(taskWords.pr),
+        waitsFor: taskShape.waitsFor.describe(taskWords.waitsFor),
+        files: taskShape.files.describe(taskWords.files),
+        thread: taskShape.thread.describe(
+          `${taskWords.thread}. Left out, a task under way takes the T3 thread you run in, unless that is the repository's lead`,
+        ),
+        commandId: z
+          .string()
+          .optional()
+          .describe(
+            "A UUID keying the request; resend the same one, with the same fields, to retry it",
+          ),
+      }),
+    },
+    async ({ commandId = randomUUID(), ...task }, { signal }) => {
+      try {
+        const added = await addRepositoryTask(outside(signal), {
+          ...task,
+          commandId,
+          caller: callingThread(),
+        });
+        return text(
+          JSON.stringify({ apiVersion: assistantApiVersion, task: added }),
+        );
+      } catch (error) {
+        if (!(error instanceof OutsideClientError)) throw error;
+        const unknown = error.status === undefined || error.status >= 500;
+        return text(
+          unknown
+            ? `${error.message}; retry with commandId ${commandId}`
+            : error.message,
+          true,
+        );
+      }
+    },
+  );
+
+  server.registerTool(
+    "cab_update_task",
+    {
+      description:
+        "Change a repository task: send only what changed, null to clear a field. Update it as the work moves on, " +
+        "whoever does it; the last update wins and is safe to repeat. Returns {apiVersion, task} as JSON.",
+      inputSchema: z.strictObject({
+        id: z.string().describe("task.id from cab_add_task or cab_list_tasks"),
+        title: taskChanges.title.describe(taskWords.title),
+        stage: taskChanges.stage.describe(taskWords.stage),
+        note: taskChanges.note.describe(taskWords.note),
+        issue: taskChanges.issue.describe(taskWords.issue),
+        pr: taskChanges.pr.describe(taskWords.pr),
+        waitsFor: taskChanges.waitsFor.describe(
+          `${taskWords.waitsFor}: the whole list again`,
+        ),
+        files: taskChanges.files.describe(
+          `${taskWords.files}: the whole list again`,
+        ),
+        thread: taskChanges.thread.describe(
+          `${taskWords.thread}. Left out, a task under way with none takes the T3 thread you run in, unless that is the repository's lead`,
+        ),
+      }),
+    },
+    async ({ id, ...changes }, { signal }) => {
+      try {
+        const task = await updateRepositoryTask(outside(signal), id, {
+          ...changes,
+          caller: callingThread(),
+        });
+        return text(JSON.stringify({ apiVersion: assistantApiVersion, task }));
+      } catch (error) {
+        if (!(error instanceof OutsideClientError)) throw error;
+        return text(error.message, true);
+      }
+    },
+  );
+
+  server.registerTool(
+    "cab_list_tasks",
+    {
+      description:
+        "Read back everything cab holds on a repository: the operator's settings (leadThread, slots, mergeWithoutAsking), " +
+        "its tasks (all unfinished ones and those finished in the last 7 days), and the questions asked about them with the " +
+        "operator's answers. Start here when you start, resume or lose your context. A held task is not to be started. " +
+        "prFact and threadFact are what cab read from GitHub and T3 itself: unavailable means it couldn't check, so check yourself. " +
+        "Returns {apiVersion, repository, questions, yourThread} as JSON; history is the last changes of each unfinished task.",
+      inputSchema: {
+        repository: taskShape.repository.describe(
+          "The repository's GitHub name, owner/repo",
+        ),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ repository: name }, { signal }) => {
+      try {
+        const { repository, questions, apiVersion } = await listRepositoryTasks(
+          outside(signal),
+          name,
+        );
+        return text(
+          JSON.stringify({
+            apiVersion,
+            repository: {
+              ...repository,
+              // Kept short: clients cut a long tool result.
+              tasks: repository.tasks.map(({ history, ...task }) =>
+                task.finishedAt === null
+                  ? { ...task, history: history.slice(-listedHistory) }
+                  : task,
+              ),
+            },
+            questions,
+            yourThread: callingThread() ?? null,
+          }),
         );
       } catch (error) {
         if (!(error instanceof OutsideClientError)) throw error;

@@ -52,6 +52,8 @@ import {
 } from "./redaction.js";
 import { fetchPushTransport, type PushTransport } from "./push.js";
 import { Replies } from "./replies.js";
+import { Repositories } from "./repositories.js";
+import { RepositoryFacts } from "./repository-facts.js";
 import { Runner } from "./runner.js";
 import { type Agent, agentSchema, type Runtime } from "./runtime.js";
 import { StandingInstructions } from "./standing-instructions.js";
@@ -77,6 +79,8 @@ import { Watches } from "./watches.js";
  * `sources.t3.executable` is the absolute path of the `t3` command replies are sent with (`t3` on
  * the service's PATH when omitted); `sources.t3.baseDir` is the T3 base directory it is passed as
  * `--base-dir` (T3's own default, `T3CODE_HOME` or `~/.t3`, when omitted).
+ * `sources.github.executable` is the absolute path of the `gh` command that says whether a
+ * repository task's pull request has merged (`gh` on the service's PATH when omitted).
  */
 export const configSchema = z
   .object({
@@ -135,6 +139,17 @@ export const configSchema = z
           })
           .strict()
           .optional(),
+        github: z
+          .object({
+            executable: z
+              .string()
+              .min(1)
+              .max(4096)
+              .refine(isAbsolute, { error: "is not an absolute path" })
+              .optional(),
+          })
+          .strict()
+          .optional(),
       })
       .strict()
       .optional(),
@@ -158,6 +173,8 @@ export class AssistantService {
   readonly assistant: Assistant;
   readonly attention: Attention;
   readonly replies: Replies;
+  readonly repositories: Repositories;
+  private readonly facts: RepositoryFacts;
   readonly watches: Watches;
   readonly standingInstructions: StandingInstructions;
   readonly credentials: CredentialStore;
@@ -201,6 +218,18 @@ export class AssistantService {
       exclusions: () => this.exclusions(),
       t3: () => this.config()?.sources?.t3 ?? {},
     });
+    this.facts = new RepositoryFacts({
+      now,
+      t3: () => this.config()?.sources?.t3 ?? {},
+      gh: () => this.config()?.sources?.github?.executable,
+    });
+    this.repositories = new Repositories({
+      db,
+      now,
+      facts: this.facts,
+      t3WebUrl: () => this.config()?.sources?.t3?.webUrl,
+      questions: (id, access) => this.assistant.repositoryQuestions(id, access),
+    });
     this.runner = new Runner({
       db,
       dataDir: options.dataDir,
@@ -239,6 +268,7 @@ export class AssistantService {
       t3WebUrl: () => this.config()?.sources?.t3?.webUrl,
       dismissed: (taskId) => this.watches.finished(taskId),
       watchGaps: () => this.watches.gaps(),
+      repositories: (access) => this.repositories.overview(access),
     });
     this.watches = new Watches({
       db,
@@ -593,6 +623,7 @@ export class AssistantService {
     await Promise.allSettled([
       this.attention.stop(),
       this.replies.stop(),
+      this.facts.stop(),
       ...[...this.runtimes.values()].map((runtime) => runtime.stop()),
     ]);
     await stopping;

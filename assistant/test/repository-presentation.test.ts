@@ -1,0 +1,132 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { AssistantRepositoryTask } from "../server/contracts.js";
+import {
+  changesNote,
+  leadNote,
+  pullRequestNote,
+  repositoryRefusal,
+  taskExcerpt,
+  threadIdFrom,
+  threadNote,
+} from "../web/src/repository-presentation.js";
+
+const now = new Date(2026, 11, 23, 15).getTime();
+const task = (overrides: Partial<AssistantRepositoryTask>) =>
+  ({
+    stage: "working",
+    note: null,
+    pr: null,
+    prFact: null,
+    waitsFor: [],
+    threadFact: null,
+    ...overrides,
+  }) as AssistantRepositoryTask;
+
+test("a pull request says what GitHub said, or that cab couldn't check", () => {
+  const note = (
+    state: NonNullable<AssistantRepositoryTask["prFact"]>["state"],
+  ) => pullRequestNote({ pr: 12, prFact: { state, mergedAt: null } });
+  assert.equal(note("merged"), "PR #12 merged");
+  assert.equal(note("open"), "PR #12 not merged");
+  assert.equal(note("closed"), "PR #12 closed without merging");
+  assert.equal(note("checking"), "PR #12: checking GitHub…");
+  assert.equal(note("unavailable"), "PR #12: couldn't check GitHub");
+  assert.equal(pullRequestNote({ pr: null, prFact: null }), null);
+});
+
+test("a task's thread says whether its agent runs, or that cab couldn't check", () => {
+  const note = (
+    state: "running" | "idle" | "checking" | "unavailable",
+    lastActiveAt: number | null = null,
+  ) => threadNote({ threadFact: { state, lastActiveAt } }, now, "en-GB");
+  assert.equal(note("running", now), "Agent running");
+  assert.match(
+    note("idle", now - 60_000)!,
+    /^Agent not running, last active .*14:59/,
+  );
+  assert.equal(note("checking"), "Checking T3 Code…");
+  assert.equal(note("unavailable"), "Couldn't check T3 Code");
+});
+
+test("a task's row gives its waits only before it starts, then its pull request and note", () => {
+  const waitsFor = [
+    { id: "a", title: "A", stage: "working" as const },
+    { id: "b", title: "B", stage: "done" as const },
+  ];
+  assert.equal(
+    taskExcerpt(task({ stage: "queued", waitsFor, note: "Small" })),
+    "Waits for 1 task · Small",
+  );
+  assert.equal(
+    taskExcerpt(
+      task({
+        waitsFor,
+        pr: 3,
+        prFact: { state: "open", mergedAt: null },
+        note: "In review",
+      }),
+    ),
+    "PR #3 not merged · In review",
+  );
+});
+
+test("a quiet lead says when it was last heard from; one cab couldn't check never reads quiet", () => {
+  const note = (
+    status: "idle" | "active" | "checking" | "quiet" | "unavailable",
+    lastActiveAt: number | null = null,
+  ) =>
+    leadNote(
+      { name: "octo/alpha", lead: { status, lastActiveAt, links: null } },
+      now,
+      "en-GB",
+    );
+  const quiet = note("quiet", now - 2 * 60 * 60_000);
+  assert.equal(quiet?.quiet, true);
+  assert.match(
+    quiet!.words,
+    /^The lead of octo\/alpha has gone quiet with tasks under way\. Last heard from .*13:00/,
+  );
+  assert.deepEqual(note("unavailable"), {
+    quiet: false,
+    words: "Couldn't check whether the lead of octo/alpha is active.",
+  });
+  for (const status of ["idle", "active", "checking"] as const)
+    assert.equal(note(status), null);
+});
+
+test("a task's history says what changed", () => {
+  assert.equal(
+    changesNote({ stage: "reviewing", pr: 12, note: "Checks run" }),
+    "Moved to Reviewing · PR #12 · Checks run",
+  );
+  assert.equal(
+    changesNote({ note: null, thread: null, waitsFor: [], files: ["a", "b"] }),
+    "Waits for nothing · Expects to change 2 files · Thread removed · Note removed",
+  );
+});
+
+test("the lead's thread is taken from its id or a T3 Code link", () => {
+  const id = "mcp:launch:06ab";
+  for (const pasted of [
+    ` ${id} `,
+    `t3-thread://v2/env-1/${id}`,
+    `https://app.t3.codes/threads/env-1/${encodeURIComponent(id)}`,
+  ])
+    assert.equal(threadIdFrom(pasted), id, pasted);
+});
+
+test("a refused repository says which field to fix", () => {
+  assert.equal(
+    repositoryRefusal("add", "invalid-input", ["name"]),
+    "Name the repository as owner/repo.",
+  );
+  assert.equal(
+    repositoryRefusal("add", "conflict"),
+    "That repository is already in cab.",
+  );
+  assert.equal(
+    repositoryRefusal("save", "unavailable"),
+    "Couldn't save the repository. Try again.",
+  );
+});

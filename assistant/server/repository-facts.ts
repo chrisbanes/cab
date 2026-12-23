@@ -1,0 +1,211 @@
+import { execFile } from "node:child_process";
+import { z } from "zod";
+import type { PullRequestFact, ThreadFact } from "./contracts.js";
+import { type T3Settings, t3EnvironmentId } from "./replies.js";
+
+const timeoutMs = 10_000;
+const maxBytes = 1024 * 1024;
+const concurrent = 4;
+/** How long a fact is used before it is read again, and before it is too old to show meanwhile. */
+const freshMs = 30_000;
+const shownMs = 2 * 60_000;
+
+const pullRequestOutput = z.object({
+  state: z.enum(["OPEN", "CLOSED", "MERGED"]),
+  mergedAt: z.iso.datetime({ offset: true }).nullable(),
+});
+const threadOutput = z.object({
+  thread: z.object({
+    threadId: z.string(),
+    status: z.string(),
+    activeRunId: z.string().nullish(),
+    updatedAt: z.iso.datetime({ offset: true }),
+  }),
+});
+
+export interface FactsOptions {
+  now: () => number;
+  /** `config.json`'s `sources.t3` and `sources.github`. */
+  t3: () => T3Settings;
+  gh: () => string | undefined;
+}
+
+interface Entry<T> {
+  fact: T;
+  /** When it was read; null before the first read ends. */
+  readAt: number | null;
+  reading: boolean;
+}
+
+/**
+ * What cab reads itself about repository tasks, never an agent's word: whether a pull request has
+ * merged, from the signed-in `gh`, and whether a T3 thread on this machine is running and when it
+ * was last active, from `t3 thread show`. A read returns what is known at once and refreshes it in
+ * the background; `settled` waits for those refreshes. A failed one says `unavailable`, never the
+ * last known answer; a merge never changes, so it is kept.
+ */
+export class RepositoryFacts {
+  // shortcut: entries are never dropped, a few dozen bytes for each PR and thread listed since the
+  // service started; evict old ones if a service lists many thousands.
+  private readonly pullRequests = new Map<string, Entry<PullRequestFact>>();
+  private readonly threads = new Map<string, Entry<ThreadFact>>();
+  private readonly pending = new Set<Promise<void>>();
+  private readonly waiting: (() => void)[] = [];
+  private running = 0;
+  private readonly stopping = new AbortController();
+
+  constructor(private readonly options: FactsOptions) {}
+
+  pullRequest(repository: string, number: number): PullRequestFact {
+    return this.current(
+      this.pullRequests,
+      `${repository}#${number}`,
+      { state: "checking", mergedAt: null },
+      { state: "unavailable", mergedAt: null },
+      async () => {
+        const { state, mergedAt } = pullRequestOutput.parse(
+          await this.run(this.options.gh() ?? "gh", [
+            "pr",
+            "view",
+            String(number),
+            "--repo",
+            repository,
+            "--json",
+            "state,mergedAt",
+          ]),
+        );
+        return state === "MERGED"
+          ? {
+              state: "merged",
+              mergedAt: mergedAt ? Date.parse(mergedAt) : null,
+            }
+          : { state: state === "OPEN" ? "open" : "closed", mergedAt: null };
+      },
+      (fact) => fact.state === "merged",
+    );
+  }
+
+  thread(id: string): ThreadFact {
+    return this.current(
+      this.threads,
+      id,
+      { state: "checking", lastActiveAt: null },
+      { state: "unavailable", lastActiveAt: null },
+      async () => {
+        const { executable, baseDir } = this.options.t3();
+        const { thread } = threadOutput.parse(
+          await this.run(executable ?? "t3", [
+            "thread",
+            "show",
+            ...(baseDir ? ["--base-dir", baseDir] : []),
+            "--json",
+            "--messages",
+            "1",
+            // A thread id may start with "-": it must not read as a flag.
+            "--",
+            id,
+          ]),
+        );
+        if (thread.threadId !== id) throw new Error("another thread");
+        return {
+          state:
+            thread.activeRunId || thread.status === "running"
+              ? "running"
+              : "idle",
+          lastActiveAt: Date.parse(thread.updatedAt),
+        };
+      },
+    );
+  }
+
+  /** This machine's T3 environment, which its threads' links name. */
+  environmentId(): Promise<string | undefined> {
+    return t3EnvironmentId(this.options.t3());
+  }
+
+  /** Resolves once every refresh under way has ended, or after `ms`. */
+  async settled(ms: number): Promise<void> {
+    let timer: NodeJS.Timeout | undefined;
+    await Promise.race([
+      Promise.all(this.pending),
+      new Promise((resolve) => (timer = setTimeout(resolve, ms))),
+    ]);
+    clearTimeout(timer);
+  }
+
+  /** Ends the commands in flight; resolves once none is left. */
+  async stop(): Promise<void> {
+    this.stopping.abort();
+    await Promise.all(this.pending);
+  }
+
+  private current<T>(
+    entries: Map<string, Entry<T>>,
+    key: string,
+    checking: T,
+    unavailable: T,
+    read: () => Promise<T>,
+    final: (fact: T) => boolean = () => false,
+  ): T {
+    let entry = entries.get(key);
+    if (!entry) {
+      entry = { fact: checking, readAt: null, reading: false };
+      entries.set(key, entry);
+    }
+    if (final(entry.fact)) return entry.fact;
+    const age = this.options.now() - (entry.readAt ?? -Infinity);
+    if (age >= freshMs && !entry.reading && !this.stopping.signal.aborted) {
+      const refreshed = entry;
+      refreshed.reading = true;
+      const work = this.limited(read)
+        .catch(() => unavailable)
+        .then((fact) => {
+          refreshed.fact = fact;
+          refreshed.readAt = this.options.now();
+          refreshed.reading = false;
+          this.pending.delete(work);
+        });
+      this.pending.add(work);
+    }
+    return age < shownMs ? entry.fact : checking;
+  }
+
+  /** Runs `work` with at most `concurrent` at once: a long list must not start a command for each task. */
+  private async limited<T>(work: () => Promise<T>): Promise<T> {
+    if (this.running >= concurrent)
+      await new Promise<void>((resolve) => this.waiting.push(resolve));
+    else this.running++;
+    try {
+      return await work();
+    } finally {
+      // The next one takes this one's place.
+      const next = this.waiting.shift();
+      if (next) next();
+      else this.running--;
+    }
+  }
+
+  private run(executable: string, args: string[]): Promise<unknown> {
+    return new Promise((resolve, reject) => {
+      execFile(
+        executable,
+        args,
+        {
+          timeout: timeoutMs,
+          maxBuffer: maxBytes,
+          signal: this.stopping.signal,
+          // Repositories are github.com's, whatever host the environment prefers.
+          env: { ...process.env, GH_HOST: "github.com" },
+        },
+        (error, stdout) => {
+          if (error) return reject(error);
+          try {
+            resolve(JSON.parse(stdout));
+          } catch (cause) {
+            reject(cause);
+          }
+        },
+      ).stdin?.end();
+    });
+  }
+}

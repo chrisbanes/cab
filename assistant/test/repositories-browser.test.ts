@@ -1,0 +1,206 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import type { TestContext } from "node:test";
+import type { Browser } from "playwright";
+import {
+  browserTest as test,
+  fakeRepositoryTools,
+  signedInPage,
+} from "./fixtures.js";
+
+/** Today with two repositories, a task in each stage group, a question about one and one about none. */
+async function twoRepositories(t: TestContext, browser: Browser) {
+  const tools = await fakeRepositoryTools(t);
+  await tools.pullRequest("alpha", 12, "MERGED");
+  await tools.thread("worker", "running", Date.now());
+  const signedIn = await signedInPage(t, browser, "/today", {
+    agent: { runtime: "claude" },
+    sources: tools.sources,
+  });
+  const { service } = signedIn.f;
+  const { credential } = service.credentials.issue({
+    name: "Lead bot",
+    scope: "read-write",
+  });
+  const access = service.access();
+  for (const name of ["octo/alpha", "octo/beta"])
+    service.repositories.add({ name, leadThread: "lead-thread" }, () => {});
+  const add = async (repository: string, title: string, more: object = {}) =>
+    (
+      await service.repositories.addTask(
+        credential.id,
+        { commandId: randomUUID(), repository, title, ...more },
+        access,
+        () => {},
+      )
+    ).response.task;
+  const ask = async (question: string, more: object = {}) =>
+    (
+      await service.assistant.askFromOutside(
+        credential.id,
+        { commandId: randomUUID(), question, ...more },
+        access,
+        () => {},
+      )
+    ).response.decision;
+  const working = await add("octo/alpha", "Fix the sign", {
+    stage: "working",
+    thread: "worker",
+    note: "Half way",
+    issue: 7,
+    files: ["src/sign.ts"],
+  });
+  await add("octo/alpha", "Ship the font", { stage: "done", pr: 12 });
+  const queued = await add("octo/beta", "Paint the door");
+  const merge = await ask("Merge the sign fix?", {
+    repositoryTaskId: working.id,
+  });
+  const captain = await ask("Which captain?");
+  await signedIn.page.reload();
+  return { ...signedIn, add, credential, working, queued, merge, captain };
+}
+
+test("Today lists the tasks of every repository, and the filter keeps to one", async (t, browser) => {
+  const { page, queued, working } = await twoRepositories(t, browser);
+  const section = (key: string) => page.locator(`[data-section="${key}"]`);
+  const titles = (key: string) =>
+    section(key).locator(".today-row-title").allTextContents();
+  await section("finished").waitFor();
+  assert.deepEqual(await titles("needs"), [
+    "Merge the sign fix?",
+    "Which captain?",
+  ]);
+  assert.deepEqual(await titles("working"), ["Fix the sign"]);
+  assert.deepEqual(await titles("queued"), ["Paint the door"]);
+  assert.deepEqual(await titles("finished"), ["Ship the font"]);
+  // GitHub's answer arrives after the first read, so the next poll has it.
+  await section("finished")
+    .getByText("PR #12 merged")
+    .waitFor({ timeout: 10_000 });
+
+  const filter = page.getByLabel("Repository", { exact: true });
+  await filter.selectOption("octo/beta");
+  await section("needs").waitFor({ state: "detached" });
+  assert.deepEqual(await page.locator(".today-row-title").allTextContents(), [
+    "Paint the door",
+  ]);
+  // Questions the filter leaves out are never silently hidden.
+  await page
+    .getByRole("button", { name: "2 questions outside this repository" })
+    .click();
+  assert.equal(await filter.inputValue(), "");
+  await section("needs").waitFor();
+
+  // Another repository's address opens its item and shows every repository again.
+  await filter.selectOption("octo/alpha");
+  await page.locator(`#today-row-${queued.id}`).waitFor({ state: "detached" });
+  await page.locator(`#today-row-${working.id}`).click();
+  await page.goBack();
+  await page.evaluate((id) => {
+    history.pushState(null, "", `/today/${id}`);
+    dispatchEvent(new PopStateEvent("popstate"));
+  }, queued.id);
+  await page.getByRole("heading", { name: "Paint the door" }).waitFor();
+  assert.equal(await filter.inputValue(), "");
+});
+
+test("opening a task shows its progress, details, questions and what happened, and follows its changes", async (t, browser) => {
+  const { credential, f, page, working } = await twoRepositories(t, browser);
+  await page.locator(`#today-row-${working.id}`).click();
+  const task = page.locator(`#task-${working.id}`);
+  await task.getByRole("heading", { name: "Fix the sign" }).waitFor();
+  assert.ok(await task.evaluate((e) => e === document.activeElement));
+  const step = task.locator("[aria-current=step]");
+  assert.equal(await step.textContent(), "Working");
+  await task.getByText("Agent running").waitFor();
+  assert.equal(
+    await task.getByRole("link", { name: "#7" }).getAttribute("href"),
+    "https://github.com/octo/alpha/issues/7",
+  );
+  await task.getByText("src/sign.ts").waitFor();
+  await f.service.repositories.updateTask(
+    working.id,
+    credential.id,
+    { stage: "reviewing", note: "Checks run" },
+    f.service.access(),
+    () => {},
+  );
+  // It moves in the list and stays open.
+  await task.getByText("Moved to Reviewing · Checks run").waitFor();
+  assert.equal(await step.textContent(), "Reviewing");
+  // Its question, and from there back to the task.
+  await task.getByRole("link", { name: "Merge the sign fix?" }).click();
+  await page.getByRole("heading", { name: "Merge the sign fix?" }).waitFor();
+  await page.getByRole("link", { name: "About a task in octo/alpha" }).click();
+  await task.getByRole("heading", { name: "Fix the sign" }).waitFor();
+});
+
+test("on a phone a task opens from the list, goes back to it, and nothing runs off the side", async (t, browser) => {
+  const { add, page } = await twoRepositories(t, browser);
+  const long = await add("octo/beta", "a".repeat(200), {
+    note: "b".repeat(300),
+    files: [`src/${"c".repeat(150)}.ts`],
+  });
+  await page.setViewportSize({ width: 375, height: 740 });
+  const fits = () =>
+    page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    );
+  const row = page.locator(`#today-row-${long.id}`);
+  await row.waitFor();
+  assert.ok(await fits());
+  await row.click();
+  await page.locator(`#task-${long.id}`).waitFor();
+  assert.ok(await fits());
+  await page.getByRole("link", { name: "Today", exact: true }).last().click();
+  await row.waitFor();
+});
+
+test("Settings adds, changes, removes and restores a repository, and Today without one looks as before", async (t, browser) => {
+  const { page, web } = await signedInPage(t, browser, "/settings");
+  const section = page.getByRole("region", { name: "Repositories" });
+  const add = section.getByRole("form", { name: "Add a repository" });
+  await section.getByText("No repositories yet.").waitFor();
+  const addAlpha = async () => {
+    await add.getByLabel("GitHub repository").fill("octo/alpha");
+    await add
+      .getByLabel("Lead's T3 thread")
+      .fill("t3-thread://v2/env-1/lead-thread");
+    await add.getByRole("button", { name: "Add repository" }).click();
+  };
+  assert.equal(await add.getByLabel("Slots").inputValue(), "3");
+  assert.equal(await add.getByLabel("Merge without asking").isChecked(), false);
+  await addAlpha();
+  const alpha = section.getByRole("form", { name: "octo/alpha" });
+  assert.equal(
+    await alpha.getByLabel("Lead's T3 thread").inputValue(),
+    "lead-thread",
+  );
+  await alpha.getByLabel("Slots").fill("5");
+  await alpha.getByLabel("Merge without asking").check();
+  await alpha.getByRole("button", { name: "Save octo/alpha" }).click();
+  await alpha
+    .getByRole("button", { name: "Save octo/alpha" })
+    .waitFor({ state: "detached" });
+  await page.reload();
+  assert.equal(await alpha.getByLabel("Slots").inputValue(), "5");
+  assert.ok(await alpha.getByLabel("Merge without asking").isChecked());
+  // A name already there is refused, and what was typed stays.
+  await addAlpha();
+  await section.getByText("That repository is already in cab.").waitFor();
+  assert.equal(
+    await add.getByLabel("GitHub repository").inputValue(),
+    "octo/alpha",
+  );
+
+  await alpha.getByRole("button", { name: "Remove octo/alpha" }).click();
+  await section
+    .getByText("octo/alpha removed. Add it again to bring its tasks back.")
+    .waitFor();
+  await page.goto(`${web.origin}/today`);
+  await page.getByRole("heading", { name: "Today" }).waitFor();
+  assert.equal(await page.getByLabel("Repository", { exact: true }).count(), 0);
+  await page.goto(`${web.origin}/settings`);
+  await addAlpha();
+  await alpha.waitFor();
+});

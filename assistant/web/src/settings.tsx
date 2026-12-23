@@ -24,6 +24,7 @@ import { ClientError } from "./api.js";
 import type { AssistantClient } from "./assistant-api.js";
 import { Button, ResourceStatus, StatusBadge, When } from "./components.js";
 import { browserSubscription, Notifications } from "./notifications.js";
+import { RepositorySettings } from "./repository-settings.js";
 import { useResource } from "./resource.js";
 import {
   alertsUnavailableMessage,
@@ -73,8 +74,8 @@ const codeOf = (error: unknown) =>
   error instanceof ClientError ? error.code : "unavailable";
 
 /**
- * Settings: check-in times, alerts on this browser, and the credentials agents outside cab
- * connect with. Check-ins are written to config.json, as `cab-assistant init` writes them.
+ * Settings: check-in times, alerts on this browser, the repositories whose tasks cab keeps, and
+ * the credentials agents outside cab connect with. Check-ins are written to config.json, as `cab-assistant init` writes them.
  */
 export function Settings({
   client,
@@ -90,6 +91,7 @@ export function Settings({
       </p>
       <CheckInSettings client={client} session={session} />
       <NotificationSettings client={client} session={session} />
+      <RepositorySettings client={client} session={session} />
       <ConnectedAgents client={client} session={session} />
     </div>
   );

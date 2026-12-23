@@ -354,6 +354,21 @@ export class Replies {
   }
 }
 
+/** The id of this machine's T3 environment, or undefined when it cannot be read. */
+export async function t3EnvironmentId(
+  settings: T3Settings,
+): Promise<string | undefined> {
+  const base =
+    settings.baseDir ?? process.env.T3CODE_HOME ?? join(homedir(), ".t3");
+  try {
+    return (
+      await readFile(join(base, "userdata", "environment-id"), "utf8")
+    ).trim();
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Sends `reply` to a T3 thread on this machine: `t3 thread send <thread> -`, the reply on stdin,
  * never in argv or a shell. T3 reaches only its local server, so a thread of another environment
@@ -365,16 +380,9 @@ async function sendT3(
   settings: T3Settings,
   signal: AbortSignal,
 ): Promise<Attempt> {
-  const base =
-    settings.baseDir ?? process.env.T3CODE_HOME ?? join(homedir(), ".t3");
-  let environmentId: string;
-  try {
-    environmentId = (
-      await readFile(join(base, "userdata", "environment-id"), "utf8")
-    ).trim();
-  } catch {
+  const environmentId = await t3EnvironmentId(settings);
+  if (environmentId === undefined)
     return retry("T3's environment id unreadable");
-  }
   if (environmentId !== source.environmentId)
     return failed("not this machine's T3");
   return new Promise((resolve) => {
