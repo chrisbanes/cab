@@ -103,12 +103,16 @@ other developers, after a two-week own-use pilot
   Stopped on you, Holding up work, Waiting on you, Not delivered, Notices, Snoozed and Reading.
   Each decision is answered, dismissed, or snoozed on its own; the open question shows who asked, its deadline, what the
   agent says it blocks, up to four facts with the rest of the evidence behind a disclosure, and its options, with its
-  actions kept in reach while you scroll. J and K move between rows from page load; a
-  decision with one recommended option is answered with it by Enter or its labelled button,
-  and a single-choice decision by key 1 to 9 for an option on screen. Every answer waits
-  out a 5-second Undo, as Snooze and Dismiss do, and one not sent is kept in the tab; custom
-  text sits behind "Answer in your own words". After an answer the next question opens and
-  a line says what was answered. A question says what you last answered in its thread.
+  actions kept in reach while you scroll. A single-choice question is answered by tapping an
+  option, a free-text one (or your own words) from a message bar at its foot; Snooze,
+  Dismiss and Open in the source sit in a toolbar, or a phone's header. J and K move between
+  rows from page load; Enter answers with a decision's one recommended option, and keys 1
+  to 9 with an option on screen. Every answer, snooze and dismissal waits out a 5-second
+  Undo while you carry on: the next question opens at once, and an Undo bar follows you to
+  other pages. Nothing is lost by leaving: hiding or closing the page sends what is waiting,
+  a reload replays it, and Sign out sends it first; an outcome cab can't confirm comes back
+  as Not confirmed for Retry or Discard. A question says what you last answered in its
+  thread.
 - **Check-in windows.** With named check-in times (`attention.checkIns` in
   `config.json`), a decision is measured against your next check-in, and an empty Today
   says nothing needs you until your next check-in. The roof sign in the navigation is lit
