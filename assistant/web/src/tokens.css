@@ -39,8 +39,6 @@
     format("woff2");
 }
 
-@custom-variant dark (&:where(.dark, .dark *));
-
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
@@ -74,29 +72,42 @@
   --radius-xl: 8px;
 }
 
+/* Every page follows the system theme, from this render-blocking stylesheet's first paint on. */
 :root {
-  color-scheme: light;
-  /* Tokens from design/DESIGN.md (Tokens); the shadcn names below map onto them. */
-  --bg: #ffffff;
-  --surface: #eceff5;
-  --raised: #f3f5f9;
-  --overlay: #ffffff;
-  --line: #d9dee8;
-  --line-strong: #7b8599;
-  --fg: #11131a;
-  --fg-2: #454c5c;
-  --fg-3: #596173;
-  --shimmer: #11131a;
+  color-scheme: light dark;
+}
+
+/* The ink navigation is dark in both themes. */
+.dark {
+  color-scheme: dark;
+  /* accent-color inherits as a computed colour, so a dark subtree sets its own. */
+  accent-color: var(--fg);
+}
+
+/* Tokens from design/DESIGN.md (Tokens), a themed one as light-dark(light, dark); the shadcn names
+   below map onto them. Declared on .dark too, so the ink navigation resolves its own values. */
+:root,
+.dark {
+  --bg: light-dark(#ffffff, #1d212c);
+  --surface: light-dark(#eceff5, #161923);
+  --raised: light-dark(#f3f5f9, #262b38);
+  --overlay: light-dark(#ffffff, #2b3140);
+  --line: light-dark(#d9dee8, #313747);
+  --line-strong: light-dark(#7b8599, #7f899e);
+  --fg: light-dark(#11131a, #eef1f7);
+  --fg-2: light-dark(#454c5c, #b9c0cf);
+  --fg-3: light-dark(#596173, #98a1b3);
+  --shimmer: light-dark(#11131a, #eef1f7);
   /* Amber means "your turn": the primary button's fill. */
   --accent-fill: #fbbf24;
   --accent-fill-hover: #f5b30b;
   --accent-fill-border: #b57f00;
-  --accent-text: #11131a;
-  --accent-edge: #11131a;
-  --accent-border: #11131a66;
-  --accent-soft: #11131a14;
-  --accent-soft-border: #11131a40;
-  --focus: #11131a;
+  --accent-text: light-dark(#11131a, #eef1f7);
+  --accent-edge: light-dark(#11131a, #eef1f7);
+  --accent-border: light-dark(#11131a66, #eef1f766);
+  --accent-soft: light-dark(#11131a14, #eef1f71f);
+  --accent-soft-border: light-dark(#11131a40, #eef1f759);
+  --focus: light-dark(#11131a, #eef1f7);
   /* Navigation and phone header: ink in both themes. */
   --ink: #11131a;
   --ink-hover: #2b3140;
@@ -105,22 +116,29 @@
   --accent-fill-muted-text: #3a2c00;
   /* Behind a phone's menu sheet. */
   --scrim: #0b0d1280;
-  --attn: #7a3d00;
-  --attn-soft: #d9770624;
-  --attn-border: #d9770673;
-  --risk: #a8123a;
-  --risk-soft: #e11d481a;
-  --risk-border: #e11d4873;
-  --run: #0b5d73;
-  --run-soft: #0891b21f;
-  --run-border: #0891b273;
-  --ok: #05603f;
-  --ok-soft: #0596691f;
-  --ok-border: #05966973;
-  --idle: #454c5c;
-  --idle-soft: #5961731f;
-  --idle-border: #59617373;
-  --menu-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
+  --attn: light-dark(#7a3d00, #fbbf24);
+  --attn-soft: light-dark(#d9770624, #fbbf241f);
+  --attn-border: light-dark(#d9770673, #fbbf2459);
+  --risk: light-dark(#a8123a, #fd8fa0);
+  --risk-soft: light-dark(#e11d481a, #fd8fa01f);
+  --risk-border: light-dark(#e11d4873, #fd8fa061);
+  --run: light-dark(#0b5d73, #7cc7b2);
+  --run-soft: light-dark(#0891b21f, #7cc7b21f);
+  --run-border: light-dark(#0891b273, #7cc7b259);
+  --ok: light-dark(#05603f, #5fd3a0);
+  --ok-soft: light-dark(#0596691f, #5fd3a01f);
+  --ok-border: light-dark(#05966973, #5fd3a052);
+  --idle: light-dark(#454c5c, #b0b8c6);
+  --idle-soft: light-dark(#5961731f, #b0b8c624);
+  --idle-border: light-dark(#59617373, #b0b8c659);
+  /* Known agents' glyphs: cab's own hues, no two alike and none a vendor's. */
+  --glyph-claude: light-dark(oklch(0.5 0.12 295), oklch(0.78 0.11 295));
+  --glyph-codex: light-dark(oklch(0.5 0.12 250), oklch(0.78 0.11 250));
+  --glyph-antigravity: light-dark(oklch(0.5 0.12 190), oklch(0.78 0.11 190));
+  --glyph-pi: light-dark(oklch(0.5 0.12 350), oklch(0.78 0.11 350));
+  --glyph-opencode: light-dark(oklch(0.5 0.12 145), oklch(0.78 0.11 145));
+  --glyph-cursor: light-dark(oklch(0.5 0.12 112), oklch(0.78 0.11 112));
+  --menu-shadow: 0 8px 24px light-dark(rgba(0, 0, 0, 0.12), rgba(0, 0, 0, 0.5));
   --space-0: 0px;
   --space-4: 4px;
   --space-8: 8px;
@@ -145,45 +163,6 @@
   --leading-1-5: 1.5;
 }
 
-.dark {
-  color-scheme: dark;
-  /* accent-color inherits as a computed colour, so a dark subtree sets its own. */
-  accent-color: var(--fg);
-  --bg: #1d212c;
-  --surface: #161923;
-  --raised: #262b38;
-  --overlay: #2b3140;
-  --line: #313747;
-  --line-strong: #7f899e;
-  --fg: #eef1f7;
-  --fg-2: #b9c0cf;
-  --fg-3: #98a1b3;
-  --shimmer: #eef1f7;
-  --accent-text: #eef1f7;
-  --accent-edge: #eef1f7;
-  --accent-border: #eef1f766;
-  --accent-soft: #eef1f71f;
-  --accent-soft-border: #eef1f759;
-  --focus: #eef1f7;
-  --attn: #fbbf24;
-  --attn-soft: #fbbf241f;
-  --attn-border: #fbbf2459;
-  --risk: #fd8fa0;
-  --risk-soft: #fd8fa01f;
-  --risk-border: #fd8fa061;
-  --run: #7cc7b2;
-  --run-soft: #7cc7b21f;
-  --run-border: #7cc7b259;
-  --ok: #5fd3a0;
-  --ok-soft: #5fd3a01f;
-  --ok-border: #5fd3a052;
-  --idle: #b0b8c6;
-  --idle-soft: #b0b8c624;
-  --idle-border: #b0b8c659;
-  --menu-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
-}
-
-/* Declared on .dark too, so a dark subtree (the ink navigation) resolves them against its own tokens. */
 :root,
 .dark {
   --primary-foreground: #11131a;

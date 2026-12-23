@@ -36,9 +36,13 @@ and provider closure is never shown as success.
 
 ## Themes
 
-The app renders the light theme, with light values on `:root` and `color-scheme: light`.
-The dark values are set on the `dark` class, which the ink navigation carries in both
-themes; the app offers no theme choice and never sets `dark` on `<html>`.
+Every page follows the system theme, light or dark, from its first paint and while it is
+open. CSS alone does it: `:root` has `color-scheme: light dark`, and each themed token is
+written once as `light-dark(<light>, <dark>)`. No script takes part, and the app offers no
+theme choice. The `dark` class only forces the dark values on the ink navigation, which looks
+the same in both themes; it is never set on `<html>`. A colour outside the tokens is also a
+`light-dark()` pair, unless it sits on a ground that is the same in both themes, such as ink
+or amber.
 
 ## Tokens
 
@@ -87,12 +91,19 @@ properties and maps the shadcn names onto them. Keep this table in step with it.
 | `--idle` | `#454C5C` | `#B0B8C6` | Waiting, paused, queued, ready, stopped, cancelled, unknown; neutral counts |
 | `--idle-soft` | `#5961731F` | `#B0B8C624` | Idle fill |
 | `--idle-border` | `#59617373` | `#B0B8C659` | Idle border |
+| `--glyph-claude` | `oklch(0.5 0.12 295)` | `oklch(0.78 0.11 295)` | Claude Code's glyph (at least 3:1 on every ground, as every glyph) |
+| `--glyph-codex` | `oklch(0.5 0.12 250)` | `oklch(0.78 0.11 250)` | Codex's glyph |
+| `--glyph-antigravity` | `oklch(0.5 0.12 190)` | `oklch(0.78 0.11 190)` | Antigravity's glyph |
+| `--glyph-pi` | `oklch(0.5 0.12 350)` | `oklch(0.78 0.11 350)` | Pi's glyph |
+| `--glyph-opencode` | `oklch(0.5 0.12 145)` | `oklch(0.78 0.11 145)` | OpenCode's glyph |
+| `--glyph-cursor` | `oklch(0.5 0.12 112)` | `oklch(0.78 0.11 112)` | Cursor's glyph |
 | `--menu-shadow` | `0 8px 24px rgba(0, 0, 0, 0.12)` | `0 8px 24px rgba(0, 0, 0, 0.5)` | The one menu and dialog shadow |
 
 The navigation carries the `dark` class, so its controls take the dark values on the ink
 ground in either theme.
 
-Text is at least 4.5:1 on every ground it sits on, and control borders at least 3:1.
+Text is at least 4.5:1 on every ground it sits on, and control borders at least 3:1;
+`assistant/test/theme-contrast.test.ts` checks the tokens in both themes.
 State text over its soft fill is at least 4.5:1 on the page ground and on every
 surface in both themes; light state text is darker than the dark theme's so amber,
 rose, mint and emerald stay legible on a light ground, and run and ok stay apart by
@@ -120,11 +131,19 @@ substitutes its own.
 Project identity uses a small square dot per project, coloured from `--accent-text`,
 `--fg-2` and `--fg-3`; it is never a state colour.
 
-Agent identity is a 20px round avatar before the agent's name (`AgentChip`): its
-emoji on `--raised`, or one or two letters on one of nine avatar hues (gray, red,
-orange, amber, green, teal, blue, violet, pink). Each hue is an OKLCH pair from its
-hue angle (light ground L 0.92 with text L 0.40, dark ground L 0.36 with text L 0.93),
-so initials stay legible in both themes. Avatar hues carry no state meaning.
+Agent identity is a 20px mark before the agent's name. A known agent has a glyph: a 14px
+line drawing in a 20px box, 1.6 stroke with round caps, with no tile or ground behind it.
+Claude Code is an asterisk, Codex a prompt, Antigravity an arrow lifting off a baseline, Pi
+the letter π, OpenCode curly braces and Cursor a mouse pointer. An agent is known when its
+credential's name has its name as a whole word, in any case. cab draws the glyphs itself, as
+generic symbols each in its own cab hue (the `--glyph-*` tokens), and never a vendor's logo or
+brand colour: vendors' terms require approval for their logos.
+
+Any other agent has a round avatar with one or two letters on one of nine avatar hues (gray,
+red, orange, amber, green, teal, blue, violet, pink). Each hue is an OKLCH pair from its hue
+angle (light ground L 0.92 with text L 0.40, dark ground L 0.36 with text L 0.93), so initials
+stay legible in both themes. Neither glyph nor avatar hues carry state meaning, and both marks
+are decorative: hidden from assistive technology, with the name always written beside them.
 
 Code and evidence views take their colours from the tokens in both themes; the
 changed-files tree uses `--ok` for added, `--risk` for deleted, `--accent-text` for
@@ -327,7 +346,7 @@ fixed application dimensions.
   by deadline), Stopped on you (the agent says it cannot continue), Holding up work (it says what
   waits on the answer), Waiting on you, Not delivered, Notices, Snoozed, Sent, Reading. An item shows
   once, in the first section it fits. There are no thread groups. A row is one link: the frame
-  (avatar, asker, state chip and time asked) over the
+  (glyph or avatar, asker, state chip and time asked) over the
   title, 15/600, which wraps to two lines before an ellipsis; a Reading row adds a one-line
   excerpt and quieter text. A Sent row is as quiet, with no chip, and its excerpt says where the
   answer stands, then what was answered: "Queued to T3 Code" while its reply waits, "Delivered
@@ -338,6 +357,17 @@ fixed application dimensions.
   first. The open row is marked with `aria-current` and a
   change of ground (`--overlay`), with no side stripe; on a phone, where the list stands
   alone, no row is marked.
+
+  The list holds still while it is open. Opening Today shows every open question; after that a
+  question or Notice that arrives, or comes back from a snooze, is held out of the list, its
+  count and J and K, and no row moves. A button at the end of the count's line, in space the
+  line always keeps, says how many wait: a Lucide `ArrowUp` with "1 new", or "3 new, 1 at risk"
+  ("1 new, at risk" for one alone), `--bg` text on `--fg` with a 5px radius. Pressing it shows
+  them all and focuses the first new row. They show at once, with no button, when no open
+  question is left in the list, and an address opens the question it names even while held. A
+  polite live region says that some are waiting once per batch, as the first one is held; later
+  ones only change the button's words. The waiting count and the roof sign count held questions
+  too. A question settled elsewhere leaves without moving the open one.
 
   The roof sign in the navigation and the phone header is a signal: lit (amber) while a
   question waits on the operator, and unlit grey (`#6A7386`, `cab-sign-unlit.svg`) when none
@@ -370,8 +400,8 @@ fixed application dimensions.
   decision is one line, 'You chose “Retry same key”, 12 Dec' (or its status, such as
   "Dismissed", and the day), that opens to show its options, evidence and recorded answer; a
   link to a settled decision opens it. Every question has these parts in every state:
-  - **Frame (cab's):** one 20px row in the toolbar with the asker's 20px avatar (`AgentChip`
-    hues, from the credential name), the credential name as plain text, the time asked (or
+  - **Frame (cab's):** one 20px row in the toolbar with the asker's 20px glyph or avatar (see
+    Tokens, from the credential name), the credential name as plain text, the time asked (or
     "Updated" and the time of its latest update) as a short date (12 `--fg-3`, tabular
     figures), and one state chip at the row's end. At risk and Not confirmed leave the frame and are a solid amber line of their
     own under the title instead (15px, 4px radius); no other state gets a box.

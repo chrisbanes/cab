@@ -41,12 +41,15 @@ import type {
 } from "../../server/contracts.js";
 import type { Session } from "../../server/contracts.js";
 import { ClientError } from "./api.js";
+import { AgentAvatar } from "./agent-glyphs.js";
 import type { AssistantClient } from "./assistant-api.js";
 import { randomUUID } from "./browser-crypto.js";
 import { Button, ResourceStatus, When } from "./components.js";
 import { shortDate } from "./date-presentation.js";
 import {
+  admittedIds,
   answeringLabel,
+  arrivalsWaitingNote,
   blankAnswerLabel,
   cardCount,
   cardFrame,
@@ -65,6 +68,7 @@ import {
   evidenceStatusLabels,
   type Fact,
   moreEvidenceLabel,
+  newArrivalsLabel,
   type TodayItem,
   todaySections,
   waitingCount,
@@ -1425,9 +1429,7 @@ function CardFrame({
   const frame = cardFrame(decision, Date.now());
   return (
     <p className="decision-frame metadata">
-      <span className="decision-avatar" data-hue={frame.hue} aria-hidden="true">
-        {frame.initials}
-      </span>
+      <AgentAvatar frame={frame} />
       <span className="decision-asker">{frame.name}</span>
       <time
         className="decision-asked"
@@ -1964,13 +1966,7 @@ function TodayRow({
         onClick={onFollow}
       >
         <span className="today-row-frame metadata">
-          <span
-            className="decision-avatar"
-            data-hue={frame.hue}
-            aria-hidden="true"
-          >
-            {frame.initials}
-          </span>
+          <AgentAvatar frame={frame} />
           <span className="decision-asker">{frame.name}</span>
           {chip && <StateChip chip={chip} />}
           <span className="decision-asked">{frame.asked}</span>
@@ -2184,6 +2180,7 @@ function useKeyboardInset() {
  * first decision beside the list, and on a phone shows the list alone. J and K move between
  * items from anywhere on the page. When the open decision leaves, the next one opens, else the
  * previous, else none; focus follows it from the question pane, and a status line says why.
+ * Decisions that arrive while the list is open wait behind its "N new" button.
  */
 export function Today({
   client,
@@ -2236,14 +2233,32 @@ export function Today({
     return () => clearInterval(timer);
   }, [poll]);
   const today = state.data;
+  // The list holds still: once its first read shows, arrivals wait behind a button (admittedIds).
+  const [opening, setOpening] = useState(true);
+  const [shownIds, setShownIds] = useState<ReadonlySet<string>>(new Set());
+  const listed = useMemo(
+    () =>
+      today?.decisions.filter((d) => !closed.has(d.id) && !hidden.has(d.id)) ??
+      [],
+    [today, closed, hidden],
+  );
+  const admitted = today
+    ? admittedIds(
+        shownIds,
+        today.decisions.map((d) => d.id),
+        { listed: listed.map((d) => d.id), addressed, all: opening },
+      )
+    : shownIds;
+  if (admitted !== shownIds) setShownIds(admitted);
+  if (opening && today && (state.fetchedAt ?? 0) >= mountedAt.current)
+    setOpening(false);
+  const held = listed.filter((d) => !admitted.has(d.id));
   const sections = useMemo(
     () =>
       today
         ? todaySections({
             // An action's window hides its decision; Undo or a failure brings it back.
-            decisions: today.decisions.filter(
-              (d) => !closed.has(d.id) && !hidden.has(d.id),
-            ),
+            decisions: listed.filter((d) => admitted.has(d.id)),
             snoozed: today.snoozed.filter(
               ({ decision }) =>
                 !closed.has(decision.id) && !hidden.has(decision.id),
@@ -2253,7 +2268,7 @@ export function Today({
             reading: today.reading,
           })
         : [],
-    [today, closed, hidden],
+    [today, closed, hidden, listed, admitted],
   );
   const items = useMemo(() => sections.flatMap((s) => s.items), [sections]);
   const decisions = items.flatMap((i) =>
@@ -2337,6 +2352,12 @@ export function Today({
   // field, dialog or open menu, or with Ctrl, Alt or Meta held.
   const latestOpen = useRef({ items, selected, open });
   latestOpen.current = { items, selected, open };
+  const showHeld = () => {
+    const ids = new Set(held.map((d) => d.id));
+    flushSync(() => setShownIds(new Set([...admitted, ...ids])));
+    const first = latestOpen.current.items.find((i) => ids.has(i.id));
+    if (first) document.getElementById(`today-row-${first.id}`)?.focus();
+  };
   useEffect(() => {
     const pressed = (event: globalThis.KeyboardEvent) => {
       const key = event.key.toLowerCase();
@@ -2403,11 +2424,10 @@ export function Today({
     }
     const peers = (list: Item[]) =>
       list.filter((i) => i.kind === gone.kind).map((i) => i.id);
-    const next = focusAfterLeaving(
-      peers(before.items),
-      peers(items).filter((id) => id !== gone.id),
-      gone.id,
-    );
+    const left = peers(items).filter((id) => id !== gone.id);
+    // The last one shown lets in those held, so the first of them is next.
+    const next =
+      focusAfterLeaving(peers(before.items), left, gone.id) ?? left[0];
     const nextItem = items.find((i) => i.id === next);
     const active = document.activeElement;
     const hadFocus =
@@ -2486,6 +2506,10 @@ export function Today({
       <p className="today-status body" role="status">
         {announcement}
       </p>
+      {/* Apart from the line above, so neither cuts the other off. */}
+      <p className="sr-only" role="status">
+        {held.length > 0 && arrivalsWaitingNote}
+      </p>
       <div className="today-list">
         <h1
           id="today-heading"
@@ -2502,7 +2526,15 @@ export function Today({
           <KeyList />
         </details>
         {decisions.length > 0 && (
-          <p className="body today-batch">{cardCount(decisions)}</p>
+          <div className="today-bar">
+            <p className="body today-batch">{cardCount(decisions)}</p>
+            {held.length > 0 && (
+              <Button type="button" className="today-new" onClick={showHeld}>
+                <ArrowUp aria-hidden="true" />
+                {newArrivalsLabel(held)}
+              </Button>
+            )}
+          </div>
         )}
         {/* A failed refresh says so above what it last fetched. */}
         {(!today || state.error) && (
