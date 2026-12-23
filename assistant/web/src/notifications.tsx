@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Session } from "../../server/contracts.js";
 import { ClientError } from "./api.js";
 import type { AssistantClient } from "./assistant-api.js";
@@ -82,6 +82,15 @@ export function Notifications({
     } catch {
       return "unknown";
     }
+  };
+
+  /** Numbers each check, so that an older one that answers late is ignored. */
+  const latest = useRef(0);
+  const showLatest = async (read: () => Promise<Checked>) => {
+    const number = ++latest.current;
+    const checked = await read();
+    if (number === latest.current) setState(checked);
+    return checked;
   };
 
   /** Revokes an endpoint at cab, then drops the browser's subscription if it is still that one. */
@@ -175,8 +184,7 @@ export function Notifications({
         () => false,
       ));
     if (unconfigured) setConfigured(false);
-    const checked = await check();
-    setState(checked);
+    const checked = await showLatest(check);
     onChange?.();
     if (checked !== wanted && !unconfigured)
       setNotice(
@@ -195,22 +203,18 @@ export function Notifications({
       setState("unsupported");
       return;
     }
-    let live = true;
     // Whether cab can push at all is read first, before anything could ask for permission.
-    void client
-      .pushKey()
-      .then(
+    void showLatest(() =>
+      client.pushKey().then(
         ({ publicKey }) => {
           if (publicKey === null) setConfigured(false);
           return check();
         },
         () => "unknown" as const,
-      )
-      .then((loaded) => {
-        if (live) setState(loaded);
-      });
+      ),
+    );
     return () => {
-      live = false;
+      latest.current++;
     };
   }, [recheck]);
 
