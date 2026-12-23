@@ -675,8 +675,8 @@ a decision answered or dismissed meanwhile stays settled when its snooze ends. O
 decision can be snoozed. Each decision's `snoozeRevision` starts at 0 and moves on every applied
 snooze or End snooze of that decision. A decision's snooze request may carry it as
 `expectedSnoozeRevision`: when it is no longer current the request is `409 conflict` and changes
-nothing; without it the request applies as sent. A replay of a command that was recorded returns
-its recorded outcome, whatever the revision is by then. A follow-up into an archived or snoozed thread neither restores nor
+nothing; without it the request applies as sent. A replay of a command that was recorded applies
+nothing again and returns the decision as it now stands, never a conflict over the revision. A follow-up into an archived or snoozed thread neither restores nor
 wakes it.
 
 An agent gives a decision a deadline with `cab_ask_question`'s optional `deadline` (ISO 8601

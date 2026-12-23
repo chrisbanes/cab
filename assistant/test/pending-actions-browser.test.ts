@@ -274,7 +274,7 @@ for (const record of ["current", "stored before snooze revisions"] as const)
       f.service.access(),
       () => {},
     );
-    const until_ = () =>
+    const wakesAt = () =>
       (
         f.db
           .prepare("SELECT snoozedUntil FROM questions WHERE id = ?")
@@ -294,12 +294,46 @@ for (const record of ["current", "stored before snooze revisions"] as const)
       await page
         .getByText("Couldn't snooze. It changed meanwhile; showing the latest.")
         .waitFor();
-      assert.equal(until_(), newer);
+      assert.equal(wakesAt(), newer);
     } else {
       // It carries no expected revision, so it parses, replays and applies as it used to.
-      assert.ok(until_() < newer);
+      assert.ok(wakesAt() < newer);
     }
   });
+
+test("a snooze set elsewhere during a snooze's Undo window ends it and sends nothing", async (t, browser) => {
+  const { f, web, page } = await signedInPage(t, browser);
+  const [id] = await asked(f, ["Ship it?"]);
+  assert.ok(id);
+  const sent = posted(page);
+  await page.goto(`${web.origin}/today/${id}`);
+  const card = page.locator(`#decision-${id}`);
+  await card.locator('summary[aria-label="Snooze decision"]').click();
+  await card.getByRole("menuitem", { name: "For 1 hour" }).click();
+  await undoBar(page).waitFor();
+  const newer = Date.now() + 5 * 3_600_000;
+  await f.service.assistant.snoozeDecision(
+    id,
+    { commandId: randomUUID(), until: newer },
+    f.service.access(),
+    () => {},
+  );
+  await undoBar(page).waitFor({ state: "detached" });
+  await page.locator(`#today-row-${id}`).click();
+  await page
+    .getByText("so your choice was cancelled and nothing was sent")
+    .waitFor();
+  assert.deepEqual(sent, []);
+  assert.deepEqual(await storedActions(page), []);
+  assert.equal(
+    (
+      f.db
+        .prepare("SELECT snoozedUntil FROM questions WHERE id = ?")
+        .get(id) as { snoozedUntil: number }
+    ).snoozedUntil,
+    newer,
+  );
+});
 
 test("signing out during an Undo window sends the action first, and one not confirmed keeps the operator signed in", async (t, browser) => {
   const { f, web, page } = await signedInPage(t, browser);

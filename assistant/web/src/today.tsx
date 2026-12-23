@@ -719,7 +719,8 @@ export function DecisionCard({
   const own = useCommand(onSnoozed);
   const card = useRef<HTMLElement>(null);
   const snooze = snoozing ?? own;
-  const endSnooze = () =>
+  const endSnooze = () => {
+    pending.clearNote(decision.id);
     snooze.run(
       (commandId) =>
         client.snoozeDecision(
@@ -733,6 +734,7 @@ export function DecisionCard({
         ),
       "Couldn't end the snooze.",
     );
+  };
   const preparation = preparationNote(decision);
   const [kept] = useState(() => keptDraft(decision));
   // What the form starts on; kept across an update until the new revision's own.
