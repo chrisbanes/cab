@@ -62,6 +62,44 @@ const storedActions = (page: Page) =>
       .map((key) => key.slice(key.indexOf(":") + 1)),
   );
 
+/**
+ * Signs out, holding the request back so the app reports the operator still signed in. Returns
+ * what makes that sign-out take effect after all.
+ */
+async function heldSignOut(page: Page) {
+  let token = "";
+  await page.route(
+    "**/api/logout",
+    (route) => {
+      token = route.request().headers()["x-csrf-token"] ?? "";
+      return route.abort();
+    },
+    { times: 1 },
+  );
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await page
+    .getByRole("alert")
+    .getByText("Couldn't sign out. You're still signed in. Try again.")
+    .waitFor();
+  assert.ok(token);
+  return {
+    token,
+    takesEffect: () =>
+      page.evaluate(
+        (token) =>
+          fetch("/api/logout", {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              "x-csrf-token": token,
+            },
+            body: "{}",
+          }),
+        token,
+      ),
+  };
+}
+
 /** Every decision command the page posts, by path. */
 function posted(page: Page) {
   const paths: string[] = [];
@@ -422,6 +460,118 @@ test("a sign-out that took effect late keeps an action taken meanwhile, which th
   await page.locator(`#today-row-${id}`).waitFor({ state: "detached" });
   assert.equal(bodies.length, 2);
 });
+
+for (const replay of ["unknown", "succeeding"] as const)
+  test(`a provider gone by a late sign-out sends nothing, and its action is replayed by the new sign-in: ${replay} replay`, async (t, browser) => {
+    const { f, web, page } = await signedInPage(t, browser);
+    const [id] = await asked(f, ["Ship it?"]);
+    assert.ok(id);
+    // A keepalive send made while leaving slips past the routes below, so here it never leaves.
+    await page.addInitScript(() => {
+      const send = window.fetch.bind(window);
+      window.fetch = (input, init) =>
+        init?.keepalive
+          ? Promise.reject(new TypeError("Left"))
+          : send(input, init);
+    });
+    await page.goto(`${web.origin}/today/${id}`);
+    const signOut = await heldSignOut(page);
+    const tokens: string[] = [];
+    await page.route(`**/decisions/${id}/answer`, (route) => {
+      const token = route.request().headers()["x-csrf-token"] ?? "";
+      tokens.push(token);
+      // The ended session's send reaches the service, which refuses it.
+      return replay === "unknown" && token !== signOut.token
+        ? route.abort()
+        : route.continue();
+    });
+    await page
+      .locator(`#decision-${id}`)
+      .getByRole("button", { name: "Yes" })
+      .click();
+    await undoBar(page).waitFor();
+    const started = Date.now();
+    const [commandId] = await storedActions(page);
+    // It takes effect after all, and the next read meets the 401.
+    await signOut.takesEffect();
+    await page.getByRole("link", { name: "Threads" }).click();
+    await page.getByLabel("Password").fill(web.password);
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    await page.locator("main.page h1").waitFor();
+    assert.ok(Date.now() - started < 5000, "signed in within the Undo window");
+    // Past the end of the gone provider's window.
+    await page.waitForTimeout(5500);
+    assert.equal(tokens.length, 1);
+    assert.notEqual(tokens[0], signOut.token);
+    if (replay === "succeeding") {
+      assert.equal(stored(f, id).status, "answered");
+      assert.deepEqual(await storedActions(page), []);
+      return;
+    }
+    assert.deepEqual(await storedActions(page), [commandId]);
+    // From the list: an address opened while the replay is still sending is dropped.
+    await page.goto(`${web.origin}/today`);
+    const row = page.locator(`#today-row-${id}`);
+    await row.getByText("Not confirmed").waitFor();
+    await row.click();
+    await page
+      .locator(`#decision-${id}`)
+      .getByRole("button", { name: "Retry answer" })
+      .waitFor();
+    assert.equal(stored(f, id).status, "open");
+  });
+
+for (const failure of ["401", "network"] as const)
+  test(`a send failing after its provider has gone keeps its record through a second sign-out: ${failure}`, async (t, browser) => {
+    const { f, web, page } = await signedInPage(t, browser);
+    const [id] = await asked(f, ["Ship it?"]);
+    assert.ok(id);
+    await page.goto(`${web.origin}/today/${id}`);
+    const signOut = await heldSignOut(page);
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let sends = 0;
+    await page.route(`**/decisions/${id}/answer`, async (route) => {
+      sends += 1;
+      if (sends > 1) return route.continue();
+      await held;
+      return failure === "401" ? route.continue() : route.abort();
+    });
+    await page
+      .locator(`#decision-${id}`)
+      .getByRole("button", { name: "Yes" })
+      .click();
+    await undoBar(page).waitFor();
+    const [commandId] = await storedActions(page);
+    assert.ok(commandId);
+    // The operator tries again: sign-out drains the action.
+    await page.getByRole("button", { name: "Sign out" }).click();
+    await until(() => sends === 1);
+    // The first sign-out takes effect, and a read meets the 401 while the send is in flight.
+    await signOut.takesEffect();
+    await page.evaluate(() =>
+      document.dispatchEvent(new Event("visibilitychange")),
+    );
+    await page.getByLabel("Password").waitFor();
+    assert.deepEqual(
+      await storedActions(page),
+      [commandId],
+      "kept at teardown",
+    );
+    release();
+    await page.waitForTimeout(1500);
+    assert.equal(stored(f, id).status, "open");
+    assert.deepEqual(
+      await storedActions(page),
+      [commandId],
+      "kept after the in-flight send failed",
+    );
+    await page.getByLabel("Password").fill(web.password);
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    await until(() => stored(f, id).status === "answered", 5000);
+  });
 
 test("a choice the tab can't store isn't taken: its question stays, saying so", async (t, browser) => {
   const { f, web, page } = await signedInPage(t, browser);

@@ -216,6 +216,7 @@ export function PendingActionsProvider({
     const listeners = new Set<Listener>();
     let lastStart = -Infinity;
     let closed = false;
+    let gone = false;
     const ofDecision = (decisionId: string) =>
       [...actions.values()].find((a) => a.decisionId === decisionId);
     const setNote = (decisionId: string, note: PendingNote | null) =>
@@ -232,7 +233,7 @@ export function PendingActionsProvider({
       clearTimeout(timers.get(commandId));
       timers.delete(commandId);
       actions.delete(commandId);
-      store(() => sessionStorage, actionPrefix + commandId, null);
+      if (!gone) store(() => sessionStorage, actionPrefix + commandId, null);
       bump();
     };
     const refusal = (action: PendingAction, code: string) =>
@@ -278,6 +279,7 @@ export function PendingActionsProvider({
                   sending,
                 );
         clearTimeout(timeout);
+        if (gone) return;
         put({ ...action, phase: "done" });
         bump();
         if (action.kind !== "snooze")
@@ -294,6 +296,11 @@ export function PendingActionsProvider({
         remove(commandId);
       } catch (error) {
         clearTimeout(timeout);
+        // Still counted by a sign-out already draining, which would otherwise clear its record.
+        if (gone) {
+          put({ ...action, phase: "unconfirmed" });
+          return;
+        }
         const code =
           error instanceof ClientError ? error.code : "command-outcome-unknown";
         // Not known to be refused: kept, stored, for Retry under the same command id or Discard.
@@ -325,7 +332,7 @@ export function PendingActionsProvider({
       const running = inFlight.get(commandId);
       if (running) return running;
       const action = actions.get(commandId);
-      if (!action) return Promise.resolve();
+      if (!action || gone) return Promise.resolve();
       clearTimeout(timers.get(commandId));
       timers.delete(commandId);
       put({ ...action, phase: "sending" });
@@ -381,6 +388,7 @@ export function PendingActionsProvider({
       ) => {
         const now = performance.now();
         if (
+          gone ||
           closed ||
           now - lastStart < doubleTapMs ||
           ofDecision(start.decisionId)
@@ -442,6 +450,14 @@ export function PendingActionsProvider({
       },
       sendAll,
       resend,
+      // A late sign-out unmounts the provider: its stored actions are the next provider's to send.
+      mount: () => {
+        gone = false;
+        return () => {
+          gone = true;
+          for (const timer of timers.values()) clearTimeout(timer);
+        };
+      },
       flush: async () => {
         // Sign-out clears storage, so nothing may start between here and its end.
         closed = true;
@@ -465,6 +481,8 @@ export function PendingActionsProvider({
       },
     };
   }, []);
+
+  useEffect(() => api.mount(), [api]);
 
   // A reload or reopened tab replays every stored action once signed in; a replay that the
   // service already recorded returns that record, so nothing records twice.
