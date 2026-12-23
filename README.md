@@ -103,6 +103,8 @@ other developers, after a two-week own-use pilot
   Stopped on you, Holding up work, Waiting on you, Not delivered, Notices, Snoozed, Sent and
   Reading. Sent keeps each answer from the last day (at most 20), saying whether its reply is
   queued or delivered, or that cab only recorded it, and opens it read-only.
+  A question that arrives while the list is open waits behind an "N new" button, so rows
+  don't move as you read. Every page follows the system's light or dark theme.
   Each decision is answered, dismissed, or snoozed on its own; the open question shows who asked, its deadline, what the
   agent says it blocks, up to four facts with the rest of the evidence behind a disclosure, and its options, with its
   actions kept in reach while you scroll. A single-choice question is answered by tapping an

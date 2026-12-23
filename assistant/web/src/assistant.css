@@ -1094,7 +1094,6 @@ html,
   flex: none;
   white-space: nowrap;
   border-color: var(--fg);
-  border-radius: 5px;
   background: var(--fg);
   color: var(--bg);
 }

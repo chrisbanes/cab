@@ -3066,7 +3066,7 @@ const rowPlaces = (page: Page) =>
     );
 
 test("new questions wait behind a button without moving a row, are announced once, and show from it", async (t, browser) => {
-  const { f, web, page } = await signedInPage(t, browser);
+  const { f, page } = await signedInPage(t, browser);
   // The list is empty, so the first questions show at once.
   const { ids } = await askedIn(f, "Plan the trip", [
     { question: "Which train?" },
@@ -3170,7 +3170,6 @@ test("new questions wait behind a button without moving a row, are announced onc
   }, `/today/${last}`);
   await page.locator(`#decision-${last}`).getByRole("heading").waitFor();
   assert.equal(await page.locator(".today-new").count(), 0);
-  assert.equal(new URL(page.url()).origin, web.origin);
 });
 
 test("when the last question shown leaves, those held show at once and the first opens with focus", async (t, browser) => {

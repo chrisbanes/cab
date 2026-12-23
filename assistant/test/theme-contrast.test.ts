@@ -5,6 +5,10 @@ import { test } from "node:test";
 type Rgba = [number, number, number, number];
 
 const css = readFileSync("assistant/web/src/tokens.css", "utf8");
+// The token the destructive button's outline takes, as the button names it.
+const destructiveOutline = /destructive:\s*"border-\(--([\w-]+)\)/.exec(
+  readFileSync("assistant/web/src/ui/button.tsx", "utf8"),
+)?.[1];
 const themes = ["light", "dark"] as const;
 
 /** A token's colour in a theme, from `#rgb`, `#rrggbbaa` or `oklch(L C H)`, clipped to sRGB. */
@@ -75,7 +79,7 @@ const grounds = ["bg", "surface", "raised", "overlay"];
 for (const theme of themes)
   test(`in the ${theme} theme text reaches 4.5:1, and control outlines and agent glyphs 3:1, on every ground`, () => {
     const reaches = (name: string, on: string, ground: Rgba, least: number) => {
-      const ratio = contrast(token(name, theme), ground);
+      const ratio = contrast(over(token(name, theme), ground), ground);
       assert.ok(
         ratio >= least,
         `--${name} on ${on}: ${ratio.toFixed(2)}:1, needs ${least}:1`,
@@ -83,6 +87,7 @@ for (const theme of themes)
     };
     const glyphs = [...css.matchAll(/^\s*--(glyph-\w+):/gm)].map((m) => m[1]!);
     assert.ok(glyphs.length > 0);
+    assert.ok(destructiveOutline);
     for (const name of grounds) {
       const ground = token(name, theme);
       for (const text of ["fg", "fg-2", "fg-3", "accent-text"])
@@ -97,7 +102,12 @@ for (const theme of themes)
           4.5,
         );
       }
-      for (const outline of ["line-strong", "focus", ...glyphs])
+      for (const outline of [
+        "line-strong",
+        "focus",
+        destructiveOutline,
+        ...glyphs,
+      ])
         reaches(outline, name, ground, 3);
     }
     // Filled controls: the "N new" button and its hover, amber, and ink.

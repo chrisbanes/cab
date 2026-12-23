@@ -21,7 +21,7 @@ const grounds = (page: Page) =>
       }),
   );
 
-test("every page is dark from its first paint in a dark system theme, and follows a change while open", async (t, browser) => {
+test("the page before any script, and Today, are dark in a dark system theme, and Today follows a change while open", async (t, browser) => {
   const f = await createFixture(t);
   const web = await f.startWeb();
   const page = await browser.newPage({ colorScheme: "dark" });

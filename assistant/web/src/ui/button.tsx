@@ -11,7 +11,7 @@ const buttonVariants = cva(
         default:
           "border-(--accent-fill-border) bg-primary text-primary-foreground hover:bg-(--accent-fill-hover)",
         destructive:
-          "border-(--risk-border) bg-(--nova-destructive-bg) text-(--nova-destructive-fg) hover:bg-(--nova-destructive-bg)/70",
+          "border-(--risk) bg-(--nova-destructive-bg) text-(--nova-destructive-fg) hover:bg-(--nova-destructive-bg)/70",
         outline:
           "border-input bg-(--nova-outline-bg) text-foreground hover:bg-accent hover:text-accent-foreground",
         secondary:

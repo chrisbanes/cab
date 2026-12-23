@@ -3709,7 +3709,8 @@ it never changes whether or when an alert is sent. The rules are in
 [assistant API v1](design/assistant-api.md#outside-decisions).
 
 The same agent can post a Notice, a card that asks nothing, such as a status or a result. It shows
-in Today at once and never alerts, whatever the credential's delivery policy. It takes only a
+in Today at once, or behind the "N new" button like any question when it arrives while Today's
+list is open, and never alerts, whatever the credential's delivery policy. It takes only a
 dismissal, with the same Undo window as a decision's: no answer and no snooze. It expires 24 hours
 after it is posted unless it names another time, at most 7 days ahead. Dismissing it or letting it
 expire sends no reply. Its poster can read, list, update and withdraw it through the

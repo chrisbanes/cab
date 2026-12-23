@@ -41,8 +41,8 @@ open. CSS alone does it: `:root` has `color-scheme: light dark`, and each themed
 written once as `light-dark(<light>, <dark>)`. No script takes part, and the app offers no
 theme choice. The `dark` class only forces the dark values on the ink navigation, which looks
 the same in both themes; it is never set on `<html>`. A colour outside the tokens is also a
-`light-dark()` pair, unless it sits on a ground that is the same in both themes, such as ink
-or amber.
+`light-dark()` pair, unless it suits both themes as it is: a shadow, a dialog's backdrop, or
+a colour on a ground that is the same in both, such as ink or amber.
 
 ## Tokens
 
@@ -177,7 +177,7 @@ plain-language state, never the headline.
 | Radio buttons, checkboxes | Native, checked in ink through `accent-color: var(--fg)`. A question's options draw their own: 20px, a 1.5px `--line-strong` outline (at least 3:1), a radio filled with an ink ring and a checkbox with ink fill and a Lucide `Check` when chosen; the input keeps its role and state |
 | Primary button | Amber `--accent-fill` fill, `--primary-foreground` text, 1px `--accent-fill-border` border; one per view |
 | Secondary button | `--raised` fill, `--line-strong` border |
-| Destructive button | rose-tinted fill and border with `--risk` text, never solid red |
+| Destructive button | `--risk-soft` fill with a `--risk` border (at least 3:1) and `--risk` text, never solid red |
 | Panels, cards, dialogs | 8px radius, 1px `--line` border, `--surface` fill; header row separated by a hairline |
 | Evidence blocks, chips | `--raised` fill, 6px radius |
 | Keyboard keys | 18px high, 4px radius, `--bg` fill, mono 11px |
@@ -358,11 +358,12 @@ fixed application dimensions.
   change of ground (`--overlay`), with no side stripe; on a phone, where the list stands
   alone, no row is marked.
 
-  The list holds still while it is open. Opening Today shows every open question; after that a
-  question or Notice that arrives, or comes back from a snooze, is held out of the list, its
-  count and J and K, and no row moves. A button at the end of the count's line, in space the
+  New questions don't move the list while it is open. Opening Today shows every open question;
+  after that a question or Notice that arrives, or comes back from a snooze, is held out of the
+  list, its count and J and K. Rows already listed may still change section, as when one
+  becomes at risk. A button at the end of the count's line, in space the
   line always keeps, says how many wait: a Lucide `ArrowUp` with "1 new", or "3 new, 1 at risk"
-  ("1 new, at risk" for one alone), `--bg` text on `--fg` with a 5px radius. Pressing it shows
+  ("1 new, at risk" for one alone), `--bg` text on `--fg` in the buttons' own shape. Pressing it shows
   them all and focuses the first new row. They show at once, with no button, when no open
   question is left in the list, and an address opens the question it names even while held. A
   polite live region says that some are waiting once per batch, as the first one is held; later

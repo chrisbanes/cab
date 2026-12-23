@@ -290,26 +290,25 @@ export function cardFrame(
   };
 }
 
+/** Whole words, in any case. */
+const named = (words: string) =>
+  new RegExp(`(?<![\\p{L}\\p{N}])${words}(?![\\p{L}\\p{N}])`, "iu");
+
 /** Each agent cab draws a glyph for, with the words in a credential's name that mean it. */
 const agentNames = {
-  claude: "claude",
-  codex: "codex",
-  antigravity: "antigravity",
-  pi: "pi",
-  opencode: "open ?code",
-  cursor: "cursor",
+  claude: named("claude"),
+  codex: named("codex"),
+  antigravity: named("antigravity"),
+  pi: named("pi"),
+  opencode: named("open ?code"),
+  cursor: named("cursor"),
 };
 export type AgentGlyph = keyof typeof agentNames;
 
 /** The glyph of the agent a credential's name mentions as a whole word; null leaves its initials. */
 export function agentGlyph(name: string): AgentGlyph | null {
   for (const [glyph, words] of Object.entries(agentNames))
-    if (
-      new RegExp(`(?<![\\p{L}\\p{N}])${words}(?![\\p{L}\\p{N}])`, "iu").test(
-        name,
-      )
-    )
-      return glyph as AgentGlyph;
+    if (words.test(name)) return glyph as AgentGlyph;
   return null;
 }
 
@@ -738,7 +737,7 @@ export function newArrivalsLabel(
 
 /** Read out once when arrivals start to wait; it stays the same while more join them. */
 export const arrivalsWaitingNote =
-  "New questions or Notices are waiting. Show them with the button above the list.";
+  "New questions or Notices are waiting. Show them from Today's list.";
 
 /** An action's words in the Undo bar: their first line, cut at 60 characters. */
 function brief(text: string): string {
