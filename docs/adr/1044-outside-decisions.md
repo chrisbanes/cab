@@ -52,6 +52,8 @@ This narrows ADR-1039: a **Decision** can also come from an agent cab does not r
 - The asker-only rule scopes the polling route (`GET /decisions/{id}`), so an outside agent
   cannot probe other decisions by id. Every read credential still reads Today, threads and
   search as before; partitioning reads per credential is out of scope.
-- Any `read-write` credential can answer or dismiss any decision, an outside one included,
-  as it already can a decision a cab task asked. The asker sees the outcome, not who
-  settled it.
+- Only a signed-in browser session can answer, dismiss or snooze a decision or Notice, or
+  snooze a thread; a bearer credential of any scope is refused, so an agent cannot settle or
+  hide a question with its credential. This does not stop an agent with full access to the
+  same Mac, which can read the browser's session or cab's data directly. The asker sees the
+  outcome, not who settled it.

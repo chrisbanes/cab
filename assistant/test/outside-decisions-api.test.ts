@@ -381,6 +381,84 @@ test("answering or dismissing closes the outside task; a snooze keeps it open", 
   );
 });
 
+test("a bearer credential cannot answer, dismiss or snooze a question, or snooze its thread", async (t) => {
+  const { fixture, web, operator, outside } = await started(t);
+  const other = agent(fixture, web.origin, "Other bot");
+  const own = await asked(outside, { question: "Ship the release tonight?" });
+  const theirs = await asked(other, { question: "Renew the domain?" });
+  const today = async () =>
+    assistantTodayResponseSchema.parse(
+      await (await operator.get(`${api}/today`)).json(),
+    ).decisions;
+  const before = await today();
+  const rows = [own, theirs].map((d) => stored(fixture, d.id));
+  const until = Date.now() + hour;
+  const refused = async (path: string, body: Record<string, unknown>) => {
+    const { status, body: reply } = await errorOf(
+      await outside.post(`${api}${path}`, {
+        commandId: randomUUID(),
+        ...body,
+      }),
+    );
+    assert.deepEqual(
+      [status, (reply as { error: { code: string } }).error.code],
+      [403, "forbidden"],
+      path,
+    );
+  };
+
+  for (const { id, threadId, revision: expectedRevision } of [own, theirs]) {
+    await refused(`/decisions/${id}/answer`, {
+      expectedRevision,
+      answers: { answer: { optionIds: [], text: "Approved" } },
+    });
+    await refused(`/decisions/${id}/dismiss`, { expectedRevision });
+    await refused(`/decisions/${id}/snooze`, { until });
+    await refused(`/threads/${threadId}/snooze`, { until });
+  }
+
+  assert.deepEqual(
+    [own, theirs].map((d) => stored(fixture, d.id)),
+    rows,
+  );
+  assert.deepEqual(await today(), before);
+  assert.deepEqual(
+    await decisionOf(await outside.get(`${api}/decisions/${own.id}`)),
+    own,
+  );
+  assert.deepEqual(
+    await decisionOf(await other.get(`${api}/decisions/${theirs.id}`)),
+    theirs,
+  );
+  // The signed-in operator still can.
+  assert.equal(
+    (
+      await operator.post(`${api}/threads/${own.threadId}/snooze`, {
+        commandId: randomUUID(),
+        until,
+      })
+    ).status,
+    200,
+  );
+});
+
+test("a bearer credential cannot dismiss a Notice; its poster can still withdraw it", async (t) => {
+  const { fixture, outside } = await started(t);
+  const notice = await asked(outside, { notice: "Nightly backup finished" });
+  const row = stored(fixture, notice.id);
+  const dismissal = await outside.post(
+    `${api}/decisions/${notice.id}/dismiss`,
+    { commandId: randomUUID(), expectedRevision: notice.revision },
+  );
+  assert.equal(dismissal.status, 403);
+  assert.deepEqual(stored(fixture, notice.id), row);
+  const withdrawal = await outside.post(
+    `${api}/decisions/${notice.id}/withdraw`,
+    { commandId: randomUUID() },
+  );
+  assert.equal((await decisionOf(withdrawal)).status, "withdrawn");
+});
+
 test("a decision goes in the thread named, or its credential's subject thread, or a new one", async (t) => {
   const { fixture, web, operator, outside } = await started(t);
   const first = await asked(outside, {

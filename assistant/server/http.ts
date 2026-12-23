@@ -599,6 +599,9 @@ export class AssistantHttp {
       return { method: "GET", kind: "read", path, bearerOnly: true };
     if (OUTSIDE_WITHDRAW.test(path) || OUTSIDE_UPDATE.test(path))
       return { method: "POST", kind: "command", path, bearerOnly: true };
+    // Settling or hiding a question takes the operator: no credential may.
+    if (DECISION.test(path) || THREAD_COMMAND.exec(path)?.[2] === "snooze")
+      return { method: "POST", kind: "command", path, sessionOnly: true };
     if (path === "/api/session")
       return { method: "GET", kind: "session", path };
     if (path === assistantEventsPath)
@@ -608,7 +611,6 @@ export class AssistantHttp {
     if (path === THREADS || MESSAGES.test(path))
       return { method: "POST", kind: "start", path };
     if (
-      DECISION.test(path) ||
       THREAD_COMMAND.test(path) ||
       PIN.test(path) ||
       LINKS.test(path) ||
