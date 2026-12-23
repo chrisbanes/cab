@@ -332,6 +332,10 @@ export interface OutsideAsk {
   commandId?: string | undefined;
   /** What the agent checked: facts and sources, shown with the decision. */
   evidence?: Evidence | undefined;
+  /** Why the agent cannot continue at all without the answer: one line, at most 200 characters. */
+  stopped?: string | undefined;
+  /** What waits on the answer: 1 to 5 lines of at most 120 characters. */
+  holdsUp?: string[] | undefined;
   /** The app and place it was asked from; its credential must allow the app. */
   source?: OutsideSource | undefined;
 }
@@ -384,6 +388,8 @@ export function outsideAsk(
     ...(ask.preparationMinutes === undefined
       ? {}
       : { preparationMinutes: ask.preparationMinutes }),
+    ...(ask.stopped === undefined ? {} : { stopped: ask.stopped }),
+    ...(ask.holdsUp === undefined ? {} : { holdsUp: ask.holdsUp }),
   };
   if (!ask.options?.length) {
     if (ask.recommended !== undefined) return "recommended needs options";

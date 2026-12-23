@@ -52,7 +52,10 @@ other developers, after a two-week own-use pilot
   credential. Scripts use [`cab-assistant ask`](docs/ask.md); Claude Code, Codex and other
   MCP clients use the [`cab-assistant mcp`](docs/mcp.md) server's `cab_ask`, `cab_notify`, `cab_wait`,
   `cab_update`, `cab_withdraw`, `cab_list_open` and `cab_next_check_in` tools; both call the
-  `/api/assistant/v1/decisions` routes and can attach evidence.
+  `/api/assistant/v1/decisions` routes and can attach evidence. A question can also say what it
+  blocks, `stopped` or `holdsUp`
+  ([what it blocks](docs/design/assistant-api.md#what-a-question-blocks)); this orders Today and
+  never changes an alert.
 - **End the turn after asking
   ([#2229](https://github.com/chrisbanes/cab/issues/2229)).** `cab_ask` and the
   [waiting guidance](docs/mcp.md#waiting) tell an agent to end its turn after asking and,
@@ -97,9 +100,9 @@ other developers, after a two-week own-use pilot
 - **Today and quick actions.** Today is a list of rows with one question open, each at its
   own address (`/today/‹id›`): beside the list on desktop and tablet widths, in place of it on
   a phone, where Back returns to the list where you left it. Rows sit in sections: At risk,
-  Waiting on you, Not delivered, Notices, Snoozed and Reading. Each decision is answered,
-  dismissed, or snoozed on its own; the open question shows who asked, its deadline, up to
-  four facts with the rest of the evidence behind a disclosure, and its options, with its
+  Stopped on you, Holding up work, Waiting on you, Not delivered, Notices, Snoozed and Reading.
+  Each decision is answered, dismissed, or snoozed on its own; the open question shows who asked, its deadline, what the
+  agent says it blocks, up to four facts with the rest of the evidence behind a disclosure, and its options, with its
   actions kept in reach while you scroll. J and K move between rows from page load; a
   decision with one recommended option is answered with it by Enter or its labelled button,
   and a single-choice decision by key 1 to 9 for an option on screen. Every answer waits

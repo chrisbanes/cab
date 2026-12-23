@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import {
+  type AssistantDecision,
   assistantDecisionListResponseSchema,
   assistantDecisionResponseSchema,
   assistantInboxResponseSchema,
@@ -666,6 +667,146 @@ test("a secret in outside evidence is a 400 and stores nothing, and one excluded
     assistantDecisionResponseSchema.parse(JSON.parse(bodies[0]!)).decision
       .evidence,
     [],
+  );
+});
+
+const blocks = {
+  // Kept as sent, spaces included.
+  stopped: " The release job is paused. ",
+  holdsUp: ["The 4.3 release", "Docs"],
+};
+const blocksOf = ({ stopped, holdsUp }: AssistantDecision) => ({
+  stopped,
+  holdsUp,
+});
+
+test("a question or form says what it blocks, read back everywhere, and an update changes or clears it", async (t) => {
+  const { outside, operator } = await started(t);
+  const form = {
+    version: 1,
+    questions: [
+      { id: "answer", kind: "free-text", label: "Ship it?", required: true },
+    ],
+  };
+  for (const content of [
+    { question: "Ship it?" },
+    { question: "Ship it?", context: "Staging is clean." },
+    { form },
+  ]) {
+    const decision = await asked(outside, { ...content, ...blocks });
+    assert.deepEqual(blocksOf(decision), blocks);
+    const thread = assistantThreadResponseSchema.parse(
+      await (await operator.get(`${api}/threads/${decision.threadId}`)).json(),
+    ).thread;
+    assert.deepEqual(blocksOf(thread.decisions[0]!), blocks);
+    const today = assistantTodayResponseSchema.parse(
+      await (await operator.get(`${api}/today`)).json(),
+    );
+    assert.deepEqual(blocksOf(today.decisions.at(-1)!), blocks);
+
+    const changed = await decisionOf(
+      await update(outside, decision.id, { ...content, holdsUp: ["Docs"] }),
+    );
+    assert.deepEqual(blocksOf(changed), {
+      stopped: undefined,
+      holdsUp: ["Docs"],
+    });
+    const cleared = await decisionOf(
+      await update(outside, decision.id, content),
+    );
+    assert.ok(!("stopped" in cleared) && !("holdsUp" in cleared));
+  }
+});
+
+test("what a question blocks outside its limits, holding a secret or on a Notice is refused by an ask and an update, changing nothing", async (t) => {
+  const { fixture, outside } = await started(t);
+  await fixture.secret("hunter2-private");
+  const question = await asked(outside, { question: "Ship it?", ...blocks });
+  const notice = await asked(outside, { notice: "Backup finished" });
+  const before = [question, notice].map(({ id }) => stored(fixture, id));
+  /** The refusal's error, from an ask and from an update of `id`. */
+  const refusals = async (id: string, body: Record<string, unknown>) => {
+    const responses = [
+      await outside.post(`${api}/decisions`, {
+        commandId: randomUUID(),
+        ...body,
+      }),
+      await update(outside, id, body),
+    ];
+    return Promise.all(
+      responses.map(async (response) => {
+        assert.equal(response.status, 400, JSON.stringify(body));
+        return (
+          (await response.json()) as {
+            error: { message: string; fieldPaths?: string[] };
+          }
+        ).error;
+      }),
+    );
+  };
+  for (const [field, bad] of [
+    ["stopped", ""],
+    ["stopped", "  "],
+    ["stopped", "Two\nlines"],
+    ["stopped", "x".repeat(201)],
+    ["holdsUp", []],
+    ["holdsUp", Array.from({ length: 6 }, () => "Docs")],
+    ["holdsUp", ["Docs", " "]],
+    ["holdsUp", ["Two\u2028lines"]],
+    ["holdsUp", ["x".repeat(121)]],
+  ] as const)
+    for (const error of await refusals(question.id, {
+      question: "Ship it?",
+      [field]: bad,
+    }))
+      assert.deepEqual(error.fieldPaths, [field]);
+  for (const secret of [
+    { stopped: "hunter2-private expired" },
+    { holdsUp: ["Docs", "hunter2-private rotation"] },
+  ])
+    await refusals(question.id, { question: "Ship it?", ...secret });
+  // Refused whole, never trimmed to a value the secret check no longer matches.
+  await fixture.secret("padded-private ");
+  for (const secret of [
+    { stopped: "padded-private " },
+    { holdsUp: ["Docs", "padded-private "] },
+  ])
+    await refusals(question.id, { question: "Ship it?", ...secret });
+  for (const field of ["stopped", "holdsUp"] as const)
+    for (const error of await refusals(notice.id, {
+      notice: "Backup finished",
+      [field]: blocks[field],
+    }))
+      assert.match(error.message, new RegExp(`takes no ${field}`));
+  assert.deepEqual(
+    [question, notice].map(({ id }) => stored(fixture, id)),
+    before,
+  );
+  assert.equal(
+    fixture.db.prepare("SELECT COUNT(*) AS n FROM questions").get()!.n,
+    2,
+  );
+});
+
+test("a value excluded later in what a question blocks, or an unreadable stored one, withholds the decision", async (t) => {
+  const { fixture, outside, operator } = await started(t);
+  const ids = [];
+  for (const body of [
+    { stopped: "hunter2-private expired" },
+    { holdsUp: ["Docs", "hunter2-private rotation"] },
+    { holdsUp: ["Docs"] },
+  ])
+    ids.push((await asked(outside, { question: "Ship it?", ...body })).id);
+  await fixture.secret("hunter2-private");
+  fixture.db
+    .prepare("UPDATE questions SET holdsUp = '{' WHERE id = ?")
+    .run(ids[2]!);
+  const text = await (await operator.get(`${api}/today`)).text();
+  assert.ok(!text.includes("hunter2-private"));
+  const { decisions } = assistantTodayResponseSchema.parse(JSON.parse(text));
+  assert.deepEqual(
+    decisions.map((d) => [d.id, d.question, d.stopped, d.holdsUp]),
+    ids.map((id) => [id, null, undefined, undefined]),
   );
 });
 
@@ -1671,7 +1812,7 @@ test("only the asking read-write credential updates, checked as it writes; every
   assert.deepEqual(stored(fixture, decision.id), row);
 });
 
-test("a decision asked before updates existed survives the migration, never updated", async (t) => {
+test("a decision asked before updates existed survives the migration, never updated and blocking nothing", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "cab-assistant-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const file = join(dir, "assistant.sqlite");
@@ -1700,7 +1841,7 @@ test("a decision asked before updates existed survives the migration, never upda
       .prepare(read)
       .all()
       .map((r) => ({ ...r })),
-    [{ ...row, updatedAt: null }],
+    [{ ...row, updatedAt: null, stopped: null, holdsUp: null }],
   );
 });
 

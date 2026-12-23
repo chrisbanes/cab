@@ -25,6 +25,8 @@ import {
   assistantOutsideDecisionCreateSchema,
   assistantOutsideDecisionUpdateSchema,
   assistantOutsideDecisionWithdrawSchema,
+  holdsUpSchema,
+  stoppedSchema,
   assistantPinResponseSchema,
   assistantPinSchema,
   assistantPushSubscribeSchema,
@@ -69,6 +71,7 @@ import { liveSteps, owedSteps } from "./next-steps.js";
 import { enqueueReply, storedReply } from "./replies.js";
 import { createdByRun } from "./origins.js";
 import {
+  blockStrings,
   insertOutsideDecision,
   updateOutsideDecision,
   outsideQuestion,
@@ -167,6 +170,9 @@ interface QuestionRow {
   withdrawReason: string | null;
   /** What the agent checked, as stored JSON; null when it gave none. */
   evidence: string | null;
+  /** What its outside asker said it blocks: why it is stopped, and what waits, as stored JSON. */
+  stopped: string | null;
+  holdsUp: string | null;
   /** The credential an agent outside cab asked it with, and that credential's name. */
   outsideCredentialId: string | null;
   outsideName: string | null;
@@ -183,7 +189,7 @@ interface QuestionRow {
 const questionSelect = `SELECT q.id, t.threadId, q.taskId, t.state AS taskState, q.kind, q.prompt,
     q.form, q.request, q.withheld, q.status, q.answers, q.revision, q.createdAt, q.updatedAt, q.answeredAt,
     q.dismissedAt, q.cancelledAt, q.snoozedUntil, th.snoozedUntil AS threadSnoozedUntil,
-    q.deadline, q.preparationMs, q.expiresAt, ts.stoppedAt, q.withdrawReason, q.evidence, ot.credentialId AS outsideCredentialId, cr.name AS outsideName, ot.source AS outsideSource, ot.notice,
+    q.deadline, q.preparationMs, q.expiresAt, ts.stoppedAt, q.withdrawReason, q.evidence, q.stopped, q.holdsUp, ot.credentialId AS outsideCredentialId, cr.name AS outsideName, ot.source AS outsideSource, ot.notice,
     rp.outcome AS replyOutcome, rp.status AS replyStatus, rp.failure AS replyFailure
   FROM questions q JOIN tasks t ON t.id = q.taskId JOIN threads th ON th.id = t.threadId
   LEFT JOIN outside_tasks ot ON ot.taskId = q.taskId LEFT JOIN credentials cr ON cr.id = ot.credentialId
@@ -226,6 +232,9 @@ interface Shown {
   form: QuestionForm | null;
   answers: QuestionAnswers | null;
   evidence: Evidence;
+  /** What its outside asker said it blocks; null when not given or withheld. */
+  stopped: string | null;
+  holdsUp: string[] | null;
   /** Its outside asker's withdrawal reason when it can be shown safely, else null. */
   withdrawReason: string | null;
   /** The source its outside asker named, when it can be shown safely. */
@@ -1849,6 +1858,7 @@ export class Assistant {
     access: AssistantAccess,
     authorized: () => void,
   ): Promise<{ created: boolean; response: AssistantDecisionResponse }> {
+    assertNoticeBlocksNothing(input);
     const parsed = assistantOutsideDecisionCreateSchema.safeParse(input);
     if (!parsed.success)
       throw new z.ZodError(refusalIssues(parsed.error.issues));
@@ -2085,6 +2095,7 @@ export class Assistant {
     access: AssistantAccess,
     authorized: () => void,
   ): Promise<AssistantDecisionResponse> {
+    assertNoticeBlocksNothing(input);
     const parsed = assistantOutsideDecisionUpdateSchema.safeParse(input);
     if (!parsed.success)
       throw new z.ZodError(refusalIssues(parsed.error.issues));
@@ -2374,6 +2385,8 @@ export class Assistant {
       form: null,
       answers: null,
       evidence: [],
+      stopped: null,
+      holdsUp: null,
       withdrawReason,
       ...(source ? { outsideSource: source } : {}),
       ...(reply ? { reply: { ...reply, text: null } } : {}),
@@ -2383,6 +2396,8 @@ export class Assistant {
     let form: QuestionForm;
     let answers: QuestionAnswers | null;
     let evidence: Evidence;
+    let stopped: string | null;
+    let holdsUp: string[] | null;
     try {
       form =
         row.kind === "plain"
@@ -2402,6 +2417,11 @@ export class Assistant {
         row.evidence === null
           ? []
           : evidenceSchema.parse(JSON.parse(row.evidence));
+      stopped = row.stopped === null ? null : stoppedSchema.parse(row.stopped);
+      holdsUp =
+        row.holdsUp === null
+          ? null
+          : holdsUpSchema.parse(JSON.parse(row.holdsUp));
     } catch {
       // An agent's question too large to show as a form, or an unreadable stored answer:
       // withheld, never a failed read.
@@ -2410,7 +2430,12 @@ export class Assistant {
     // A plain question is its prompt; its form's own label and id are cab's.
     const asked = row.kind === "plain" ? [row.prompt ?? ""] : formStrings(form);
     return intact(
-      [...asked, ...evidenceStrings(evidence), ...answerStrings(answers)],
+      [
+        ...asked,
+        ...evidenceStrings(evidence),
+        ...blockStrings(stopped, holdsUp),
+        ...answerStrings(answers),
+      ],
       excluded,
     )
       ? {
@@ -2418,6 +2443,8 @@ export class Assistant {
           form,
           answers,
           evidence,
+          stopped,
+          holdsUp,
           withdrawReason,
           ...(source ? { outsideSource: source } : {}),
           ...(reply ? { reply } : {}),
@@ -2444,6 +2471,19 @@ export class Assistant {
       ? shown
       : undefined;
   }
+}
+
+/** Refuses a Notice's `stopped` or `holdsUp` by name, which the schema's own refusal leaves out. */
+function assertNoticeBlocksNothing(input: unknown): void {
+  if (typeof input !== "object" || input === null || !("notice" in input))
+    return;
+  const field = (["stopped", "holdsUp"] as const).find((key) => key in input);
+  if (field)
+    throw new ApiError(
+      400,
+      "invalid-input",
+      `A Notice asks nothing, so it takes no ${field}.`,
+    );
 }
 
 /** The refusal of an outside request's expiry; a Notice's says its own limit. */
@@ -2522,6 +2562,8 @@ function decision(
     form: row.notice ? null : shown.form,
     answers: shown.form && shown.answers,
     evidence: shown.evidence,
+    ...(shown.stopped === null ? {} : { stopped: shown.stopped }),
+    ...(shown.holdsUp === null ? {} : { holdsUp: shown.holdsUp }),
     createdAt: row.createdAt,
     ...(row.updatedAt === null ? {} : { updatedAt: row.updatedAt }),
     disposedAt:

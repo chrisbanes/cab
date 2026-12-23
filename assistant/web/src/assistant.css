@@ -1042,6 +1042,27 @@ html,
   white-space: pre-wrap;
 }
 
+/* What the asker says its question blocks: its words under a plain label, with no state colour. */
+.decision-blocks {
+  display: grid;
+  gap: var(--space-8);
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.decision-blocks dt {
+  font-weight: 600;
+}
+
+.decision-blocks dd {
+  margin: 0;
+}
+
+/* Tells one item from the next when a long one wraps. */
+.decision-blocks dd + dd {
+  margin-top: var(--space-4);
+}
+
 .decision-details {
   display: grid;
   gap: var(--space-8);

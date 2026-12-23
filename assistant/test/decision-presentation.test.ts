@@ -728,16 +728,23 @@ test("a withdrawn decision says why: its reason, that it expired, or plainly wit
   assert.equal(withdrawn({ expiresAt: null, disposedAt: null }), "Withdrawn");
 });
 
-test("Today lists At risk by urgency, then Waiting on you, Not delivered, Notices, Snoozed and Reading, leaving out empty sections", () => {
+test("Today lists At risk by urgency, then Stopped on you, Holding up work, Waiting on you, Not delivered, Notices, Snoozed and Reading, leaving out empty sections", () => {
   const d = (
     id: string,
     {
       deadline = null,
       notice = false,
-    }: { deadline?: number | null; notice?: boolean } = {},
+      ...blocks
+    }: {
+      deadline?: number | null;
+      notice?: boolean;
+      stopped?: string;
+      holdsUp?: string[];
+    } = {},
   ) =>
     ({
       id,
+      ...blocks,
       kind: notice ? "notice" : "form",
       atRisk: deadline !== null,
       deadline,
@@ -751,6 +758,10 @@ test("Today lists At risk by urgency, then Waiting on you, Not delivered, Notice
     d("b"),
     d("r500", { deadline: 500 }),
     d("nr", { deadline: 700, notice: true }),
+    d("h", { holdsUp: ["The release"] }),
+    d("sh", { stopped: "No key", holdsUp: ["The release"] }),
+    d("rs", { deadline: 950, stopped: "No key", holdsUp: ["The release"] }),
+    d("st", { stopped: "No key" }),
   ];
   assert.deepEqual(
     sections({
@@ -761,7 +772,10 @@ test("Today lists At risk by urgency, then Waiting on you, Not delivered, Notice
     }),
     [
       // Earliest deadline first, a Notice at risk among them.
-      ["At risk", ["r500", "nr", "r900"]],
+      ["At risk", ["r500", "nr", "r900", "rs"]],
+      // One that fits several sections shows once, in the first.
+      ["Stopped on you", ["sh", "st"]],
+      ["Holding up work", ["h"]],
       ["Waiting on you", ["a", "b"]],
       ["Not delivered", ["u"]],
       ["Notices", ["n"]],

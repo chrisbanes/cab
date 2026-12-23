@@ -312,8 +312,10 @@ fixed application dimensions.
 
   The list has sections in this order, each titled in plain 15/600 text with a regular-weight
   muted count, and an empty section is left out: At risk (any card at risk, Notices included,
-  by deadline), Waiting on you, Not delivered, Notices, Snoozed, Reading. There are no thread
-  groups. A row is one link: the frame (avatar, asker, state chip and time asked) over the
+  by deadline), Stopped on you (the agent says it cannot continue), Holding up work (it says what
+  waits on the answer), Waiting on you, Not delivered, Notices, Snoozed, Reading. An item shows
+  once, in the first section it fits. There are no thread groups. A row is one link: the frame
+  (avatar, asker, state chip and time asked) over the
   title, 15/600, which wraps to two lines before an ellipsis; a Reading row adds a one-line
   excerpt and quieter text. The open row is marked with `aria-current` and a
   change of ground (`--overlay`), with no side stripe; on a phone, where the list stands
@@ -361,8 +363,11 @@ fixed application dimensions.
     `--fg-3` so it stays quieter than the question. The answer is cut at 60 characters. On touch
     it is 44px high. A card with no such answer, and a Notice, has no line. It is the only
     history on the card; the rest is in the thread.
-  - **Body (the agent's):** the title as the question's heading, 20/600; one context line, 13
-    `--fg-2`; one main element; then the rest of the evidence behind a disclosure ("2 more
+  - **Body (the agent's):** the title as the question's heading, 20/600; what the agent says the
+    question blocks, when it says so, as its own words in 13px body text under a 600-weight
+    label, "Stopped" with its sentence and "Holds up" with one line per item, with no state
+    colour or icon since cab cannot check the claim; one context line, 13 `--fg-2`; one main
+    element; then the rest of the evidence behind a disclosure ("2 more
     checks"). The main element is a figure with its change, a countdown, one image, or a
     table of at most four rows. Until agents can name one, it is the decision's first four
     `fact` evidence items as a label and value table on `--raised` (6px radius, hairline

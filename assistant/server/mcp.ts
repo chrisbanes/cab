@@ -73,6 +73,20 @@ const contentFields = {
         '{kind:"fact",label,value,status?:ok|warn|fail,checkedAt?} or {kind:"source",label,url?,quote?}. ' +
         "Display text only; cab fetches nothing. Never put secrets in it.",
     ),
+  stopped: z
+    .string()
+    .optional()
+    .describe(
+      "Only when you cannot continue at all without the answer: why, in one line of at most 200 characters. " +
+        "Never claim a block you do not have. Shown as your words; it orders Today and never makes an alert more urgent",
+    ),
+  holdsUp: z
+    .array(z.string())
+    .optional()
+    .describe(
+      "Named work that waits on the answer: 1 to 5 items, each one line of at most 120 characters. " +
+        "Leave it out when nothing does. Shown as your words; it orders Today and never makes an alert more urgent",
+    ),
 };
 
 /** Where a new decision or Notice goes, and how a retry is keyed. */

@@ -375,6 +375,35 @@ export function SnoozeMenu({
   );
 }
 
+/** What the asker says its question blocks, in its own words; cab cannot check them. */
+function Blocks({
+  decision: { stopped, holdsUp },
+}: {
+  decision: AssistantDecision;
+}) {
+  return (
+    (stopped || holdsUp) && (
+      <dl className="body decision-blocks">
+        {stopped && (
+          <div>
+            <dt>Stopped</dt>
+            <dd>{stopped}</dd>
+          </div>
+        )}
+        {holdsUp && (
+          <div>
+            <dt>Holds up</dt>
+            {holdsUp.map((item, index) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: a fixed list of text the agent may repeat.
+              <dd key={index}>{item}</dd>
+            ))}
+          </div>
+        )}
+      </dl>
+    )
+  );
+}
+
 /** A card's main element: up to four facts as a label and value table. */
 function FactsTable({ facts }: { facts: Fact[] }) {
   return (
@@ -1125,6 +1154,7 @@ export function DecisionCard({
         <StateChip chip={chip} className="decision-why" />
       )}
       {notes}
+      <Blocks decision={decision} />
       {context && (
         // Describes the lone question's field, as its description would.
         <p

@@ -14,6 +14,7 @@ actions and end its turn after asking; `cab-assistant disconnect` removes them
 cab-assistant ask QUESTION [--context TEXT] [--option "LABEL=WHAT CHOOSING IT CAUSES"]...
                   [--fact "LABEL=VALUE"]... [--source "LABEL=URL"]... [--evidence JSON]...
                   [--recommended LABEL] [--deadline ISO] [--preparation-minutes N]
+                  [--stopped WHY] [--holds-up WHAT]...
                   [--subject TEXT] [--thread ID] [--command-id UUID]
                   [--from t3:ENV/THREAD|github:URL|web:URL [--reply-webhook URL]]
                   [--wait [--timeout SECONDS]] [--url URL] [--token-file FILE]
@@ -84,6 +85,12 @@ the request.
 - `--deadline` is an ISO 8601 time with a UTC offset, such as `2026-12-16T17:00:00Z`.
   `--preparation-minutes` (0 to 10080, needs `--deadline`) is how long before the deadline
   you need to act.
+- `--stopped WHY` says why the agent cannot continue at all without the answer: one line of at
+  most 200 characters. `--holds-up WHAT` names something that waits on the answer: one line of at
+  most 120 characters, repeated for up to 5. Today shows them on the question as the agent's own
+  words, labelled "Stopped" and "Holds up", and lists the question under Stopped on you, or else
+  Holding up work, ahead of Waiting on you. Leave both out when they are not true; cab cannot check
+  them. Neither changes whether or when an alert is sent. A secret in either is refused.
 - `--expires` is an ISO 8601 time with a UTC offset, later than now and no earlier than
   `--deadline`: from then the decision is withdrawn unanswered and leaves Today, and a wait
   ends with exit code 3.
@@ -170,8 +177,8 @@ after a timeout.
 `ask --update --id DECISION_ID QUESTION` replaces an open decision this credential asked, when
 what it asks has changed, and prints it. Its card in Today shows the new content in place, with
 "Updated" and the time, instead of a second card. It takes `--context`, `--option`,
-`--recommended`, `--fact`, `--source`, `--evidence`, `--deadline`, `--preparation-minutes` and
-`--expires`, under the same rules as an ask.
+`--recommended`, `--fact`, `--source`, `--evidence`, `--deadline`, `--preparation-minutes`,
+`--stopped`, `--holds-up` and `--expires`, under the same rules as an ask.
 
 - **It replaces everything.** Send the whole question again: whatever you leave out is cleared,
   the deadline and expiry included.
@@ -219,8 +226,9 @@ Undo as a decision's. It never alerts, whatever the credential's delivery settin
 what they do for [a question](#the-question), and the headline follows the same rules, except:
 
 - `--expires` is at most 7 days ahead. Without it, the Notice expires 24 hours after it is posted.
-- `--option`, `--recommended`, `--deadline`, `--preparation-minutes`, `--reply-webhook` and `--wait`
-  are usage errors: there is nothing to answer, and no [reply](#replies) is sent when you dismiss it
+- `--option`, `--recommended`, `--deadline`, `--preparation-minutes`, `--stopped`, `--holds-up`,
+  `--reply-webhook` and `--wait` are usage errors: there is nothing to answer, and no
+  [reply](#replies) is sent when you dismiss it
   or it expires.
 
 It prints the Notice as `ask` prints a decision, with `kind` `notice`, its headline in `question` and

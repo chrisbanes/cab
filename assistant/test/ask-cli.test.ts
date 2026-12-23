@@ -265,6 +265,33 @@ test("ask forwards --fact, --source and --evidence in command-line order", async
   ]);
 });
 
+test("ask --stopped and --holds-up say what the question blocks, which an update replaces, and a bad one exits 1 naming it", async (t) => {
+  const { ask } = await started(t);
+  const asked = decisionOf(
+    (
+      await ask([
+        ...["Ship it?", "--stopped", "The release job is paused."],
+        ...["--holds-up", "The 4.3 release", "--holds-up", "Docs"],
+      ])
+    ).stdout,
+  );
+  assert.equal(asked.stopped, "The release job is paused.");
+  assert.deepEqual(asked.holdsUp, ["The 4.3 release", "Docs"]);
+  const updated = decisionOf(
+    (
+      await ask([
+        ...["Ship it?", "--update", "--id", asked.id],
+        ...["--holds-up", "Docs"],
+      ])
+    ).stdout,
+  );
+  assert.equal(updated.stopped, undefined);
+  assert.deepEqual(updated.holdsUp, ["Docs"]);
+  const refused = await ask(["Ship it?", "--stopped", "x".repeat(201)]);
+  assert.equal(refused.code, 1);
+  assert.match(refused.stderr, /\(stopped\)/);
+});
+
 test("ask --from names the source, refusing a malformed one with 2 and one its credential does not list with 1", async (t) => {
   const { ask } = await started(t);
   const t3 = await ask(["Merge it?", "--from", "t3:env-1/thread_2"]);
@@ -611,6 +638,8 @@ test("notify posts a Notice, --update replaces it in place, and ask lists and wi
     ["Done", "--recommended", "Keep"],
     ["Done", "--deadline", expires],
     ["Done", "--preparation-minutes", "5"],
+    ["Done", "--stopped", "No key"],
+    ["Done", "--holds-up", "Docs"],
     ["Done", "--wait"],
     ["Done", "--from", "web:https://a.b", "--reply-webhook", "https://a.b"],
     ["Done", "--fact", "no value"],

@@ -150,7 +150,8 @@ installed. Antigravity is expected to read the instructions only on demand, so i
 the cab skill, written by `connect` and removed by `disconnect` (which removes a cab-written
 skill for every client, so older installs are cleaned up). It says: ask only when waiting
 costs you more than the question does, name the app it asks from as `source`, word each
-option as the action it takes, end its turn after `cab_ask`, and post a Notice with `cab_notify`
+option as the action it takes, say what the question blocks only when it does, end its turn after
+`cab_ask`, and post a Notice with `cab_notify`
 only for a status or result worth seeing that needs no answer. A credential names no
 source app until you allow one ([the source](ask.md#the-source)), so until then the
 guidance's asks fall back to asking without a source.
@@ -252,6 +253,8 @@ its turn after asking.
 | `commandId`          | A UUID keying the request. Without it, the server makes one.               |
 | `source`             | Where the agent asks from, so Today can open it: `{app: "t3", environmentId, threadId}`, `{app: "github", url}` or `{app: "web", url, replyWebhook?}`. URLs are `https:`; a `web` one may be loopback `http:`. The server's credential must list the app, or the ask is refused with `source-not-allowed`; see [the source](ask.md#the-source). |
 | `evidence`           | What the agent checked, at most 8 items shown with the decision: `{kind: "fact", label, value, status?: "ok"\|"warn"\|"fail", checkedAt?}` or `{kind: "source", label, url?, quote?}`. The first four facts, in order, are what Today shows collapsed. An invalid item is an error result and nothing is asked; a secret in it is refused by the assistant. |
+| `stopped`            | Why the agent cannot continue at all without the answer: one line of at most 200 characters. Shown as its own words, labelled "Stopped"; lists the question under Stopped on you. |
+| `holdsUp`            | What waits on the answer: 1 to 5 items, each one line of at most 120 characters. Shown as its own words, labelled "Holds up"; lists the question under Holding up work. Neither field changes whether or when an alert is sent; see [what a question blocks](design/assistant-api.md#what-a-question-blocks). |
 
 The result is the decision as the API returns it, as JSON text:
 
@@ -280,7 +283,8 @@ only once.
 It posts a Notice, a card that asks nothing, and returns `{"apiVersion":1,"decision":{…}}` as JSON
 text, with `kind` `notice`. The Notice shows in Today at once, never alerts you and takes only a
 dismissal; nothing is sent back to the agent when you dismiss it or it expires, so there is nothing
-to wait for. `question`, `options`, `recommended`, `deadline` and `preparationMinutes` are refused.
+to wait for. `question`, `options`, `recommended`, `deadline`, `preparationMinutes`, `stopped` and
+`holdsUp` are refused.
 With `decisionId` it replaces the whole Notice, so a field left out is cleared and `expiresAt`
 starts again at 24 hours; a decision, or a Notice already dismissed, withdrawn or expired, is an
 error result saying so. `cab_withdraw` takes a Notice back, and `cab_list_open` lists it. When the
@@ -312,7 +316,7 @@ passes, and returns `{"apiVersion":1,"decision":{…},"timedOut":false|true}` as
 | Field        | Meaning                                                                    |
 | ------------ | -------------------------------------------------------------------------- |
 | `decisionId` | `decision.id` from `cab_ask`.                                              |
-| `question`, `context`, `options`, `recommended`, `deadline`, `preparationMinutes`, `expiresAt`, `evidence` | The whole question again, as `cab_ask` takes it. One left out is cleared. |
+| `question`, `context`, `options`, `recommended`, `deadline`, `preparationMinutes`, `expiresAt`, `evidence`, `stopped`, `holdsUp` | The whole question again, as `cab_ask` takes it. One left out is cleared. |
 | `commandId`  | A UUID keying the request. Without it, the server makes one.               |
 
 It replaces the content of an open decision this credential asked, so its card in Today changes
