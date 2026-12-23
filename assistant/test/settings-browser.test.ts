@@ -361,6 +361,73 @@ test("Settings lists every browser with alerts on, marks this one, and turns ano
   );
 });
 
+test("a slow alerts check started before Turn off alerts doesn't show alerts on again", async (t, browser) => {
+  const f = await createFixture(t, {
+    agent: { runtime: "claude" },
+    attention: { vapidSubject: "mailto:operator@example.com" },
+  });
+  const web = await f.startWeb();
+  const push = recordingPush();
+  const own = push.subscription();
+  const other = push.subscription("https://web.push.apple.com/other");
+  for (const subscription of [own, other])
+    f.service.assistant.subscribe(subscription, () => {});
+  const page = await browser.newPage();
+  page.setDefaultTimeout(5000);
+  await page.addInitScript((endpoint) => {
+    let subscribed = true;
+    const subscription = {
+      endpoint,
+      unsubscribe: async () => {
+        subscribed = false;
+        return true;
+      },
+    };
+    Object.defineProperty(navigator, "serviceWorker", {
+      value: {
+        getRegistration: async () => ({
+          pushManager: {
+            getSubscription: async () => (subscribed ? subscription : null),
+          },
+        }),
+      },
+    });
+  }, own.endpoint);
+  await signIn(page, web, "/settings");
+  const section = page.getByRole("region", { name: "Notifications" });
+  await section.getByText("Alerts on", { exact: true }).waitFor();
+
+  // The recheck's reply is read while this browser is still on, then held.
+  let hold = () => {};
+  const held = new Promise<void>((resolve) => {
+    hold = resolve;
+  });
+  let release = () => {};
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(/\/push\/subscriptions\/status$/, async (route) => {
+    const response = await route.fetch();
+    hold();
+    await released;
+    await route.fulfill({ response });
+  });
+  await section.getByRole("button", { name: /^Turn off Apple/ }).click();
+  await held;
+  await section.getByRole("button", { name: "Turn off alerts" }).click();
+  await section.getByText("Alerts off", { exact: true }).waitFor();
+
+  const late = page.waitForResponse(/\/push\/subscriptions\/status$/);
+  release();
+  await (await late).finished();
+  // Nothing marks an ignored reply, so give the page a moment to act on it.
+  await page.waitForTimeout(200);
+  assert.equal(
+    await section.getByText("Alerts off", { exact: true }).count(),
+    1,
+  );
+});
+
 test("a browser that can't take alerts still lists the others and turns one off", async (t, browser) => {
   const { f, web } = await signedInPage(t, browser);
   await f.configure({
