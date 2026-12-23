@@ -189,6 +189,7 @@ p {
   padding: var(--space-20) var(--space-12);
   /* Ink in both themes; the dark class gives its controls light text. */
   background: var(--ink);
+  color: var(--fg);
 }
 
 .shell-nav > .brand-sign {
