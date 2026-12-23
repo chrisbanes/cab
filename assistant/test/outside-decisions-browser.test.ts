@@ -388,3 +388,67 @@ test("a Notice's card shows its body and when it expires, with Dismiss alone, wh
     })
     .waitFor({ state: "attached" });
 });
+
+test("a question shows what its agent says it blocks, in the agent's words, under that section of Today and in its thread", async (t, browser) => {
+  const { f, web, page } = await signedInPage(t, browser);
+  const { credential } = f.service.credentials.issue({
+    name: "Build bot",
+    scope: "read-write",
+  });
+  const ask = async (question: string, blocks: Record<string, unknown> = {}) =>
+    (
+      await f.service.assistant.askFromOutside(
+        credential.id,
+        { commandId: randomUUID(), question, ...blocks },
+        f.service.access(),
+        () => {},
+      )
+    ).response.decision;
+  const plain = await ask("Rename the branch?");
+  const holding = await ask("Merge the parser?", {
+    holdsUp: ["The 4.3 release", "Docs"],
+  });
+  const stopped = await ask("Which signing key?", {
+    stopped: "I have no key to sign with.",
+  });
+  await page.reload();
+  for (const [section, { id }] of [
+    ["Stopped on you", stopped],
+    ["Holding up work", holding],
+    ["Waiting on you", plain],
+  ] as const)
+    await page
+      .getByRole("region", { name: section })
+      .locator(`#today-row-${id}`)
+      .waitFor();
+
+  const shown = (id: string) =>
+    page
+      .locator(`#decision-${id}`)
+      .locator(".decision-blocks")
+      .locator("dt, dd")
+      .allInnerTexts();
+  await page.locator(`#today-row-${stopped.id}`).click();
+  await page
+    .locator(`#decision-${stopped.id}`)
+    .getByText("I have no key to sign with.")
+    .waitFor();
+  assert.deepEqual(await shown(stopped.id), [
+    "Stopped",
+    "I have no key to sign with.",
+  ]);
+  await page.locator(`#today-row-${plain.id}`).click();
+  await page.locator(`#decision-${plain.id}`).waitFor();
+  assert.deepEqual(await shown(plain.id), []);
+
+  await page.goto(`${web.origin}/threads/${holding.threadId}`);
+  await page
+    .locator(`#decision-${holding.id}`)
+    .getByText("The 4.3 release")
+    .waitFor();
+  assert.deepEqual(await shown(holding.id), [
+    "Holds up",
+    "The 4.3 release",
+    "Docs",
+  ]);
+});

@@ -228,6 +228,33 @@ test("cab_ask shows the evidence it is given, and refuses an invalid item withou
   );
 });
 
+test("cab_ask and cab_update say what the question blocks, and a bad item is refused by name", async (t) => {
+  const { connect } = await started(t);
+  const { call } = await connect();
+  const blocks = { stopped: "No signing key.", holdsUp: ["The 4.3 release"] };
+  const asked = resultOf(
+    (await call("cab_ask", { question: "Ship it?", ...blocks })).text,
+  ).decision!;
+  assert.deepEqual({ stopped: asked.stopped, holdsUp: asked.holdsUp }, blocks);
+  const updated = resultOf(
+    (
+      await call("cab_update", {
+        decisionId: asked.id,
+        question: "Ship it?",
+        holdsUp: ["Docs"],
+      })
+    ).text,
+  ).decision!;
+  assert.equal(updated.stopped, undefined);
+  assert.deepEqual(updated.holdsUp, ["Docs"]);
+  const refused = await call("cab_ask", {
+    question: "Ship it?",
+    holdsUp: [" "],
+  });
+  assert.equal(refused.isError, true);
+  assert.match(refused.text, /\(holdsUp\)/);
+});
+
 test("cab_ask passes its source through to the decision", async (t) => {
   const { connect } = await started(t);
   const { call } = await connect();
@@ -515,6 +542,8 @@ test("cab_notify posts a Notice, updates it in place by its id, and refuses a qu
     [{ notice: "Done", options: [{ label: "A", effect: "B" }] }, /options/],
     [{ notice: "Done", deadline: "2030-01-01T00:00:00Z" }, /deadline/],
     [{ notice: "Done", preparationMinutes: 5 }, /preparationMinutes/],
+    [{ notice: "Done", stopped: "No key" }, /stopped/],
+    [{ notice: "Done", holdsUp: ["Docs"] }, /holdsUp/],
     [{ notice: "Done", expiresAt: "2099-01-01T00:00:00Z" }, /7 days/],
     [{ notice: "Done", decisionId: notice.id, subject: "Other" }, /subject/],
   ] as const) {

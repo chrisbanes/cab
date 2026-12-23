@@ -36,6 +36,11 @@ one cannot be updated; ask a new one. Withdraw one that no longer matters with `
   operator needs time before it to act. `expiresAt`: when the choice stops mattering,
   after which it is withdrawn unanswered.
 - `evidence`: list what you checked, so the operator can decide without opening anything.
+- `stopped`: only when you cannot continue at all without the answer, one line saying why.
+- `holdsUp`: named work that waits on the answer, such as "The 4.3 release", up to five items.
+
+Leave `stopped` and `holdsUp` out when they are not true: never claim a block you do not have.
+The operator sees them as your words. They order Today and never make an alert more urgent.
 
 ## Telling without asking
 

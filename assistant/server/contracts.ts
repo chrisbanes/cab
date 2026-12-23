@@ -176,6 +176,21 @@ export type OutsideSource = z.infer<typeof outsideSourceSchema>;
  */
 export const outsideSourceAsSentSchema = sourceSchema(acceptedUrl);
 
+/** One line an agent wrote, trimmed and not blank, of at most `max` characters as sent. */
+const oneLine = (max: number) =>
+  wellFormed
+    .max(max)
+    .refine((s) => !/[\r\n\u2028\u2029]/u.test(s), "Keep it to one line")
+    .transform((s) => s.trim())
+    .refine((s) => s.length > 0, "must not be blank");
+/**
+ * What an outside asker says its question blocks, as stored and read: why it cannot continue, and
+ * what waits on the answer. `blockFields` takes them; reads carry no transform, which the web
+ * client's lenient parse refuses.
+ */
+export const stoppedSchema = z.string().min(1).max(200);
+export const holdsUpSchema = z.array(z.string().min(1).max(120)).min(1).max(5);
+
 /** Where a decision stands: open in Today, or disposed and kept as history. */
 export const assistantDecisionStatusSchema = z.enum([
   "open",
@@ -209,6 +224,12 @@ export const assistantDecisionSchema = z
     answers: questionAnswersSchema.nullable(),
     /** What the agent checked before asking; empty when it gave none or the decision is withheld. */
     evidence: evidenceSchema,
+    /**
+     * What its outside asker says the decision blocks: why it cannot continue, and what waits on
+     * the answer. cab cannot check either; absent when not given or withheld, and on a Notice.
+     */
+    stopped: stoppedSchema.optional(),
+    holdsUp: holdsUpSchema.optional(),
     createdAt: timestamp,
     /** When its outside asker last updated it in place; absent until it does. */
     updatedAt: timestamp.optional(),
@@ -326,6 +347,11 @@ const outsideFields = {
     .optional(),
 };
 const [askedQuestion, askedForm] = questionToolArgumentsSchema.options;
+/** What a question blocks, in the asker's words; it orders Today only. A Notice takes neither. */
+const blockFields = {
+  stopped: oneLine(200).optional(),
+  holdsUp: z.array(oneLine(120)).min(1).max(5).optional(),
+};
 /** A Notice's content: its headline in `notice`, and none of a question's own fields. */
 const postedNotice = askedQuestion
   .omit({ question: true, deadline: true, preparationMinutes: true })
@@ -335,8 +361,8 @@ const postedNotice = askedQuestion
  * asks nothing; keyed by `commandId`.
  */
 export const assistantOutsideDecisionCreateSchema = z.union([
-  askedQuestion.extend(outsideFields).strict(),
-  askedForm.extend(outsideFields).strict(),
+  askedQuestion.extend({ ...outsideFields, ...blockFields }).strict(),
+  askedForm.extend({ ...outsideFields, ...blockFields }).strict(),
   postedNotice.extend(outsideFields).strict(),
 ]);
 export type AssistantOutsideDecisionCreate = z.infer<
@@ -353,8 +379,8 @@ export type AssistantOutsideDecisionCreateInput = z.input<
  * subject and source never change, nor whether it is a Notice.
  */
 export const assistantOutsideDecisionUpdateSchema = z.union([
-  askedQuestion.extend({ commandId: uuid }).strict(),
-  askedForm.extend({ commandId: uuid }).strict(),
+  askedQuestion.extend({ commandId: uuid, ...blockFields }).strict(),
+  askedForm.extend({ commandId: uuid, ...blockFields }).strict(),
   postedNotice.extend({ commandId: uuid }).strict(),
 ]);
 export type AssistantOutsideDecisionUpdate = z.infer<
@@ -401,12 +427,7 @@ export type AssistantDecisionListResponse = z.infer<
 export const assistantOutsideDecisionWithdrawSchema = z
   .object({
     commandId: uuid,
-    reason: wellFormed
-      .max(200)
-      .refine((s) => !/[\r\n\u2028\u2029]/u.test(s), "Keep it to one line")
-      .transform((s) => s.trim())
-      .refine((s) => s.length > 0, "must not be blank")
-      .optional(),
+    reason: oneLine(200).optional(),
   })
   .strict();
 export type AssistantOutsideDecisionWithdraw = z.infer<

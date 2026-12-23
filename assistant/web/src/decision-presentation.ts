@@ -569,10 +569,19 @@ export type TodayItem<D, R> =
   | { kind: "reading"; id: string; reading: R };
 
 export type TodaySectionKey =
-  "risk" | "waiting" | "undelivered" | "notices" | "snoozed" | "reading";
+  | "risk"
+  | "stopped"
+  | "holding"
+  | "waiting"
+  | "undelivered"
+  | "notices"
+  | "snoozed"
+  | "reading";
 
 const sectionTitles: Record<TodaySectionKey, string> = {
   risk: "At risk",
+  stopped: "Stopped on you",
+  holding: "Holding up work",
   waiting: "Waiting on you",
   undelivered: "Not delivered",
   notices: "Notices",
@@ -582,11 +591,15 @@ const sectionTitles: Record<TodaySectionKey, string> = {
 
 /**
  * Today's list in the order it shows: At risk (most urgent first: earliest deadline, then the
- * service's order), Waiting on you, Not delivered, Notices, Snoozed, then Reading. Every other
- * section keeps the service's order, and an empty section is left out.
+ * service's order), Stopped on you, Holding up work, Waiting on you, Not delivered, Notices,
+ * Snoozed, then Reading. A question is in the first section it fits, by what its asker says it
+ * blocks. Every other section keeps the service's order, and an empty section is left out.
  */
 export function todaySections<
-  D extends Pick<AssistantDecision, "id" | "kind" | "atRisk" | "deadline">,
+  D extends Pick<
+    AssistantDecision,
+    "id" | "kind" | "atRisk" | "deadline" | "stopped" | "holdsUp"
+  >,
   R extends { messageId: string },
 >(today: {
   decisions: readonly D[];
@@ -596,6 +609,9 @@ export function todaySections<
 }): { key: TodaySectionKey; title: string; items: TodayItem<D, R>[] }[] {
   const position = new Map(today.decisions.map((d, i) => [d, i]));
   const open = (d: D) => ({ kind: "decision" as const, id: d.id, decision: d });
+  const asking = today.decisions.filter(
+    (d) => !d.atRisk && d.kind !== "notice",
+  );
   const sections: [TodaySectionKey, TodayItem<D, R>[]][] = [
     [
       "risk",
@@ -608,10 +624,9 @@ export function todaySections<
         )
         .map(open),
     ],
-    [
-      "waiting",
-      today.decisions.filter((d) => !d.atRisk && d.kind !== "notice").map(open),
-    ],
+    ["stopped", asking.filter((d) => d.stopped).map(open)],
+    ["holding", asking.filter((d) => !d.stopped && d.holdsUp).map(open)],
+    ["waiting", asking.filter((d) => !d.stopped && !d.holdsUp).map(open)],
     [
       "undelivered",
       today.undelivered.map((d) => ({

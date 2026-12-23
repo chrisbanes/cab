@@ -369,6 +369,10 @@ export const migrations: readonly string[] = [
   `ALTER TABLE questions ADD COLUMN updatedAt INTEGER;`,
   // Notices: 1 when the outside task's card asks nothing; every one before was asked a decision.
   `ALTER TABLE outside_tasks ADD COLUMN notice INTEGER NOT NULL DEFAULT 0 CHECK (notice IN (0, 1));`,
+  // What an outside question says it blocks: why its asker is stopped, and what waits on the answer
+  // (JSON array); both validated on read, null when not given.
+  `ALTER TABLE questions ADD COLUMN stopped TEXT;
+  ALTER TABLE questions ADD COLUMN holdsUp TEXT;`,
 ];
 
 /** The newest schema this build writes. */

@@ -25,7 +25,10 @@ export interface OutsideQuestion {
   headline: string;
   /** What the asker checked, as given. */
   evidence: Evidence;
-  /** The asker's strings the secret check covers, evidence included. */
+  /** Why the asker says it cannot continue, and what it says waits on the answer; null when not given. */
+  stopped: string | null;
+  holdsUp: string[] | null;
+  /** The asker's strings the secret check covers, evidence and what it blocks included. */
   strings: string[];
 }
 
@@ -98,6 +101,14 @@ export function outsideQuestion(
   )
     return null;
   const evidence = asked.evidence ?? [];
+  const blocks = {
+    stopped: (!notice && content.stopped) || null,
+    holdsUp: (!notice && content.holdsUp) || null,
+  };
+  const attached = [
+    ...evidenceStrings(evidence),
+    ...blockStrings(blocks.stopped, blocks.holdsUp),
+  ];
   if ("form" in asked)
     return {
       notice,
@@ -106,7 +117,8 @@ export function outsideQuestion(
       form: asked.form,
       headline: asked.form.questions[0]!.label,
       evidence,
-      strings: [...formStrings(asked.form), ...evidenceStrings(evidence)],
+      ...blocks,
+      strings: [...formStrings(asked.form), ...attached],
     };
   // A plain question with context is stored as a one-question form, as the ask tool does.
   if (asked.context) {
@@ -130,7 +142,8 @@ export function outsideQuestion(
       form,
       headline: asked.question,
       evidence,
-      strings: [...formStrings(form), ...evidenceStrings(evidence)],
+      ...blocks,
+      strings: [...formStrings(form), ...attached],
     };
   }
   return {
@@ -140,9 +153,16 @@ export function outsideQuestion(
     form: null,
     headline: asked.question,
     evidence,
-    strings: [asked.question, ...evidenceStrings(evidence)],
+    ...blocks,
+    strings: [asked.question, ...attached],
   };
 }
+
+/** What a question says it blocks, as strings the secret check covers like the question's. */
+export const blockStrings = (
+  stopped: string | null,
+  holdsUp: readonly string[] | null,
+): string[] => [...(stopped === null ? [] : [stopped]), ...(holdsUp ?? [])];
 
 /**
  * The thread an outside decision goes in: the one named, else the thread the same credential's
@@ -206,7 +226,7 @@ export function insertOutsideDecision(
   ).run(runId, taskId, now, now);
   db.prepare(
     `INSERT INTO questions (id, taskId, runId, kind, prompt, form, request, requestItemId, withheld, status, answers, revision,
-      deliveredRunId, createdAt, deadline, preparationMs, evidence, expiresAt) VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, 0, 'open', NULL, 1, ?, ?, ?, ?, ?, ?)`,
+      deliveredRunId, createdAt, deadline, preparationMs, evidence, expiresAt, stopped, holdsUp) VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, 0, 'open', NULL, 1, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     decisionId,
     taskId,
@@ -220,12 +240,14 @@ export function insertOutsideDecision(
     times.preparationMs,
     question.evidence.length ? JSON.stringify(question.evidence) : null,
     times.expiresAt,
+    question.stopped,
+    question.holdsUp && JSON.stringify(question.holdsUp),
   );
   return decisionId;
 }
 
 /**
- * Replaces an open outside decision's question, deadline and expiry in place, inside the caller's
+ * Replaces an open outside decision's question, what it blocks, deadline and expiry in place, inside the caller's
  * transaction. The new revision refuses an answer or dismissal of the old content.
  */
 export function updateOutsideDecision(
@@ -240,7 +262,7 @@ export function updateOutsideDecision(
   const { question, times } = input;
   db.prepare(
     `UPDATE questions SET kind = ?, prompt = ?, form = ?, evidence = ?, deadline = ?,
-      preparationMs = ?, expiresAt = ?, updatedAt = ?, revision = revision + 1 WHERE id = ?`,
+      preparationMs = ?, expiresAt = ?, stopped = ?, holdsUp = ?, updatedAt = ?, revision = revision + 1 WHERE id = ?`,
   ).run(
     question.kind,
     question.prompt,
@@ -249,6 +271,8 @@ export function updateOutsideDecision(
     times.deadline,
     times.preparationMs,
     times.expiresAt,
+    question.stopped,
+    question.holdsUp && JSON.stringify(question.holdsUp),
     input.now,
     input.decisionId,
   );

@@ -9,6 +9,7 @@ import {
   insecureOriginError,
   listDecisions,
   OutsideClientError,
+  outsideAsk,
   outsideNotice,
   readDecision,
   updateDecision,
@@ -237,6 +238,22 @@ test("listing sends only the filters given and reports a refusal without the cre
     `/api/assistant/v1/decisions?status=all&subject=Release+4.2&threadId=${threadId}&limit=5`,
     "/api/assistant/v1/decisions?limit=0",
   ]);
+});
+
+test("an ask's body carries what it blocks, with options or without", () => {
+  const commandId = randomUUID();
+  const blocks = { stopped: "No signing key.", holdsUp: ["The release"] };
+  const plain = { commandId, question: "Ship it?", ...blocks };
+  assert.deepEqual(outsideAsk(plain), plain);
+  const chosen = outsideAsk({
+    ...plain,
+    options: [{ label: "Ship", effect: "Releases it" }],
+  });
+  assert.ok(typeof chosen !== "string" && "form" in chosen);
+  assert.deepEqual(
+    { stopped: chosen.stopped, holdsUp: chosen.holdsUp },
+    blocks,
+  );
 });
 
 test("a Notice's body holds its headline in notice and only the fields given", () => {

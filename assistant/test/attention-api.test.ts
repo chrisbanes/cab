@@ -1703,6 +1703,58 @@ test("an update alerts once for each new risk, and never for an unchanged one", 
   assert.equal((await s.today()).decisions[0]?.atRisk, false);
 });
 
+test("what a question says it blocks never changes whether or when it alerts, asked or updated", async (t) => {
+  const s = await setup(t);
+  await s.subscribe();
+  const { assistant, credentials } = s.f.service;
+  const access = s.f.service.access();
+  const { credential } = credentials.issue({
+    name: "Build bot",
+    scope: "read-write",
+  });
+  const blocks = { stopped: "No signing key.", holdsUp: ["The release"] };
+  const ask = async (body: Record<string, unknown>) =>
+    (
+      await assistant.askFromOutside(
+        credential.id,
+        { commandId: randomUUID(), question: "Ship it?", ...body },
+        access,
+        () => {},
+      )
+    ).response.decision.id;
+  // At risk only once the clock moves on: the plain one and the others together.
+  const deadline = iso(start + 10 * hour);
+  const plain = await ask({ deadline });
+  const claimed = await ask({ deadline, ...blocks });
+  const updated = await ask({ deadline });
+  await ask({});
+  await ask(blocks);
+  const update = (body: Record<string, unknown>) =>
+    assistant.updateFromOutside(
+      updated,
+      credential.id,
+      { commandId: randomUUID(), question: "Ship it?", deadline, ...body },
+      access,
+      () => {},
+    );
+  await update(blocks);
+  await s.evaluate();
+  assert.deepEqual(s.alerted(), []);
+  // Each hour until the plain one alerts, the others have alerted exactly when it has.
+  const due = [plain, claimed, updated].sort();
+  while (!s.alerted().length && s.now < start + 10 * hour) {
+    s.advance(hour);
+    await s.evaluate();
+    if (s.alerted().length) assert.deepEqual(s.alerted().sort(), due);
+  }
+  assert.deepEqual(s.alerted().sort(), due);
+  // Nor does clearing or claiming again under the same deadline alert again.
+  await update({});
+  await update(blocks);
+  await s.evaluate();
+  assert.deepEqual(s.alerted().sort(), due);
+});
+
 test("a Notice never alerts, whatever its credential's delivery, even inside a check-in window", async (t) => {
   // 09:00 is the check-in the clock stands at.
   const s = await setup(t, {

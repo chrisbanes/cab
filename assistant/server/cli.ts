@@ -89,6 +89,7 @@ Commands:
   ask QUESTION [--context TEXT] [--option "LABEL=WHAT CHOOSING IT CAUSES"]...
       [--fact "LABEL=VALUE"]... [--source "LABEL=URL"]... [--evidence JSON]...
       [--recommended LABEL] [--deadline ISO] [--preparation-minutes N] [--expires ISO]
+      [--stopped WHY] [--holds-up WHAT]...
       [--subject TEXT] [--thread ID] [--from t3:ENV/THREAD|github:URL|web:URL
       [--reply-webhook URL]] [--command-id UUID] [--wait [--timeout SECONDS]]
                                     Ask the operator a decision in Today (see docs/ask.md)
@@ -96,7 +97,8 @@ Commands:
                                     Wait for a decision asked earlier
   ask --update --id ID QUESTION [--context TEXT] [--option ...]... [--fact ...]...
       [--source ...]... [--evidence JSON]... [--recommended LABEL] [--deadline ISO]
-      [--preparation-minutes N] [--expires ISO] [--command-id UUID]
+      [--preparation-minutes N] [--expires ISO] [--stopped WHY] [--holds-up WHAT]...
+      [--command-id UUID]
                                     Replace an open decision asked earlier, in place: what is
                                     left out is cleared
   ask --withdraw --id ID [--reason TEXT] [--command-id UUID]
@@ -189,6 +191,8 @@ const parse = (argv: string[]) =>
       deadline: { type: "string" },
       "preparation-minutes": { type: "string" },
       expires: { type: "string" },
+      stopped: { type: "string" },
+      "holds-up": { type: "string", multiple: true },
       update: { type: "boolean" },
       withdraw: { type: "boolean" },
       reason: { type: "string" },
@@ -545,6 +549,7 @@ type AskValues = Partial<
     | "deadline"
     | "preparation-minutes"
     | "expires"
+    | "stopped"
     | "reason"
     | "subject"
     | "thread"
@@ -562,6 +567,7 @@ type AskValues = Partial<
     fact: string[];
     source: string[];
     evidence: string[];
+    "holds-up": string[];
     wait: boolean;
     update: boolean;
     withdraw: boolean;
@@ -629,6 +635,8 @@ async function ask(
     "deadline",
     "preparation-minutes",
     "expires",
+    "stopped",
+    "holds-up",
     "subject",
     "thread",
     "from",
@@ -790,6 +798,8 @@ async function notify(
       "recommended",
       "deadline",
       "preparation-minutes",
+      "stopped",
+      "holds-up",
       "reply-webhook",
       "wait",
       "timeout",
@@ -931,6 +941,8 @@ function askRequest(question: string, values: AskValues, tokens: ArgTokens) {
     deadline: values.deadline,
     preparationMinutes,
     expiresAt: values.expires,
+    stopped: values.stopped,
+    holdsUp: values["holds-up"],
     subject: values.subject,
     threadId: values.thread,
     commandId: values["command-id"],

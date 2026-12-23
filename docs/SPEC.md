@@ -3703,7 +3703,10 @@ An agent cab does not run asks through `cab-assistant` with a bearer credential
 can update it, by the decision's id: the new content replaces the old in place, on the same card
 and thread, and an answer to the old content is refused. An update alerts again only for a new
 risk and sends no reply. A settled or expired decision cannot be updated; the agent asks a new
-one. The rules are in [assistant API v1](design/assistant-api.md#outside-decisions).
+one. The question may say that the agent is stopped without the answer, or what the answer holds
+up. Today shows this as the agent's own words and lists such questions first, after those at risk;
+it never changes whether or when an alert is sent. The rules are in
+[assistant API v1](design/assistant-api.md#outside-decisions).
 
 The same agent can post a Notice, a card that asks nothing, such as a status or a result. It shows
 in Today at once and never alerts, whatever the credential's delivery policy. It takes only a

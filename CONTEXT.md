@@ -69,7 +69,9 @@ _Frozen_: removed by default after [#1982](https://github.com/chrisbanes/cab/iss
 **Outside decision**:
 A **Decision** an agent cab does not run asked with a bearer credential
 ([ADR-1044](docs/adr/1044-outside-decisions.md)). The agent reads it back by id until it
-is settled. While it is open the asker can update it in place, by its id, or withdraw it, and
+is settled. It may say what it blocks, that the agent is stopped or what the answer holds up: the
+agent's claim, which orders **Today** and never an **Alert**. While it is open the asker can
+update it in place, by its id, or withdraw it, and
 it leaves **Today** when it expires. An update replaces what it asks and keeps its **Thread** and
 **Source**; a settled one is never updated, so the asker asks a new one. Once it is
 answered, dismissed or expires, cab delivers the outcome back through the **Source**'s reply

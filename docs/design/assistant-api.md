@@ -47,10 +47,10 @@ and `/api/logout`.
 | `POST /decisions/{decisionId}/dismiss` | `{commandId, expectedRevision}` | `200` with the decision |
 | `POST /decisions/{decisionId}/snooze` | `{commandId, until}` | `200` with the decision |
 | `POST /decisions/{decisionId}/reply/acknowledge` | `{}`; session only | `200` with the decision once its failed reply is marked done; `409 conflict` when its reply has not failed |
-| `POST /decisions` | `{commandId, question, context?}` or `{commandId, form}`, with `evidence?`, `deadline?`, `preparationMinutes?`, `expiresAt?`, `threadId?`, `subject?`, `source?`; or a [Notice](#notices), `{commandId, notice, context?}` with `evidence?`, `expiresAt?`, `threadId?`, `subject?`, `source?`; bearer only | `201` with the outside decision; `200` with it on the same credential's replay |
+| `POST /decisions` | `{commandId, question, context?}` or `{commandId, form}`, with `evidence?`, `stopped?`, `holdsUp?`, `deadline?`, `preparationMinutes?`, `expiresAt?`, `threadId?`, `subject?`, `source?`; or a [Notice](#notices), `{commandId, notice, context?}` with `evidence?`, `expiresAt?`, `threadId?`, `subject?`, `source?`; bearer only | `201` with the outside decision; `200` with it on the same credential's replay |
 | `GET /decisions` | `status?`, `subject?`, `threadId?`, `limit?`; bearer only | `200` with `{apiVersion: 1, decisions, hasMore}`: the credential's own outside decisions, newest first |
 | `GET /decisions/{decisionId}` | no query; bearer only | `200` with the decision, for the credential that asked it |
-| `POST /decisions/{decisionId}/update` | `{commandId, question, context?}` or `{commandId, form}`, with `evidence?`, `deadline?`, `preparationMinutes?`, `expiresAt?`; or, for a Notice, `{commandId, notice, context?}` with `evidence?`, `expiresAt?`; bearer only | `200` with the decision, updated in place; `409 conflict` once it is settled |
+| `POST /decisions/{decisionId}/update` | `{commandId, question, context?}` or `{commandId, form}`, with `evidence?`, `stopped?`, `holdsUp?`, `deadline?`, `preparationMinutes?`, `expiresAt?`; or, for a Notice, `{commandId, notice, context?}` with `evidence?`, `expiresAt?`; bearer only | `200` with the decision, updated in place; `409 conflict` once it is settled |
 | `POST /decisions/{decisionId}/withdraw` | `{commandId, reason?}`; bearer only | `200` with the decision, withdrawn or as it already stood |
 | `POST /threads/{threadId}/archive` | `{commandId}` | `200` with the thread |
 | `POST /threads/{threadId}/restore` | `{commandId}` | `200` with the thread |
@@ -157,6 +157,7 @@ decision = {
   form,                               // the questions to answer: each description is evidence, each option's description its consequence
   answers,                            // the recorded answer, or null
   evidence,                           // what the agent checked, see Evidence; [] when none or withheld
+  stopped?, holdsUp?,                 // what its outside asker says it blocks, see What a question blocks; absent when not given or withheld
   createdAt, disposedAt,              // disposedAt: when it was answered, dismissed or withdrawn (its expiresAt when it expired), when known
   updatedAt?,                         // when its outside asker last updated it in place; absent until it does
   snoozedUntil,                       // when its own snooze ends, or null when none is in force
@@ -217,11 +218,11 @@ Reading creates no decision. All derive from the same stored threads and questio
 is the decision last answered in the same thread before that one was asked; it is absent when
 that answer is withheld, on a decision with `follows` and on a Notice. The web app's Today shows it under
 the card's title as "Earlier: you chose …" with the day, linked to that decision in the thread.
-Today groups two or more decisions from one thread under that thread's title, its decision
-count and a link to the thread; a thread with one decision shows no group. A thread with a
-decision at risk comes first, by its earliest deadline, with its at-risk decisions first;
-the rest keep the service's order. Grouping is presentation only: each decision is still
-answered, dismissed or snoozed on its own.
+The web app lists Today in sections: At risk, by earliest deadline, then Stopped on you
+(`stopped`), Holding up work (`holdsUp`), Waiting on you, Not delivered, Notices, Snoozed and
+Reading. A decision shows once, in the first section it fits, and each section but At risk keeps
+the service's order. Sections are presentation only: `decisions` keeps its own order, and each
+decision is still answered, dismissed or snoozed on its own.
 
 `GET /search?q=` finds threads by what a read shows. `q` is required and is the only
 query key; it is trimmed and must then be 1 to 200 characters, otherwise `400
@@ -293,6 +294,7 @@ a browser session gets `403 forbidden`.
   commandId,
   question, context?,                 // or form: as cab_ask_question takes them
   evidence?,                          // what was checked, see Evidence
+  stopped?, holdsUp?,                 // what it blocks, see What a question blocks
   deadline?, preparationMinutes?,     // preparationMinutes needs a deadline
   expiresAt?,                         // ISO 8601 with a UTC offset: later than now, no earlier than deadline
   threadId?,                          // the thread to put it in
@@ -313,11 +315,11 @@ else null; for `github` and `web`, `app` is null and `web` is the `url`. `replyW
 stored and never returned. A source holding a configured secret value is refused like the
 question, and one that matches a secret configured later is left out of reads.
 
-The fields, limits and headline rules are `cab_ask_question`'s, and a question with context
+The other fields, limits and headline rules are `cab_ask_question`'s, and a question with context
 is stored as a one-question form as it is there. An `expiresAt` no later than now, or before
 `deadline`, is `400 invalid-input`. A request they refuse, or a question,
-evidence or `subject` holding a configured secret value, is `400 invalid-input` and stores nothing; when the
-secrets cannot be read, `503 unavailable`. The decision goes in the thread named (unknown:
+evidence, `stopped`, `holdsUp` or `subject` holding a configured secret value, is
+`400 invalid-input` and stores nothing; when the secrets cannot be read, `503 unavailable`. The decision goes in the thread named (unknown:
 `404 not-found`); else in the thread the same credential's latest outside decision with the
 same `subject` is in now; else in a new thread titled from the question. It
 answers `201` with `{apiVersion: 1, decision}`, the decision as reads show it with
@@ -352,8 +354,8 @@ parameter is `400 invalid-input`. Decisions cab tasks or other credentials asked
 scope, matched by the decision's id alone. The body is strict: `POST /decisions`' fields without
 `threadId`, `subject` and `source`, under the same limits, headline rules, expiry rules and secret
 refusal. It replaces every content field, so an omitted `deadline`, `preparationMinutes`,
-`expiresAt`, `context` or `evidence` is cleared. The decision keeps its id, thread, subject,
-source, `createdAt` and snooze, and takes `updatedAt` now and a new `revision`, so an answer or
+`expiresAt`, `context`, `evidence`, `stopped` or `holdsUp` is cleared. The decision keeps its id,
+thread, subject, source, `createdAt` and snooze, and takes `updatedAt` now and a new `revision`, so an answer or
 dismissal sent at an earlier `expectedRevision` is `409 conflict`. It answers `200` with
 `{apiVersion: 1, decision}` and owes no reply. Attention is evaluated at once under the usual
 rule: a deadline and preparation time already alerted for this decision never alert again. A
@@ -401,6 +403,25 @@ reply done, which takes the decision out of Today's `undelivered`; acknowledging
 succeeds. A credential revoked or expired after asking can no longer ask or read; what it asked
 stays in Today.
 
+### What a question blocks
+
+An outside question may say what it blocks, in two optional fields:
+
+- `stopped`: why the agent cannot continue at all without the answer. One line of 1 to 200
+  characters.
+- `holdsUp`: what waits on the answer. 1 to 5 items, each one line of 1 to 120 characters.
+
+Both are trimmed. One outside its limits is `400 invalid-input` naming the field, and stores
+nothing. A Notice carrying either is `400 invalid-input` with a message naming it. Both are
+redacted as the question is: a configured secret value in either refuses the ask or update, and one
+excluded since, or a stored value that no longer parses, withholds the decision whole on read, with
+both absent. An update changes them, or clears one it leaves out.
+
+They are the agent's claim, which cab cannot check, and the web app shows them on the question as
+its own words, labelled "Stopped" and "Holds up". They set the decision's section in Today and
+nothing else: whether and when an alert is sent depends only on the deadline, preparation time,
+snoozes, check-ins and the credential's delivery policy.
+
 ### Notices
 
 A Notice tells the operator something and asks nothing. An outside agent posts one with
@@ -421,8 +442,8 @@ refusal, and those routes' asker-only access, so everything above holds for it e
 Like a decision, it can still be read in Today and its thread by any credential with `read` scope,
 and dismissed by any with `read-write`.
 
-- `question`, `form`, `deadline`, `preparationMinutes` or any other field is `400 invalid-input`, as
-  is an `expiresAt` that is past or more than 7 days ahead, or a `source` with a `replyWebhook`,
+- `question`, `form`, `deadline`, `preparationMinutes`, `stopped`, `holdsUp` or any other field is
+  `400 invalid-input`, as is an `expiresAt` that is past or more than 7 days ahead, or a `source` with a `replyWebhook`,
   which nothing would call. Nothing is stored.
 - Reads show it with `kind: "notice"`, its headline in `question`, its detail in `context`, and
   `form`, `answers` and `deadline` null. `GET /decisions` lists it with the credential's decisions.
@@ -1682,7 +1703,7 @@ Errors use the body `{error: {code, message, fieldPaths?}}`.
 
 | Status | Code | When |
 | --- | --- | --- |
-| 400 | `invalid-input` | A request or query fails validation; a thread linked to itself, by a link or with a message; a task moved to its own thread; a watch linked to its home thread; a `thread` link with a `taskId`; a snooze ending no later than now; a push endpoint that is not a vendor push service, or keys that are not a P-256 point and 16-byte secret; an outside decision whose question, evidence or `subject` holds a configured secret value |
+| 400 | `invalid-input` | A request or query fails validation; a thread linked to itself, by a link or with a message; a task moved to its own thread; a watch linked to its home thread; a `thread` link with a `taskId`; a snooze ending no later than now; a push endpoint that is not a vendor push service, or keys that are not a P-256 point and 16-byte secret; an outside decision whose question, evidence, `stopped`, `holdsUp` or `subject` holds a configured secret value |
 | 401 | `unauthenticated` | No signed-in session |
 | 401 | `credential-invalid` | A missing, expired or revoked credential |
 | 403 | `forbidden` | A wrong `Origin` or CSRF token |
