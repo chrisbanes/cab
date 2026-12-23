@@ -274,3 +274,43 @@ test("a Notice's body holds its headline in notice and only the fields given", (
   };
   assert.deepEqual(outsideNotice(full), full);
 });
+
+test("reading, listing and withdrawing ignore response fields the client does not know", async (t) => {
+  const newer = {
+    ...answered,
+    added: "by a newer service",
+    outside: { ...answered.outside, added: true },
+  };
+  const connection = await stub(t, (request, response) => {
+    response.writeHead(200, { "content-type": "application/json" });
+    response.end(
+      JSON.stringify({
+        apiVersion: 1,
+        added: 1,
+        ...(request.url?.endsWith("/decisions")
+          ? { decisions: [newer], hasMore: false }
+          : { decision: newer }),
+      }),
+    );
+  });
+  for (const read of [
+    () => readDecision(connection, answered.id),
+    async () => (await listDecisions(connection)).decisions[0]!,
+    () =>
+      withdrawDecision(connection, answered.id, { commandId: randomUUID() }),
+  ]) {
+    const decision = await read();
+    assert.equal(decision.status, "answered");
+    assert.deepEqual(decision.answers, answered.answers);
+  }
+});
+
+test("a reply with a bad value in a known field is still refused", async (t) => {
+  const { connection } = await recording(t, { ...answered, status: "maybe" });
+  await assert.rejects(
+    readDecision(connection, answered.id),
+    (error) =>
+      error instanceof OutsideClientError &&
+      /not a decision/.test(error.message),
+  );
+});

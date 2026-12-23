@@ -14,6 +14,7 @@ import {
   loopback,
   type OutsideSource,
 } from "./contracts.js";
+import { lenient } from "./lenient.js";
 import type { Evidence } from "./questions.js";
 
 /**
@@ -126,7 +127,7 @@ async function request<T>(
     json = undefined;
   }
   if (!response.ok) {
-    const parsed = apiErrorSchema.safeParse(json);
+    const parsed = lenient(apiErrorSchema).safeParse(json);
     if (!parsed.success)
       throw new OutsideClientError(
         `The assistant answered ${response.status}`,
@@ -139,7 +140,7 @@ async function request<T>(
       code,
     );
   }
-  const parsed = schema.safeParse(json);
+  const parsed = lenient(schema).safeParse(json);
   if (!parsed.success)
     throw new OutsideClientError(
       `The assistant's response is not ${noun}`,

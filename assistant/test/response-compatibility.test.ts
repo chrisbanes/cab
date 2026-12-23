@@ -9,7 +9,8 @@ import {
   questionFormSchema,
 } from "../server/questions.js";
 import { assistantThreadResponseSchema } from "../server/contracts.js";
-import { AssistantClient, lenient } from "../web/src/assistant-api.js";
+import { lenient } from "../server/lenient.js";
+import { AssistantClient } from "../web/src/assistant-api.js";
 import {
   choiceForm,
   createFixture,
