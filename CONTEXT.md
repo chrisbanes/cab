@@ -81,9 +81,10 @@ route from a durable queue, as a **Reply**.
 A card an agent cab does not run posts with a bearer credential to tell the operator something,
 such as a status or a result. It asks nothing, so it is no **Decision**: it is never alerted,
 whatever the **Delivery policy**, never answered or snoozed, and never owed a **Reply**. It shows
-in **Today** at once until the operator dismisses it, its poster withdraws it or it expires, which
-every Notice does within seven days of being posted or last updated. Its poster can read it back and
-update it in place while it is open.
+in **Today** at once, or from the "N new" button if it arrives while the list is open, and stays
+until the operator dismisses it, its poster withdraws it or it expires, which every Notice does
+within seven days of being posted or last updated. Its poster can read it back and update it in
+place while it is open.
 _Avoid_: Notification, alert, message
 
 **Source**:

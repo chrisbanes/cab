@@ -221,9 +221,10 @@ cab-assistant notify --update --id NOTICE_ID HEADLINE [--context TEXT] [--fact .
                      [--source ...]... [--evidence JSON]... [--expires ISO] [--command-id UUID]
 ```
 
-It shows in Today at once, with when it expires and *Dismiss* alone, which has the same 5-second
-Undo as a decision's. It never alerts, whatever the credential's delivery setting. The options mean
-what they do for [a question](#the-question), and the headline follows the same rules, except:
+It shows in Today at once, or waits behind the "N new" button while the list is open, with when it
+expires and *Dismiss* alone, which has the same 5-second Undo as a decision's. It never alerts,
+whatever the credential's delivery setting. The options mean what they do for
+[a question](#the-question), and the headline follows the same rules, except:
 
 - `--expires` is at most 7 days ahead. Without it, the Notice expires 24 hours after it is posted.
 - `--option`, `--recommended`, `--deadline`, `--preparation-minutes`, `--stopped`, `--holds-up`,
