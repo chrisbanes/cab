@@ -766,7 +766,14 @@ export function DecisionCard({
     const { top, bottom } =
       pane && pane.scrollHeight > pane.clientHeight
         ? pane.getBoundingClientRect()
-        : { top: 0, bottom: window.innerHeight };
+        : {
+            // Below the pinned header, whose height is the document's scroll padding.
+            top:
+              parseFloat(
+                getComputedStyle(document.documentElement).scrollPaddingTop,
+              ) || 0,
+            bottom: window.innerHeight,
+          };
     const box = shown.getBoundingClientRect();
     const middle = (box.top + box.bottom) / 2;
     return box.height > 0 && middle > top && middle < bottom;
@@ -1284,8 +1291,14 @@ function ContinueInSource({ decision }: { decision: AssistantDecision }) {
           ? { target: "_blank", rel: "noopener noreferrer" }
           : {})}
       >
-        Continue in {link.name}
-        <ArrowUpRight aria-hidden="true" size={12} />
+        {/* One child, so the link keeps its spaces where touch makes it a flex box. */}
+        <span>
+          Continue in{" "}
+          <span className="opens-elsewhere">
+            {link.name}
+            <ArrowUpRight aria-hidden="true" size={12} />
+          </span>
+        </span>
       </a>
     </p>
   );

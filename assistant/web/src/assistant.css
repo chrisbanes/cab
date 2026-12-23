@@ -179,6 +179,7 @@
 /* The day alone is underlined. */
 .decision-earlier-day {
   text-decoration: underline;
+  white-space: nowrap;
 }
 
 .today .resource-status {
@@ -932,6 +933,16 @@ html,
   font-size: 15px;
 }
 
+/* Preflight makes an svg a block; the ↗ after a link is inline. A line may still break before
+   an inline icon, so it shares a nowrap box with the words it follows. */
+:is(.decision-asker, .opens-elsewhere) svg {
+  display: inline;
+}
+
+.opens-elsewhere {
+  white-space: nowrap;
+}
+
 .decision-asker,
 .decision-asker-note,
 .decision-asked {
@@ -1432,14 +1443,6 @@ input:focus-visible ~ .decision-key {
     grid-template-columns: minmax(260px, 320px) minmax(0, 1fr);
   }
 
-  .shell:has(> .page.today-page) {
-    grid-template-rows: auto minmax(0, 1fr);
-  }
-
-  .page.today-page {
-    grid-row: 2;
-  }
-
   .today-detail {
     padding-inline: var(--space-24);
   }
@@ -1543,6 +1546,11 @@ input:focus-visible ~ .decision-key {
   .today-detail :is(.decision-details, .metadata) a {
     display: inline-flex;
     min-height: 44px;
+  }
+
+  /* The Earlier day follows its sentence as text, which a flex link would set beside it. */
+  .today-detail .decision-earlier a {
+    display: block;
   }
 }
 

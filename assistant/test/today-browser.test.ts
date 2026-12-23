@@ -1445,6 +1445,23 @@ test("a digit never answers with an option that is not on screen", async (t, bro
   await page.keyboard.press("Escape");
   await card.getByText("Answering Hold off…").waitFor({ state: "detached" });
 
+  // Behind the phone's pinned header is out of view too.
+  await page.setViewportSize({ width: 700, height: 320 });
+  await page.goto(new URL(`/today/${id}`, page.url()).href);
+  await card.getByLabel("Merge it").waitFor();
+  const middle = await card
+    .locator(".decision-option", { hasText: "Merge it" })
+    .evaluate((option) => {
+      const { top, height } = option.getBoundingClientRect();
+      window.scrollBy(0, top + height / 2 - 25);
+      const moved = option.getBoundingClientRect();
+      return moved.top + moved.height / 2;
+    });
+  // Its middle is in the window, under the 60px header.
+  assert.ok(middle > 0 && middle < 60, `${middle}`);
+  await page.keyboard.press("1");
+  assert.equal(await page.getByText(/Answering/).count(), 0);
+
   // A phone's list shows no question: no digit or Enter reaches one.
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(new URL("/today", page.url()).href);
@@ -2269,6 +2286,39 @@ test("on a phone Today shows the list or one question, and Back returns to the l
     async () => (await page.evaluate(() => window.scrollY)) === scrolled,
   );
   assert.equal(new URL(page.url()).pathname, "/today");
+});
+
+test("on a phone the header stays pinned at the top, and is as high on New thread as on Today", async (t, browser) => {
+  const { f, page } = await signedInPage(t, browser);
+  await askedThree(
+    f,
+    page,
+    Array.from({ length: 14 }, (_, i) => ({
+      question: `Which stop is number ${i + 1}?`,
+    })),
+  );
+  await page.setViewportSize({ width: 390, height: 844 });
+  const nav = page.getByRole("navigation", { name: "Main" });
+  const menu = nav.getByRole("button", { name: "Menu" });
+
+  await menu.click();
+  await nav.getByRole("link", { name: "Today" }).click();
+  await page.locator(".today-row").last().scrollIntoViewIfNeeded();
+  assert.ok((await page.evaluate(() => window.scrollY)) > 0);
+  const today = (await nav.boundingBox())!;
+  assert.equal(today.y, 0);
+
+  await menu.click();
+  await nav.getByRole("link", { name: "New thread" }).click();
+  await page.getByLabel("Message").waitFor();
+  assert.equal((await nav.boundingBox())!.height, today.height);
+  // What an in-page link or focused field scrolls to lands below the header.
+  assert.equal(
+    await page.evaluate(
+      () => getComputedStyle(document.documentElement).scrollPaddingTop,
+    ),
+    `${today.height}px`,
+  );
 });
 
 test("on touch every control in Today is at least 44px high, and no asker's name gives way to its note", async (t, browser) => {

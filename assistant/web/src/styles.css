@@ -273,13 +273,32 @@ select {
 
 /* Below 1100px the navigation is one compact header: the sign, and a menu that holds the destinations, alerts setup and Sign out. */
 @media (max-width: 1099px) {
-  .shell {
-    grid-template-columns: minmax(0, 1fr);
+  html {
+    /* The pinned header's height: its padding round the 44px Menu button. */
+    --phone-header-height: calc(
+      max(var(--space-8), env(safe-area-inset-top)) +
+      44px +
+      var(--space-8)
+    );
+    scroll-padding-top: var(--phone-header-height);
   }
 
+  /* A column, not a grid: a sticky header cannot leave a grid row of its own height. */
+  .shell {
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* The page fills the rest of the window, and may shrink to it where the shell's height is set. */
+  .shell > .page {
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+
+  /* Pinned, so Safari takes the status bar's colour from it. */
   .shell-nav {
-    position: relative;
     z-index: 5;
+    flex: none;
     height: auto;
     flex-direction: row;
     align-items: center;
@@ -308,6 +327,9 @@ select {
     display: grid;
     gap: var(--space-12);
     width: min(280px, calc(100vw - var(--space-16)));
+    /* The header is pinned, so a menu taller than the window scrolls itself. */
+    max-height: calc(100dvh - var(--phone-header-height) - var(--space-8));
+    overflow-y: auto;
     padding: var(--space-12);
     border: 1px solid var(--line-strong);
     border-radius: 8px;
@@ -321,15 +343,6 @@ select {
 
   .shell-menu .nav-link {
     min-height: 44px;
-  }
-
-  .shell:has(> .page.thread-workspace) {
-    grid-template-rows: auto minmax(0, 1fr);
-  }
-
-  /* Row 2 even when signed out, with no nav in row 1. */
-  .page.thread-workspace {
-    grid-row: 2;
   }
 }
 

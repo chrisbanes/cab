@@ -186,13 +186,14 @@ fixed application dimensions.
   `--fg` at 600), alerts setup and Sign out. Below 1100px it is one compact header across
   the top, on the same ink ground: the sign and count, then a Menu button (44px) whose menu
   holds the destinations, alerts setup and Sign out. Escape, a click outside or choosing a
-  destination closes it.
+  destination closes it. That header is pinned to the top edge of every page, and in-page
+  links and focused fields scroll clear of it.
 - **Shell:** the navigation column (at most 220px), then the page. Main content uses
   20px padding and 12–16px gaps and is at most 1200px wide (`--page-max-width`). Threads
   runs the thread list and the selected thread as panes edge to edge with a hairline
   divider; through 676px it shows one pane at a time.
 - **Breakpoints:** below 1100px the navigation is the compact header and the page takes
-  the full width; phone controls are 44px from 676px down. The viewport is
+  the full width under the pinned header; phone controls are 44px from 676px down. The viewport is
   `viewport-fit=cover`, and the phone header's top, the shell's sides and the page's end
   honour `env(safe-area-inset-*)`.
 - **Settings navigation:** global Settings uses a stable nine-link section
