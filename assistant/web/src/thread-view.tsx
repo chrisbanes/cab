@@ -12,7 +12,7 @@ import type {
 } from "../../server/contracts.js";
 import type { Session } from "../../server/contracts.js";
 import type { AssistantClient } from "./assistant-api.js";
-import { Button, ResourceStatus, StatusBadge } from "./components.js";
+import { Button, ResourceStatus, StatusBadge, When } from "./components.js";
 import { outsideNote } from "./decision-presentation.js";
 import { useResource } from "./resource.js";
 import { ThreadComposer } from "./thread-composer.js";
@@ -95,7 +95,8 @@ function MovedTo({ move }: { move: Move }) {
           {`Moved “${move.taskTitle ?? "a task"}” to ${move.threadTitle ?? "another thread"}`}
         </a>
         <span className="muted">
-          {` · ${new Date(move.movedAt).toLocaleString()}`}
+          {" · "}
+          <When at={move.movedAt} />
         </span>
       </p>
     </li>
@@ -391,7 +392,9 @@ export function ThreadView({
       className="thread-follow-up"
       aria-labelledby="thread-follow-up"
     >
-      <h2 id="thread-follow-up">Follow up</h2>
+      <h2 id="thread-follow-up" className="section-heading">
+        Follow up
+      </h2>
       <ThreadComposer
         client={client}
         session={session}
@@ -571,7 +574,8 @@ export function ThreadView({
                     {`Came from ${origin.threadTitle ?? "another thread"}`}
                   </a>
                   <span className="muted">
-                    {` · its run of ${new Date(origin.runAt).toLocaleString()}`}
+                    {" · its run of "}
+                    <When at={origin.runAt} />
                   </span>
                   {origin.watchId && (
                     <>
@@ -612,7 +616,9 @@ export function ThreadView({
       </ol>
       {followUp}
       <section className="thread-tasks" aria-labelledby="thread-tasks">
-        <h2 id="thread-tasks">Tasks</h2>
+        <h2 id="thread-tasks" className="section-heading">
+          Tasks
+        </h2>
         <ol className="task-list">
           {thread.tasks.map((task) => {
             const status = shownStatus(task, now);
@@ -772,7 +778,9 @@ export function ThreadView({
           className="thread-decisions"
           aria-labelledby="thread-decisions"
         >
-          <h2 id="thread-decisions">Decisions</h2>
+          <h2 id="thread-decisions" className="section-heading">
+            Decisions
+          </h2>
           <ul className="decision-list">
             {thread.decisions.map((d) => (
               <li key={d.id} className="thread-decision">

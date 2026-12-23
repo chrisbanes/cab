@@ -18,11 +18,16 @@ contracts.
 
 ## Visual direction
 
-A dense workbench for one trusted operator, in dark and light: obsidian or paper
-surfaces separated by hairlines, tonal depth instead of shadows in both themes, a
-black-and-white accent, and compact rows with
-monospaced identifiers. Calm surfaces, clear decisions: the next decision and its
-evidence get the space; navigation metadata stays quiet.
+A black cab with a lit roof sign: cool slate-tinted paper surfaces separated by
+hairlines, an ink (`#11131A`) navigation and phone header with light text, and amber
+for "your turn". Tonal depth instead of shadows, few boxes (section headings are plain
+bold text, and badges appear only where a state needs one), and compact rows. Calm
+surfaces, clear decisions: the next decision and its evidence get the space; navigation
+metadata stays quiet.
+
+Amber means "your turn". It fills the primary button and marks at-risk items, and is
+never decoration. Failures and destructive actions keep the `--risk` colours. Checked
+radio buttons and checkboxes are ink (`--fg`, through `accent-color`), not amber.
 
 State colour supports meaning and never carries it alone. Every state badge pairs a
 symbol and a word with its colour. Colour never establishes repair ownership,
@@ -31,73 +36,82 @@ and provider closure is never shown as success.
 
 ## Themes
 
-The operator offers three theme choices: System (the default), Light and Dark.
-System follows `prefers-color-scheme` and tracks live OS changes. The active theme
-is the `dark` class on `<html>` (always set for dark, including under System), with
-light values on `:root`; `color-scheme` matches so native controls and scrollbars
-follow. [`web/src/main.tsx`](https://github.com/chrisbanes/cab/blob/archive/legacy-task-service/web/src/main.tsx) resolves the theme before the first render, because the
-operator CSP allows no inline script. The choice is a per-browser preference in
-`localStorage` (`cab.theme.v1`; only Light or Dark is stored). It has no server
-or cross-device state, applies only to the app, and other open tabs pick it up on
-their next load. It is offered in the sidebar account menu (a Theme group of three
-radio items) and in the phone drawer's account rows (three pressed-state buttons);
-the active choice carries a check as well as its checked or pressed state.
+The app renders the light theme, with light values on `:root` and `color-scheme: light`.
+The dark values are set on the `dark` class, which the ink navigation carries in both
+themes; the app offers no theme choice and never sets `dark` on `<html>`.
 
 ## Tokens
 
 [`assistant/web/src/tokens.css`](../assistant/web/src/tokens.css) defines the tokens as CSS custom
 properties and maps the shadcn names onto them. Keep this table in step with it.
 
-| Token | Dark | Light | Purpose |
+| Token | Light | Dark | Purpose |
 | --- | --- | --- | --- |
-| `--bg` | `#0A0A0B` | `#FFFFFF` | Page ground, inputs, segmented-control track |
-| `--surface` | `#0F0F11` | `#FAFAFA` | Sidebar, panels, lists, cards, sticky bars |
-| `--raised` | `#17171A` | `#F4F4F5` | Row hover, secondary buttons, evidence and excerpt blocks |
-| `--overlay` | `#202024` | `#ECECF0` | Selection, menus, dialogs, active tab |
-| `--line` | `#26262B` | `#E4E4E7` | Hairline separators |
-| `--line-strong` | `#2E2E34` | `#D4D4D8` | Control and card borders |
-| `--fg` | `#F4F4F5` | `#18181B` | Primary text |
-| `--fg-2` | `#A6A6AE` | `#52525B` | Secondary text |
-| `--fg-3` | `#8E8E97` | `#60606A` | Muted text (at least 5.5:1 on `--raised` in both themes) |
-| `--shimmer` | `#F4F4F5` | `#18181B` | Highlight sweeping across live status text |
-| `--accent-fill` | `#F4F4F5` | `#18181B` | Primary action fill (shadcn `--primary`) |
-| `--primary-foreground` | `#0A0A0B` | `#FAFAFA` | Primary action text (about 17:1) |
-| `--accent-edge` | `#E4E4E7` | `#27272A` | Selected-row left edge, selected tab underline |
-| `--accent-text` | `#E4E4E7` | `#27272A` | Links, Not started state text, selection marks |
-| `--accent-border` | `#E4E4E766` | `#27272A66` | Accent-tinted borders |
-| `--accent-soft` | `#E4E4E71F` | `#27272A14` | Not started state fill |
-| `--accent-soft-border` | `#E4E4E759` | `#27272A40` | Not started state border |
-| `--focus` | `#E4E4E7` | `#18181B` | 2px focus outline with 2px offset |
-| `--attn` | `#FBBF24` | `#8A3B0C` | Attention text: questions, approvals, "Next: you" |
-| `--attn-soft` | `#FBBF241F` | `#D9770624` | Attention fill |
-| `--attn-border` | `#FBBF2459` | `#D9770673` | Attention border |
-| `--risk` | `#FB7185` | `#A8123A` | Uncertain execution, interventions, confirmed failures, destructive actions, field errors |
-| `--risk-soft` | `#FB71851F` | `#E11D481A` | Risk fill |
-| `--risk-border` | `#FB718561` | `#E11D4873` | Risk border |
-| `--run` | `#7CC7B2` | `#0B5D73` | Running work; cooler and quieter than `--ok` |
-| `--run-soft` | `#7CC7B21F` | `#0891B21F` | Running fill |
-| `--run-border` | `#7CC7B259` | `#0891B273` | Running border |
-| `--ok` | `#34D399` | `#05664A` | Completed results, recorded answers, confirmed saves |
-| `--ok-soft` | `#34D3991F` | `#0596691F` | Completed fill |
-| `--ok-border` | `#34D39952` | `#05966973` | Completed border |
-| `--idle` | `#A6A6AE` | `#4B4B54` | Waiting, paused, queued, capacity, ready, stopping, stopped, cancelled, provider closed, unknown |
-| `--idle-soft` | `#A6A6AE24` | `#71717A1F` | Idle fill |
-| `--idle-border` | `#A6A6AE59` | `#71717A73` | Idle border |
-| `--menu-shadow` | `0 8px 24px rgba(0, 0, 0, 0.5)` | `0 8px 24px rgba(0, 0, 0, 0.12)` | The one menu and dialog shadow |
+| `--bg` | `#FFFFFF` | `#1D212C` | Page ground, inputs |
+| `--surface` | `#ECEFF5` | `#161923` | Panels, lists, cards, sticky bars |
+| `--raised` | `#F3F5F9` | `#262B38` | Row hover, secondary buttons, evidence and excerpt blocks |
+| `--overlay` | `#FFFFFF` | `#2B3140` | Selection, menus, dialogs, active tab |
+| `--line` | `#D9DEE8` | `#313747` | Hairline separators |
+| `--line-strong` | `#7B8599` | `#7F899E` | Control borders (at least 3:1 on every ground) |
+| `--fg` | `#11131A` | `#EEF1F7` | Primary text, checked radios and checkboxes |
+| `--fg-2` | `#454C5C` | `#B9C0CF` | Secondary text |
+| `--fg-3` | `#596173` | `#98A1B3` | Muted text (at least 4.5:1 on every ground) |
+| `--ink` | `#11131A` | `#11131A` | Navigation and phone header ground, in both themes |
+| `--shimmer` | `#11131A` | `#EEF1F7` | Highlight sweeping across live status text |
+| `--accent-fill` | `#FBBF24` | `#FBBF24` | Primary action fill (shadcn `--primary`) |
+| `--accent-fill-hover` | `#F5B30B` | `#F5B30B` | Primary action fill on hover |
+| `--accent-fill-border` | `#B57F00` | `#B57F00` | Primary action border |
+| `--primary-foreground` | `#11131A` | `#11131A` | Primary action text (about 11:1 on amber) |
+| `--accent-edge` | `#11131A` | `#EEF1F7` | Selected-row left edge, selected tab underline |
+| `--accent-text` | `#11131A` | `#EEF1F7` | Links, Not started state text, selection marks |
+| `--accent-border` | `#11131A66` | `#EEF1F766` | Accent-tinted borders |
+| `--accent-soft` | `#11131A14` | `#EEF1F71F` | Not started state fill |
+| `--accent-soft-border` | `#11131A40` | `#EEF1F759` | Not started state border |
+| `--focus` | `#11131A` | `#EEF1F7` | 2px focus outline with 2px offset |
+| `--attn` | `#7A3D00` | `#FBBF24` | Attention text: at risk, questions, approvals |
+| `--attn-soft` | `#D9770624` | `#FBBF241F` | Attention fill |
+| `--attn-border` | `#D9770673` | `#FBBF2459` | Attention border |
+| `--risk` | `#A8123A` | `#FD8FA0` | Uncertain execution, interventions, confirmed failures, destructive actions, field errors |
+| `--risk-soft` | `#E11D481A` | `#FD8FA01F` | Risk fill |
+| `--risk-border` | `#E11D4873` | `#FD8FA061` | Risk border |
+| `--run` | `#0B5D73` | `#7CC7B2` | Running work; cooler and quieter than `--ok` |
+| `--run-soft` | `#0891B21F` | `#7CC7B21F` | Running fill |
+| `--run-border` | `#0891B273` | `#7CC7B259` | Running border |
+| `--ok` | `#05603F` | `#5FD3A0` | Completed results, recorded answers, confirmed saves |
+| `--ok-soft` | `#0596691F` | `#5FD3A01F` | Completed fill |
+| `--ok-border` | `#05966973` | `#5FD3A052` | Completed border |
+| `--idle` | `#454C5C` | `#B0B8C6` | Waiting, paused, queued, ready, stopped, cancelled, unknown; neutral counts |
+| `--idle-soft` | `#5961731F` | `#B0B8C624` | Idle fill |
+| `--idle-border` | `#59617373` | `#B0B8C659` | Idle border |
+| `--menu-shadow` | `0 8px 24px rgba(0, 0, 0, 0.12)` | `0 8px 24px rgba(0, 0, 0, 0.5)` | The one menu and dialog shadow |
 
+The navigation carries the `dark` class, so its controls take the dark values on the ink
+ground in either theme.
+
+Text is at least 4.5:1 on every ground it sits on, and control borders at least 3:1.
 State text over its soft fill is at least 4.5:1 on the page ground and on every
 surface in both themes; light state text is darker than the dark theme's so amber,
 rose, mint and emerald stay legible on a light ground, and run and ok stay apart by
-hue as well as by symbol and word.
+hue as well as by symbol and word. On the slate dark grounds dark `--risk` is
+`#FD8FA0` and dark `--idle` is `#B0B8C6` to meet it.
 
-The cab identity is an amber taxi roof sign. Shared shell and sign-in branding
-use the flat 20 × 20px symbol beside a readable cab label; the symbol is decorative.
-The desktop top bar adds the compact lockup before its breadcrumb, separated by
-a hairline. The navigation drawer carries the same identity. The illuminated
+The cab identity is an amber taxi roof sign. The navigation (92px wide on desktop, 62px
+in the phone header) and sign-in show the full "cab" roof sign
+(`assistant/web/src/assets/cab-sign.svg`, a copy of `docs/assets/brand/flat.svg`) in
+place of a text wordmark. It is the only place the app writes "cab", so it is an image
+with the accessible name "cab", not decoration. The illuminated
 full-word sign belongs to the README hero; the dedicated favicon uses the roof
 silhouette and c without illumination. The Home Screen icons are that roof sign on white, rendered by `scripts/render-icons.mjs`. Amber retains its attention meaning in
 state badges: identity uses silhouette and label, while states use a bordered
 badge with a symbol and a word.
+
+Icons all come from Lucide (`lucide-react`), drawn in the text colour and hidden from
+assistive technology; an icon-only button carries an accessible name. The navigation
+keeps its five destination icons. Menu, back, help and "opens elsewhere" use icons, not
+text characters. A state may have an icon beside its words, never instead of them.
+Section headings and Answer, Snooze and Dismiss have none. The roof sign is the only
+taxi reference. Notifications set the roof-sign icon (`icon-192.png`) so no browser
+substitutes its own.
 
 Project identity uses a small square dot per project, coloured from `--accent-text`,
 `--fg-2` and `--fg-3`; it is never a state colour.
@@ -122,8 +136,11 @@ highlighted on its own side only.
 
 ### Typography, spacing and shape
 
-Geist supplies interface text; Geist Mono identifies IDs, hashes, times, paths,
-counts and code. Page titles are 18/600 and task titles 20/600; section headings
+Cabin supplies interface text, including times and counts, with tabular figures in
+metadata and badges. It is bundled from `@fontsource/cabin` (latin, 400, 500 and 600)
+and its SIL Open Font License ships beside the built assets as
+`assets/cabin-OFL.txt`; the app requests no font from another site. Geist Mono stays
+for IDs, hashes, paths and code. Page titles are 18/600 and task titles 20/600; section headings
 15/600; task and request titles 14/500; body, rows and controls 13; request prose
 14; metadata and badges 12; section labels 11 uppercase with 0.04em tracking in
 `--fg-3`; code 12–13 Geist Mono with `white-space: pre` on each code line.
@@ -133,8 +150,9 @@ plain-language state, never the headline.
 | Element | Treatment |
 | --- | --- |
 | Badges | 20px high, 4px radius, soft fill + border + text in the state colour, symbol + word |
-| Buttons, inputs, selects | 30–32px desktop, 6px radius, 10–12px side padding; phone 44px |
-| Primary button | `--accent-fill` fill, `--primary-foreground` text, 1px white 12% border; one per view |
+| Buttons, inputs, selects | 32px desktop, 6px radius, 10–12px side padding; phone 44px. Selects share the text field's `--line-strong` border, height and padding |
+| Radio buttons, checkboxes | Native, checked in ink through `accent-color: var(--fg)` |
+| Primary button | Amber `--accent-fill` fill, `--primary-foreground` text, 1px `--accent-fill-border` border; one per view |
 | Secondary button | `--raised` fill, `--line-strong` border |
 | Destructive button | rose-tinted fill and border with `--risk` text, never solid red |
 | Panels, cards, dialogs | 8px radius, 1px `--line` border, `--surface` fill; header row separated by a hairline |
@@ -142,6 +160,16 @@ plain-language state, never the headline.
 | Keyboard keys | 18px high, 4px radius, `--bg` fill, mono 11px |
 | Selection in lists | `--overlay` fill plus a 2px `--accent-edge` left edge; tabs use a 2px underline |
 | Menus and dialogs | `--overlay` with `--menu-shadow` |
+
+Times a person scans (list rows, moves, run origins) are short, from
+`date-presentation.ts`: the time alone today (8:41 PM on a 12-hour clock, with no leading
+zero; 08:41 on a 24-hour one), the day and short month earlier this year (12 Dec), and the
+year too for another year. The full date and time stay in the `<time>` element's `title`.
+
+The Threads list gives a thread's open decisions a neutral badge and shows none for zero;
+amber is kept for a thread with a decision at risk, which the list does not yet report.
+Thread titles are not underlined at rest, and underline on hover; keyboard focus keeps
+its outline.
 
 Spacing follows a 4px rhythm (4, 8, 12, 16, 20, 24, 32). Status icons supplement
 visible state words; treat them as decorative when adjacent text conveys the
@@ -153,26 +181,20 @@ Review layouts at desktop 1366 wide (at least 768 high), phone 390 × 844, table
 1024 × 768 or 800 × 768, and short phone 390 × 480. These are review viewports, not
 fixed application dimensions.
 
-- **Shell:** a 232px sidebar (cab mark, installation name, Search work field
-  with ⌘K, Inbox (the home page) with an amber count, the projects list with
-  activity meta — a paused project shows the paused symbol and the word "Paused" as that meta,
-  and project names stay on one line with an ellipsis, the full name in the link's title — a capacity meter and the account menu), a 48px top bar (`--top-bar-height`)
-  (breadcrumb, connection status — Connected, Updates delayed or Disconnected — and
-  New item with its key), then the page. Settings, Getting started, Approval and
-  delivery forms, the Theme choice and Sign out live in the account menu. Main content uses 20px padding and 12–16px gaps and is at most 1200px wide
-  (`--page-max-width`); multi-pane screens run panes edge to edge with hairline
-  dividers, and the Board's columns alone use the full width.
-- **Breakpoints:** the production shell uses the navigation drawer through 1120 CSS
-  pixels; the browser test checks 1119, 1120 and 1121px as well as 759, 760 and
-  800px. Tablet widths show the drawer behind a 44px Open navigation button in the
-  top bar. This shell breakpoint does not qualify task-row, Inbox or reading
-  layouts by itself. Phone controls accommodate touch, keyboard and safe-area space
-  without covering content: the viewport is `viewport-fit=cover`, and the shell nav, the
-  shell's sides, the page's end and the action row honour
-  `env(safe-area-inset-*)`.
+- **Navigation:** the app's shell is an ink (`--ink`) navigation column with the roof
+  sign, the destinations in `--fg-2` (the current one in `--fg` at 600), Notifications and Sign out. At 720px and below it becomes the phone header
+  across the top, on the same ink ground.
+- **Shell:** the navigation column (at most 220px), then the page. Main content uses
+  20px padding and 12–16px gaps and is at most 1200px wide (`--page-max-width`). Threads
+  runs the thread list and the selected thread as panes edge to edge with a hairline
+  divider; through 676px it shows one pane at a time.
+- **Breakpoints:** at 720px and below the navigation is the phone header and the page
+  takes the full width; phone controls are 44px from 676px down. The viewport is
+  `viewport-fit=cover`, and the phone header's top, the shell's sides and the page's end
+  honour `env(safe-area-inset-*)`.
 - **Settings navigation:** global Settings uses a stable nine-link section
   navigation. Desktop content keeps the 176px local column within the existing
-  232px/48px shell. Through 759px a house Button exposes the same ordinary links
+  shell. Through 759px a house Button exposes the same ordinary links
   inline, reports expanded state, and keeps the current section visible while closed.
   At 760px local links remain visible; the global drawer threshold stays 1120px.
   Phone controls keep 44px targets. Section route, page title, current link, ancestor
@@ -335,7 +357,7 @@ fixed application dimensions.
 
 | Component | Use |
 | --- | --- |
-| Sidebar | Every desktop screen: navigation, projects, capacity and the account menu |
+| Navigation | Every screen: the roof sign, the five destinations, Notifications and Sign out |
 | Top bar | Every desktop screen: breadcrumb, connection status and New task |
 | Foundations and controls ([`web/src/ui/`](https://github.com/chrisbanes/cab/tree/archive/legacy-task-service/web/src/ui)) | Buttons, fields, selects, badges, cards, dialogs, sheets and alerts |
 | Domain components | Request row, board card, source identity chip, execution blocker, recorded response, structured answers, phone headers, navigation row, column tabs |

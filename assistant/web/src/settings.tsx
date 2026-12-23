@@ -88,7 +88,9 @@ export function Settings({
       </p>
       <CheckInSettings client={client} session={session} />
       <section className="settings-section" aria-labelledby="alerts-heading">
-        <h2 id="alerts-heading">Notifications</h2>
+        <h2 id="alerts-heading" className="section-heading">
+          Notifications
+        </h2>
         <p className="body muted">
           Alerts for time-sensitive decisions on this browser.
         </p>
@@ -126,7 +128,9 @@ function CheckInSettings({
   );
   return (
     <section className="settings-section" aria-labelledby="check-ins-heading">
-      <h2 id="check-ins-heading">Check-ins</h2>
+      <h2 id="check-ins-heading" className="section-heading">
+        Check-ins
+      </h2>
       <p className="body muted">
         When you look at cab. A decision that can't wait until the next check-in
         alerts you.
@@ -428,7 +432,9 @@ function ConnectedAgents({
   const hostConnections = state.data?.hostConnections ?? [];
   return (
     <section className="settings-section" aria-labelledby="agents-heading">
-      <h2 id="agents-heading">Connected agents</h2>
+      <h2 id="agents-heading" className="section-heading">
+        Connected agents
+      </h2>
       <p className="body muted">
         Credentials that let agents outside cab, such as Claude Code or Codex,
         reach it through cab-assistant mcp. Read only can look; read and write
@@ -618,7 +624,10 @@ function ConnectedAgents({
           opener.current?.focus();
         }}
       >
-        <h2 id="agents-confirm-title" className="settings-revoke-title">
+        <h2
+          id="agents-confirm-title"
+          className="section-heading settings-revoke-title"
+        >
           {asked.title}
         </h2>
         <p id="agents-confirm-body" className="body">

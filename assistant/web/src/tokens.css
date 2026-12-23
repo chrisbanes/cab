@@ -1,25 +1,25 @@
 @font-face {
-  font-family: "Geist";
+  font-family: "Cabin";
   font-style: normal;
   font-weight: 400;
   font-display: swap;
-  src: url("../../../node_modules/@fontsource/geist-sans/files/geist-sans-latin-400-normal.woff2")
+  src: url("../../../node_modules/@fontsource/cabin/files/cabin-latin-400-normal.woff2")
     format("woff2");
 }
 @font-face {
-  font-family: "Geist";
+  font-family: "Cabin";
   font-style: normal;
   font-weight: 500;
   font-display: swap;
-  src: url("../../../node_modules/@fontsource/geist-sans/files/geist-sans-latin-500-normal.woff2")
+  src: url("../../../node_modules/@fontsource/cabin/files/cabin-latin-500-normal.woff2")
     format("woff2");
 }
 @font-face {
-  font-family: "Geist";
+  font-family: "Cabin";
   font-style: normal;
   font-weight: 600;
   font-display: swap;
-  src: url("../../../node_modules/@fontsource/geist-sans/files/geist-sans-latin-600-normal.woff2")
+  src: url("../../../node_modules/@fontsource/cabin/files/cabin-latin-600-normal.woff2")
     format("woff2");
 }
 @font-face {
@@ -56,7 +56,7 @@
   --color-sidebar-foreground: var(--sidebar-foreground);
   --color-sidebar-accent: var(--sidebar-accent);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
-  --font-sans: "Geist", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Cabin", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "Geist Mono", ui-monospace, monospace;
   /* Body and controls are 13px, so primitives using text-sm follow --type-sm. */
   --text-sm: 13px;
@@ -68,25 +68,30 @@
 
 :root {
   color-scheme: light;
-  /* Workbench tokens from design/DESIGN.md (Tokens); the shadcn names below map onto them. */
+  /* Tokens from design/DESIGN.md (Tokens); the shadcn names below map onto them. */
   --bg: #ffffff;
-  --surface: #fafafa;
-  --raised: #f4f4f5;
-  --overlay: #ececf0;
-  --line: #e4e4e7;
-  --line-strong: #d4d4d8;
-  --fg: #18181b;
-  --fg-2: #52525b;
-  --fg-3: #60606a;
-  --shimmer: #18181b;
-  --accent-fill: #18181b;
-  --accent-text: #27272a;
-  --accent-edge: #27272a;
-  --accent-border: #27272a66;
-  --accent-soft: #27272a14;
-  --accent-soft-border: #27272a40;
-  --focus: #18181b;
-  --attn: #8a3b0c;
+  --surface: #eceff5;
+  --raised: #f3f5f9;
+  --overlay: #ffffff;
+  --line: #d9dee8;
+  --line-strong: #7b8599;
+  --fg: #11131a;
+  --fg-2: #454c5c;
+  --fg-3: #596173;
+  --shimmer: #11131a;
+  /* Amber means "your turn": the primary button's fill. */
+  --accent-fill: #fbbf24;
+  --accent-fill-hover: #f5b30b;
+  --accent-fill-border: #b57f00;
+  --accent-text: #11131a;
+  --accent-edge: #11131a;
+  --accent-border: #11131a66;
+  --accent-soft: #11131a14;
+  --accent-soft-border: #11131a40;
+  --focus: #11131a;
+  /* Navigation and phone header: ink in both themes. */
+  --ink: #11131a;
+  --attn: #7a3d00;
   --attn-soft: #d9770624;
   --attn-border: #d9770673;
   --risk: #a8123a;
@@ -95,14 +100,78 @@
   --run: #0b5d73;
   --run-soft: #0891b21f;
   --run-border: #0891b273;
-  --ok: #05664a;
+  --ok: #05603f;
   --ok-soft: #0596691f;
   --ok-border: #05966973;
-  --idle: #4b4b54;
-  --idle-soft: #71717a1f;
-  --idle-border: #71717a73;
+  --idle: #454c5c;
+  --idle-soft: #5961731f;
+  --idle-border: #59617373;
   --menu-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
-  --primary-foreground: #fafafa;
+  --space-0: 0px;
+  --space-4: 4px;
+  --space-8: 8px;
+  --space-12: 12px;
+  --space-16: 16px;
+  --space-20: 20px;
+  --space-24: 24px;
+  --space-28: 28px;
+  --space-32: 32px;
+  --space-40: 40px;
+  --top-bar-height: 48px;
+  --page-max-width: 1200px;
+  --type-xs: 12px;
+  --type-sm: 13px;
+  --type-md: 16px;
+  --type-lg: 18px;
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --leading-1-25: 1.25;
+  --leading-1-5: 1.5;
+}
+
+.dark {
+  color-scheme: dark;
+  /* accent-color inherits as a computed colour, so a dark subtree sets its own. */
+  accent-color: var(--fg);
+  --bg: #1d212c;
+  --surface: #161923;
+  --raised: #262b38;
+  --overlay: #2b3140;
+  --line: #313747;
+  --line-strong: #7f899e;
+  --fg: #eef1f7;
+  --fg-2: #b9c0cf;
+  --fg-3: #98a1b3;
+  --shimmer: #eef1f7;
+  --accent-text: #eef1f7;
+  --accent-edge: #eef1f7;
+  --accent-border: #eef1f766;
+  --accent-soft: #eef1f71f;
+  --accent-soft-border: #eef1f759;
+  --focus: #eef1f7;
+  --attn: #fbbf24;
+  --attn-soft: #fbbf241f;
+  --attn-border: #fbbf2459;
+  --risk: #fd8fa0;
+  --risk-soft: #fd8fa01f;
+  --risk-border: #fd8fa061;
+  --run: #7cc7b2;
+  --run-soft: #7cc7b21f;
+  --run-border: #7cc7b259;
+  --ok: #5fd3a0;
+  --ok-soft: #5fd3a01f;
+  --ok-border: #5fd3a052;
+  --idle: #b0b8c6;
+  --idle-soft: #b0b8c624;
+  --idle-border: #b0b8c659;
+  --menu-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+}
+
+/* Declared on .dark too, so a dark subtree (the ink navigation) resolves them against its own tokens. */
+:root,
+.dark {
+  --primary-foreground: #11131a;
   --background: var(--bg);
   --foreground: var(--fg);
   --card: var(--surface);
@@ -130,65 +199,6 @@
   --sidebar-foreground: var(--fg-2);
   --sidebar-accent: var(--overlay);
   --sidebar-accent-foreground: var(--fg);
-  --space-0: 0px;
-  --space-4: 4px;
-  --space-8: 8px;
-  --space-12: 12px;
-  --space-16: 16px;
-  --space-20: 20px;
-  --space-24: 24px;
-  --space-28: 28px;
-  --space-32: 32px;
-  --space-40: 40px;
-  --top-bar-height: 48px;
-  --page-max-width: 1200px;
-  --type-xs: 12px;
-  --type-sm: 13px;
-  --type-md: 16px;
-  --type-lg: 18px;
-  --weight-regular: 400;
-  --weight-medium: 500;
-  --weight-semibold: 600;
-  --leading-1-25: 1.25;
-  --leading-1-5: 1.5;
-}
-
-.dark {
-  color-scheme: dark;
-  --bg: #0a0a0b;
-  --surface: #0f0f11;
-  --raised: #17171a;
-  --overlay: #202024;
-  --line: #26262b;
-  --line-strong: #2e2e34;
-  --fg: #f4f4f5;
-  --fg-2: #a6a6ae;
-  --fg-3: #8e8e97;
-  --shimmer: #f4f4f5;
-  --accent-fill: #f4f4f5;
-  --accent-text: #e4e4e7;
-  --accent-edge: #e4e4e7;
-  --accent-border: #e4e4e766;
-  --accent-soft: #e4e4e71f;
-  --accent-soft-border: #e4e4e759;
-  --focus: #e4e4e7;
-  --attn: #fbbf24;
-  --attn-soft: #fbbf241f;
-  --attn-border: #fbbf2459;
-  --risk: #fb7185;
-  --risk-soft: #fb71851f;
-  --risk-border: #fb718561;
-  --run: #7cc7b2;
-  --run-soft: #7cc7b21f;
-  --run-border: #7cc7b259;
-  --ok: #34d399;
-  --ok-soft: #34d3991f;
-  --ok-border: #34d39952;
-  --idle: #a6a6ae;
-  --idle-soft: #a6a6ae24;
-  --idle-border: #a6a6ae59;
-  --menu-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
-  --primary-foreground: #0a0a0b;
 }
 
 .metadata,

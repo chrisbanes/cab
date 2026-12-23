@@ -6,6 +6,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { type ButtonHTMLAttributes, forwardRef, type ReactNode } from "react";
+import { fullDate, shortDate } from "./date-presentation.js";
 import { cn } from "./lib/utils.js";
 import type { ResourceState } from "./resource.js";
 import { Alert, AlertDescription } from "./ui/alert.js";
@@ -66,6 +67,15 @@ export function StatusBadge({
   );
 }
 
+/** A time a person scans, short, with the full date and time in its title. */
+export function When({ at }: { at: number }) {
+  return (
+    <time dateTime={new Date(at).toISOString()} title={fullDate(at)}>
+      {shortDate(at, Date.now())}
+    </time>
+  );
+}
+
 export function ResourceStatus<T>({
   state,
   retry,
@@ -98,7 +108,7 @@ export function ResourceStatus<T>({
         <p className="body">{message}</p>
         {state.fetchedAt && (
           <p className="metadata">
-            Last fetched {new Date(state.fetchedAt).toLocaleTimeString()}
+            Last fetched <When at={state.fetchedAt} />
           </p>
         )}
         {state.error && (

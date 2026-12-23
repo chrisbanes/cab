@@ -206,8 +206,14 @@ test("when a decision leaves Today, focus moves to the next, then the previous, 
 
   // The thread keeps each question with its disposition.
   await page.getByRole("link", { name: "Threads" }).click();
-  await page.getByText("0 decisions").waitFor();
-  await page.getByRole("link", { name: "Plan the trip" }).click();
+  // A thread with no open decisions shows no count.
+  const trip = page.getByRole("link", { name: "Plan the trip" });
+  const tripRow = page.locator(".thread-row", { has: trip });
+  await trip.waitFor();
+  await until(
+    async () => (await tripRow.getByText(/\bdecisions?$/).count()) === 0,
+  );
+  await trip.click();
   const history = page.locator(".thread-decisions .decision");
   await until(async () => (await history.count()) === 3);
   assert.deepEqual(
@@ -1652,6 +1658,8 @@ test("any answer waits out an Undo window, which Escape ends with nothing sent a
   await chosen.getByText("Answering Harbour Inn…").waitFor();
   assert.deepEqual(sent, []);
   await until(() => recorded(f, hotel).status === "answered", 10_000);
+  // The page's request event can reach the test after the server has recorded the answer.
+  await until(() => sent.length === 1);
   assert.deepEqual(sent, [hotel]);
 });
 
