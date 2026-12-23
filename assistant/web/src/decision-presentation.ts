@@ -156,50 +156,54 @@ function shortTime(
   })} ${time}`;
 }
 
+/** The answer a decision recorded, its lines joined; empty when none is shown. */
+function answeredText(decision: Pick<AssistantDecision, "form" | "answers">) {
+  return decision.form && decision.answers
+    ? answerSummary(decision.form, decision.answers).lines.join("; ")
+    : "";
+}
+
 /**
  * What another client did with a decision first, with the answer it recorded, when the
  * operator's own answer or dismissal was refused for it: theirs was not sent.
  */
 export function settledElsewhereNote(decision: AssistantDecision): string {
-  const recorded =
-    decision.form && decision.answers
-      ? answerSummary(decision.form, decision.answers).lines.join("; ")
-      : "";
+  const recorded = answeredText(decision);
   return `Already ${statusLabels[decision.status].label.toLowerCase()} elsewhere${
     recorded ? `: ${recorded}` : ""
   }. Yours was not sent.`;
 }
 
 /**
- * Where a Sent answer stands, as its row says it: "Queued to T3 Code" while its reply waits,
- * "Delivered 14:05" once delivered, "Recorded 14:02" when no reply is owed (cab's own question,
- * or an asker that collects the answer itself), and "Already answered elsewhere. Yours was not
- * sent." when `refused` (this tab's own answer lost to it). Times as `closureNote` words them.
+ * A Sent answer's line, as its row and pane say it: where it stands, the time that applies (shown
+ * as the list shows times), then what was answered. "Queued to T3 Code" while its reply waits,
+ * "Delivered" when it was delivered, "Recorded" when no reply is owed (cab's own question, or an
+ * asker that collects the answer itself); when `refused` (this tab's own answer lost to it), the
+ * `settledElsewhereNote`, which names the answer itself.
  */
 export function sentNote(
-  decision: Pick<AssistantDecision, "reply" | "source" | "disposedAt">,
+  decision: AssistantDecision,
   refused: boolean,
-  now: number,
-  locales?: Intl.LocalesArgument,
-): string {
-  if (refused) return "Already answered elsewhere. Yours was not sent.";
+): { words: string; at: number | null; answered: string } {
+  if (refused)
+    return { words: settledElsewhereNote(decision), at: null, answered: "" };
+  const answered = answeredText(decision);
   const reply = decision.reply;
   if (reply?.status === "pending")
-    return `Queued${decision.source ? ` to ${sourceAppLabels[decision.source.app]}` : ""}`;
+    return {
+      words: `Queued${decision.source ? ` to ${sourceAppLabels[decision.source.app]}` : ""}`,
+      at: null,
+      answered,
+    };
   if (reply?.status === "delivered" && reply.deliveredAt !== null)
-    return `Delivered ${shortTime(reply.deliveredAt, now, locales)}`;
-  return `Recorded ${shortTime(decision.disposedAt ?? now, now, locales)}`;
+    return { words: "Delivered", at: reply.deliveredAt, answered };
+  return { words: "Recorded", at: decision.disposedAt, answered };
 }
 
 /** A settled decision's recorded answer, as its "Reply not delivered" card shows it; else how it ended. */
 export function recordedAnswer(decision: AssistantDecision): string {
-  const lines =
-    decision.form && decision.answers
-      ? answerSummary(decision.form, decision.answers).lines
-      : [];
-  return lines.length
-    ? `Recorded answer: ${lines.join("; ")}`
-    : statusLabel(decision);
+  const answered = answeredText(decision);
+  return answered ? `Recorded answer: ${answered}` : statusLabel(decision);
 }
 
 /**

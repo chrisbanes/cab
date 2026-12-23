@@ -331,9 +331,10 @@ fixed application dimensions.
   title, 15/600, which wraps to two lines before an ellipsis; a Reading row adds a one-line
   excerpt and quieter text. A Sent row is as quiet, with no chip, and its excerpt says where the
   answer stands, then what was answered: "Queued to T3 Code" while its reply waits, "Delivered
-  14:05", or "Recorded 14:02" when no reply is owed (cab's own question, or an asker that collects
-  the answer itself); "Already answered elsewhere. Yours was not sent." when this tab's own answer
-  was refused for it, until a reload. Sent lists the last 24 hours' answers, at most 20, newest
+  2:05 PM", or "Recorded 2:02 PM" when no reply is owed (cab's own question, or an asker that
+  collects the answer itself), the time written as the row's own with the full date as its title;
+  "Already answered elsewhere: ‹answer›. Yours was not sent." when this tab's own answer was
+  refused for it, until a reload. Sent lists the last 24 hours' answers, at most 20, newest
   first. The open row is marked with `aria-current` and a
   change of ground (`--overlay`), with no side stripe; on a phone, where the list stands
   alone, no row is marked.

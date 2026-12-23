@@ -1471,15 +1471,15 @@ export class Assistant {
         )
         .all() as { decisionId: string }[]
     ).map((row) => row.decisionId);
-    const settled = new Map(
+    const byId = new Map(
       threads.flatMap((thread) => thread.decisions.map((d) => [d.id, d])),
     );
     const undelivered = failedReplies.flatMap((id) => {
-      const decision = settled.get(id);
+      const decision = byId.get(id);
       return decision ? [decision] : [];
     });
     // Answers from the last day, newest first, a failed reply's excepted: it stays in undelivered.
-    const sent = [...settled.values()]
+    const sent = [...byId.values()]
       .filter(
         (d) =>
           d.status === "answered" &&

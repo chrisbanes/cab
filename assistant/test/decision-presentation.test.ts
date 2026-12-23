@@ -700,50 +700,53 @@ test("a withdrawn decision says why: its reason, that it expired, or plainly wit
   assert.equal(withdrawn({ expiresAt: null, disposedAt: null }), "Withdrawn");
 });
 
-test("a Sent answer says it is queued, delivered or recorded, or that this tab's answer lost to it", () => {
-  const now = new Date(2026, 11, 15, 16, 0).getTime();
-  const at = (h: number, m: number) => new Date(2026, 11, 15, h, m).getTime();
+test("a Sent answer says it is queued, delivered or recorded with when and what, or that this tab's answer lost to it", () => {
   const t3 = { app: "t3" as const, links: { app: null, web: null } };
   const reply = (
     status: "pending" | "delivered",
     deliveredAt: number | null,
-  ) => ({
-    status,
-    failure: null,
-    deliveredAt,
-    text: null,
+  ) => ({ status, failure: null, deliveredAt, text: null });
+  const answered = decision({
+    disposedAt: 2_000,
+    answers: { choice: { optionIds: ["owners"], text: "" } },
   });
-  const note = (d: Parameters<typeof sentNote>[0], refused = false) =>
-    sentNote(d, refused, now, "en-GB");
-  assert.equal(
-    note({ source: t3, reply: reply("pending", null), disposedAt: at(14, 2) }),
-    "Queued to T3 Code",
+  assert.deepEqual(
+    sentNote({ ...answered, source: t3, reply: reply("pending", null) }, false),
+    { words: "Queued to T3 Code", at: null, answered: "Team owners" },
   );
-  assert.equal(
-    note({ reply: reply("pending", null), disposedAt: at(14, 2) }),
-    "Queued",
+  assert.deepEqual(
+    sentNote({ ...answered, reply: reply("pending", null) }, false),
+    { words: "Queued", at: null, answered: "Team owners" },
   );
-  assert.equal(
-    note({
-      source: t3,
-      reply: reply("delivered", at(14, 5)),
-      disposedAt: at(14, 2),
-    }),
-    "Delivered 14:05",
+  assert.deepEqual(
+    sentNote(
+      { ...answered, source: t3, reply: reply("delivered", 3_000) },
+      false,
+    ),
+    { words: "Delivered", at: 3_000, answered: "Team owners" },
   );
   // No reply route, or cab's own question: recorded, never delivered.
-  assert.equal(note({ source: t3, disposedAt: at(14, 2) }), "Recorded 14:02");
-  assert.equal(note({ disposedAt: at(14, 2) }), "Recorded 14:02");
-  assert.equal(
-    note(
-      {
-        source: t3,
-        reply: reply("delivered", at(14, 5)),
-        disposedAt: at(14, 2),
-      },
+  assert.deepEqual(sentNote({ ...answered, source: t3 }, false), {
+    words: "Recorded",
+    at: 2_000,
+    answered: "Team owners",
+  });
+  // A withheld answer shows none.
+  assert.deepEqual(sentNote(decision({ answers: null }), false), {
+    words: "Recorded",
+    at: 2_000,
+    answered: "",
+  });
+  assert.deepEqual(
+    sentNote(
+      { ...answered, source: t3, reply: reply("delivered", 3_000) },
       true,
     ),
-    "Already answered elsewhere. Yours was not sent.",
+    {
+      words: "Already answered elsewhere: Team owners. Yours was not sent.",
+      at: null,
+      answered: "",
+    },
   );
 });
 

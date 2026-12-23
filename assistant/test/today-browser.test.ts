@@ -310,7 +310,7 @@ test("answering decisions another client already answered shows each accepted an
   // Its Sent row says this tab's answer was not the one sent.
   await page
     .locator(`[data-section="sent"] #today-row-${train}`)
-    .getByText("Already answered elsewhere. Yours was not sent.")
+    .getByText("Already answered elsewhere: The 7:40. Yours was not sent.")
     .waitFor();
 
   // A second conflict shows that decision's own accepted answer, not the first one's.

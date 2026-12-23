@@ -1937,18 +1937,19 @@ function TodayRow({
       : item.decision,
     now,
   );
-  const chip =
-    item.kind === "reading" || item.kind === "sent"
-      ? null
-      : unconfirmed
-        ? notConfirmedChip
-        : decisionChip(
-            item.kind === "snoozed"
-              ? { ...item.decision, snoozedUntil: item.until }
-              : item.decision,
-            now,
-            null,
-          );
+  // Reading and Sent rows ask nothing: quieter, with no chip.
+  const quiet = item.kind === "reading" || item.kind === "sent";
+  const chip = quiet
+    ? null
+    : unconfirmed
+      ? notConfirmedChip
+      : decisionChip(
+          item.kind === "snoozed"
+            ? { ...item.decision, snoozedUntil: item.until }
+            : item.decision,
+          now,
+          null,
+        );
   return (
     <li>
       <a
@@ -1956,9 +1957,7 @@ function TodayRow({
         className="today-row"
         href={`/today/${item.id}`}
         aria-current={current || undefined}
-        data-quiet={
-          item.kind === "reading" || item.kind === "sent" || undefined
-        }
+        data-quiet={quiet || undefined}
         onClick={onFollow}
       >
         <span className="today-row-frame metadata">
@@ -1985,7 +1984,7 @@ function TodayRow({
         )}
         {item.kind === "sent" && (
           <span className="today-row-excerpt metadata muted">
-            {sentLine(item.decision, now)}
+            <SentLine decision={item.decision} />
           </span>
         )}
       </a>
@@ -1993,14 +1992,24 @@ function TodayRow({
   );
 }
 
-/** A Sent answer's row and pane line: where it stands, then what was answered. */
-function sentLine(decision: AssistantDecision, now: number) {
-  const answered =
-    decision.form && decision.answers
-      ? answerSummary(decision.form, decision.answers).lines.join("; ")
-      : "";
-  const note = sentNote(decision, refusedHere.has(decision.id), now);
-  return answered ? `${note} · ${answered}` : note;
+/** A Sent answer's row and pane line: where it stands, when, then what was answered. */
+function SentLine({ decision }: { decision: AssistantDecision }) {
+  const { words, at, answered } = sentNote(
+    decision,
+    refusedHere.has(decision.id),
+  );
+  return (
+    <>
+      {words}
+      {at !== null && (
+        <>
+          {" "}
+          <When at={at} />
+        </>
+      )}
+      {answered && ` · ${answered}`}
+    </>
+  );
 }
 
 /** A thread's latest reply in Today's question pane, with any next steps it offers. */
@@ -2443,7 +2452,9 @@ export function Today({
     ) : item.kind === "sent" ? (
       // Settled, the card is read-only: no answer, snooze or dismiss.
       <div key={item.id} className="decision-sent">
-        <p className="body">{sentLine(item.decision, Date.now())}</p>
+        <p className="body">
+          <SentLine decision={item.decision} />
+        </p>
         <DecisionCard
           key={`${item.id}:${item.decision.revision}`}
           decision={item.decision}
