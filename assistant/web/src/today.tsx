@@ -1481,7 +1481,8 @@ function BottomBar({
 
 /**
  * One growing text field with a send button. On a desktop Enter sends and Shift+Enter adds a
- * line; on touch Return adds a line. Escape leaves it for its card.
+ * line, but Enter in an empty bar does nothing (Send is how an optional question is answered
+ * blank); on touch Return adds a line. Escape leaves it for its card.
  */
 function MessageBar({
   id,
@@ -1532,7 +1533,7 @@ function MessageBar({
             !window.matchMedia("(pointer: coarse)").matches
           ) {
             event.preventDefault();
-            onSend();
+            if (value.trim()) onSend();
           }
         }}
       />
