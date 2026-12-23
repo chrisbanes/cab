@@ -180,6 +180,10 @@ function StateChip({
   );
 }
 
+/** Where Today's keys do nothing: text fields, dialogs and open menus (design/DESIGN.md "Today keys"). */
+const keysIgnoredIn =
+  "input:not([type=radio]):not([type=checkbox]), textarea, select, [contenteditable], dialog, [role=dialog], .snooze-menu[open], .shell-menu[data-open]";
+
 const shownTime = (at: number) => new Date(at).toLocaleString();
 const shownDay = (at: number) => shortDate(at, Date.now());
 
@@ -796,10 +800,7 @@ export function DecisionCard({
       plain &&
       // A digit on one of the card's options chooses; in a text field or an open menu it
       // does nothing.
-      !target.closest(
-        "input:not([type=radio]):not([type=checkbox]), textarea, select, .snooze-menu[open], dialog, [role=dialog]",
-      ) &&
-      !target.isContentEditable
+      !target.closest(keysIgnoredIn)
     ) {
       event.preventDefault();
       answerKeyed(Number(event.key));
@@ -1585,8 +1586,7 @@ type Reading = AssistantTodayResponse["reading"][number];
 type Item = TodayItem<AssistantDecision, Reading>;
 
 /** The element of Today's question pane that shows an item, which takes focus when it opens. */
-const paneId = (item: Pick<Item, "kind" | "id">) =>
-  `${item.kind === "decision" ? "decision" : item.kind}-${item.id}`;
+const paneId = (item: Pick<Item, "kind" | "id">) => `${item.kind}-${item.id}`;
 
 /** A row of Today's list: who asked, when, one state chip and the title; it opens the item. */
 function TodayRow({
@@ -1738,7 +1738,7 @@ export function Today({
   const heading = useRef<HTMLHeadingElement>(null);
   const detail = useRef<HTMLDivElement>(null);
   // What this page recorded for one item, announced only if that item leaves.
-  const settledNote = useRef<{ id: string; text: string | null } | null>(null);
+  const leftNote = useRef<{ id: string; text: string | null } | null>(null);
   // Snoozes and reply acknowledgements by decision id, above the lists: a poll that moves a decision keeps its Retry.
   const snoozes = useCommands(async () => {
     void refresh();
@@ -1838,9 +1838,7 @@ export function Today({
         event.ctrlKey ||
         event.altKey ||
         event.metaKey ||
-        target?.closest?.(
-          "textarea, select, dialog, [role=dialog], [contenteditable], .snooze-menu[open], .shell-menu[data-open], input:not([type=radio]):not([type=checkbox])",
-        )
+        target?.closest?.(keysIgnoredIn)
       )
         return;
       const { items, selected, open } = latestOpen.current;
@@ -1896,7 +1894,7 @@ export function Today({
       if (addressed !== null) onSelect(null, true);
     }
     // Why it left comes from where it is now, never from another item's note.
-    const note = settledNote.current;
+    const note = leftNote.current;
     const reply = gone.kind === "undelivered";
     const why =
       now?.kind === "snoozed"
@@ -1930,7 +1928,7 @@ export function Today({
         session={session}
         command={snoozes(item.id)}
         onDone={() => {
-          settledNote.current = { id: item.id, text: "Reply marked done." };
+          leftNote.current = { id: item.id, text: "Reply marked done." };
         }}
       />
     ) : item.kind === "reading" ? (
@@ -2055,7 +2053,7 @@ export function Today({
             onSnoozed={() => void refresh()}
             snoozing={snoozes(decision.id)}
             onSettled={async (settled, action) => {
-              settledNote.current =
+              leftNote.current =
                 action === "conflict"
                   ? null
                   : { id: settled.id, text: settledAnnouncement(settled) };
@@ -2064,7 +2062,7 @@ export function Today({
                   await client.readThread(settled.threadId).catch(() => null)
                 )?.thread.decisions.find((d) => d.id === settled.id);
                 if (current && current.status !== "open") {
-                  settledNote.current = {
+                  leftNote.current = {
                     id: current.id,
                     text: settledElsewhereNote(current),
                   };

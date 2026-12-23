@@ -1396,6 +1396,24 @@ test("keys 1 to 9 answer a lone single-choice decision with that option after th
   assert.equal(recorded(f, multiple).status, "open");
   assert.equal(recorded(f, several).status, "open");
 
+  // Between 720 and 1099px, with focus in the open header Menu, a digit does nothing.
+  await page.setViewportSize({ width: 834, height: 1112 });
+  await page.goto(new URL(`/today/${cancelled}`, page.url()).href);
+  await two.getByRole("radio", { name: "Hold off", exact: true }).waitFor();
+  await page.getByRole("button", { name: "Menu" }).click();
+  await page
+    .locator(".shell-menu")
+    .getByRole("link", { name: "Threads" })
+    .focus();
+  await page.keyboard.press("2");
+  await page.waitForTimeout(300);
+  assert.equal(await page.getByText(/Answering/).count(), 0);
+  assert.equal(
+    await two.getByRole("radio", { name: "Hold off", exact: true }).isChecked(),
+    false,
+  );
+  await page.keyboard.press("Escape");
+
   // Phones have no keys: the radio button is the marker.
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(new URL(`/today/${cancelled}`, page.url()).href);

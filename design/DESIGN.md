@@ -297,12 +297,12 @@ fixed application dimensions.
 - **Today:** a list of rows with one open question. Every open question has its own address,
   `/today/‹decision id›`; plain `/today` is the list, and where there is room the first
   question opens beside it. Alerts and `/threads/‹id›?decision=‹id›` links open the question
-  in its thread as before. Layouts by width:
+  in its thread. Layouts by width:
   - **1100px and wider:** the navigation, then the list (280–390px), then the question pane,
     each scrolling on its own.
   - **720–1099px:** a compact header whose Menu holds the navigation, alerts setup and Sign
     out, then the list (260–320px) and the question pane.
-  - **Below 720px, on a phone, and in a menu-bar window (#2112):** the same header, then the
+  - **Below 720px, on a phone, and in a menu-bar window:** the same header, then the
     list or one question, never both. The question starts with a 44px "‹ Today" Back link
     that returns to the list where it was left, and its action row is fixed at the
     viewport's bottom.
