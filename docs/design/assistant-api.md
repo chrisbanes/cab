@@ -44,9 +44,9 @@ and `/api/logout`.
 | `POST /threads/{threadId}/pin` | `{pinned}` | `200` with `{apiVersion: 1, threadId, pinnedAt}` |
 | `GET /today` | no query | `200` with the open decisions, the undelivered replies, the recent answers and the reading list |
 | `GET /events` | no query | `200` with a `text/event-stream` of content-free `changed` events; see [Events](#events) |
-| `POST /decisions/{decisionId}/answer` | `{commandId, expectedRevision, answers}` | `200` with the decision |
-| `POST /decisions/{decisionId}/dismiss` | `{commandId, expectedRevision}` | `200` with the decision |
-| `POST /decisions/{decisionId}/snooze` | `{commandId, until, expectedSnoozeRevision?}` | `200` with the decision |
+| `POST /decisions/{decisionId}/answer` | `{commandId, expectedRevision, answers}`; browser session only | `200` with the decision |
+| `POST /decisions/{decisionId}/dismiss` | `{commandId, expectedRevision}`; browser session only | `200` with the decision |
+| `POST /decisions/{decisionId}/snooze` | `{commandId, until, expectedSnoozeRevision?}`; browser session only | `200` with the decision |
 | `POST /decisions/{decisionId}/reply/acknowledge` | `{}`; session only | `200` with the decision once its failed reply is marked done; `409 conflict` when its reply has not failed |
 | `POST /decisions` | `{commandId, question, context?}` or `{commandId, form}`, with `evidence?`, `stopped?`, `holdsUp?`, `deadline?`, `preparationMinutes?`, `expiresAt?`, `threadId?`, `subject?`, `source?`; or a [Notice](#notices), `{commandId, notice, context?}` with `evidence?`, `expiresAt?`, `threadId?`, `subject?`, `source?`; bearer only | `201` with the outside decision; `200` with it on the same credential's replay |
 | `GET /decisions` | `status?`, `subject?`, `threadId?`, `limit?`; bearer only | `200` with `{apiVersion: 1, decisions, hasMore}`: the credential's own outside decisions, newest first |
@@ -55,7 +55,7 @@ and `/api/logout`.
 | `POST /decisions/{decisionId}/withdraw` | `{commandId, reason?}`; bearer only | `200` with the decision, withdrawn or as it already stood |
 | `POST /threads/{threadId}/archive` | `{commandId}` | `200` with the thread |
 | `POST /threads/{threadId}/restore` | `{commandId}` | `200` with the thread |
-| `POST /threads/{threadId}/snooze` | `{commandId, until}` | `200` with the thread |
+| `POST /threads/{threadId}/snooze` | `{commandId, until}`; browser session only | `200` with the thread |
 | `GET /push/key` | no query | `200` with `{apiVersion: 1, publicKey}`: `null` while `attention.vapidSubject` is unset |
 | `POST /push/subscriptions` | `{endpoint, keys: {p256dh, auth}}` | `200` with `{apiVersion: 1, subscription: {active}}`: `false` for a revoked endpoint; `409 conflict` while `attention.vapidSubject` is unset |
 | `POST /push/subscriptions/revoke` | `{endpoint}` | `200` with `{apiVersion: 1, subscription: {active: false}}` |
@@ -448,7 +448,7 @@ A Notice tells the operator something and asks nothing. An outside agent posts o
 It shares the outside decision's routes, storage, outside task, `commandId` replay and secret
 refusal, and those routes' asker-only access, so everything above holds for it except what follows.
 Like a decision, it can still be read in Today and its thread by any credential with `read` scope,
-and dismissed by any with `read-write`.
+and dismissed only by a browser session.
 
 - `question`, `form`, `deadline`, `preparationMinutes`, `stopped`, `holdsUp` or any other field is
   `400 invalid-input`, as is an `expiresAt` that is past or more than 7 days ahead, or a `source` with a `replyWebhook`,
@@ -1444,7 +1444,7 @@ standingInstruction = {
   id, scope: "assistant",
   text,                              // redacted at read time, or null when it cannot be shown
   status: "active" | "withdrawn",
-  grantedBy, grantedAt,              // "operator" (browser session) or "credential:<id>" (bearer)
+  grantedBy, grantedAt,              // "operator" (browser session); older records may hold "credential:<id>"
   withdrawnBy, withdrawnAt,          // as grantedBy; null while active
   revision,                          // changes when it is withdrawn
   threadId,                          // the thread of the task that asked for it
@@ -1631,8 +1631,14 @@ Every operation accepts one of two:
   `read-write`. A `POST` checks the credential again after reading the body, just
   before writing anything, and again before responding. `GET /events` accepts either
   scope. The push routes,
-  `POST /looks`, and the [Settings](#settings) routes refuse a credential with
-  `403 forbidden`.
+  `POST /looks`, `POST /decisions/{decisionId}/reply/acknowledge`, and the
+  [Settings](#settings) routes refuse a credential with `403 forbidden`.
+
+Only a browser session may answer, dismiss or snooze a decision or Notice, or snooze a thread:
+a credential of either scope gets `403 forbidden` and nothing changes. A credential can still
+ask, read, update and withdraw its own decisions, and archive or restore a thread, which leaves
+its open decisions in Today. The rule does not stop an agent with full access to the same Mac,
+which can read the browser's session or cab's data directly.
 
 ## Idempotency
 
@@ -1720,9 +1726,9 @@ Errors use the body `{error: {code, message, fieldPaths?}}`.
 | 401 | `credential-invalid` | A missing, expired or revoked credential |
 | 403 | `forbidden` | A wrong `Origin` or CSRF token |
 | 403 | `forbidden` | Answering a decision whose question cannot be shown safely; choosing a next step whose label or prompt cannot be shown safely |
-| 403 | `insufficient-scope` | A `read` credential sending any `POST` |
+| 403 | `insufficient-scope` | A `read` credential sending a `POST` that a bearer credential may send |
 | 403 | `source-not-allowed` | Asking or updating an outside decision whose `source` names an app its credential does not list; the message names the app and where to allow it |
-| 403 | `forbidden` | A bearer credential on a push or Settings route; a browser session on `POST /decisions` or `GET /decisions/{decisionId}` |
+| 403 | `forbidden` | A bearer credential on a push or Settings route, or answering, dismissing or snoozing a decision, or snoozing a thread; a browser session on `POST /decisions` or `GET /decisions/{decisionId}` |
 | 404 | `not-found` | An unknown thread, decision, watch, occurrence, link or credential, a next step not in the thread it is chosen in, a task not in the thread it is moved from, or a context link or watch to an unknown thread; a watch thread-link command naming no kept link of its home thread |
 | 405 | `method-not-allowed` | Another method on a known path |
 | 409 | `conflict` | A `commandId` reused with a different request; a decision that changed since `expectedRevision` or is no longer open; a `request` link with no open task, or meant for a task it would no longer bind to; snoozing a decision that is not open, or at a stale `expectedSnoozeRevision`; a 21st active push subscription, or any subscribe while `attention.vapidSubject` is unset; a watch edit or removal at a stale `revision` or on a removed watch; cancelling an occurrence no longer pending; linking a removed watch, or revoking or restoring a thread link for one; revoking for a watch a kept link the thread already revoked; choosing a next step that is no longer live; moving a task at a stale `revision`, with a run queued or running, or that is a watch occurrence's or an outside task; an outside decision's `commandId` already used by another credential; updating an outside decision that is no longer open; setting the apps of a revoked or expired credential |

@@ -201,10 +201,7 @@ test("two questions from one message are decided independently, keep their answe
   );
 
   // Two clients answer the same decision at once with different choices: one is accepted.
-  const writer = fixture.service.credentials.issue({
-    name: "phone",
-    scope: "read-write",
-  }).token;
+  const phone = await sessionClient(web);
   const answer = `${api}/decisions/${hotelDecision.id}/answer`;
   const sessionCommand = {
       commandId: randomUUID(),
@@ -218,14 +215,7 @@ test("two questions from one message are decided independently, keep their answe
     };
   const [fromSession, fromPhone] = await Promise.all([
     client.post(answer, sessionCommand),
-    fetch(`${web.origin}${answer}`, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        authorization: `Bearer ${writer}`,
-      },
-      body: JSON.stringify(phoneCommand),
-    }),
+    phone.post(answer, phoneCommand),
   ]);
   assert.deepEqual([fromSession.status, fromPhone.status].sort(), [200, 409]);
   const [winner, loser] =
@@ -552,7 +542,7 @@ test("decision writes refuse unauthenticated, cross-site, read-only and invalid 
   );
   assert.deepEqual(await code(await bearer(reader, "POST", body)), [
     403,
-    "insufficient-scope",
+    "forbidden",
   ]);
   assert.equal((await bearer(reader)).status, 200);
   for (const invalid of [

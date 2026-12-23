@@ -141,7 +141,9 @@ other developers, after a two-week own-use pilot
   responsive layout for desktop and narrow screens.
 - **Versioned API and bearer credentials.** Clients authenticate with a browser session
   or revocable `read` / `read-write` bearer credentials issued via the CLI, with
-  idempotent `commandId` receipts and revision checks.
+  idempotent `commandId` receipts and revision checks. Only a browser session can answer,
+  dismiss or snooze a question, or snooze a thread. This does not stop an agent with full
+  access to the same Mac, which can read the browser's session or cab's data directly.
 - **Guided first run.** [`cab-assistant init`](docs/init.md) detects a signed-in Claude or
   Codex, writes `config.json` with your check-in times, sets the sign-in password with a masked prompt, prints
   Tailscale phone-access steps with a QR code, and can install the background service and

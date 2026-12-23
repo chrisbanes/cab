@@ -32,6 +32,10 @@ Issue a `read-write` credential for the asker:
 cab-assistant credential issue --name "Build bot" --scope read-write
 ```
 
+No credential can answer, dismiss or snooze a question: only you can, signed in to the web app.
+This does not stop an agent with full access to the same Mac, which can read the browser's
+session or cab's data directly.
+
 To let its asks name a [source](#the-source), list each app it may name with `--app`
 (repeatable: `t3`, `github`, `web`), such as `--app t3`. A credential lists none by default, and
 one whose apps list is empty asks without a source. Settings › Connected agents shows
