@@ -232,10 +232,6 @@ p {
   font-weight: var(--weight-semibold);
 }
 
-.nav-link[aria-current] svg {
-  color: var(--accent-fill);
-}
-
 .page {
   min-width: 0;
   padding: var(--space-20);

@@ -132,6 +132,8 @@
 
 .dark {
   color-scheme: dark;
+  /* accent-color inherits as a computed colour, so a dark subtree sets its own. */
+  accent-color: var(--fg);
   --bg: #1d212c;
   --surface: #161923;
   --raised: #262b38;

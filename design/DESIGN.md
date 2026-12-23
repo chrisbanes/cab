@@ -36,18 +36,9 @@ and provider closure is never shown as success.
 
 ## Themes
 
-The app currently renders the light theme only; the dark values below are set so the
-theme choice can turn it on. When it does, the operator offers three theme choices: System (the default), Light and Dark.
-System follows `prefers-color-scheme` and tracks live OS changes. The active theme
-is the `dark` class on `<html>` (always set for dark, including under System), with
-light values on `:root`; `color-scheme` matches so native controls and scrollbars
-follow. [`web/src/main.tsx`](https://github.com/chrisbanes/cab/blob/archive/legacy-task-service/web/src/main.tsx) resolves the theme before the first render, because the
-operator CSP allows no inline script. The choice is a per-browser preference in
-`localStorage` (`cab.theme.v1`; only Light or Dark is stored). It has no server
-or cross-device state, applies only to the app, and other open tabs pick it up on
-their next load. It is offered in the sidebar account menu (a Theme group of three
-radio items) and in the phone drawer's account rows (three pressed-state buttons);
-the active choice carries a check as well as its checked or pressed state.
+The app renders the light theme, with light values on `:root` and `color-scheme: light`.
+The dark values are set on the `dark` class, which the ink navigation carries in both
+themes; the app offers no theme choice and never sets `dark` on `<html>`.
 
 ## Tokens
 
@@ -101,9 +92,8 @@ Text is at least 4.5:1 on every ground it sits on, and control borders at least 
 State text over its soft fill is at least 4.5:1 on the page ground and on every
 surface in both themes; light state text is darker than the dark theme's so amber,
 rose, mint and emerald stay legible on a light ground, and run and ok stay apart by
-hue as well as by symbol and word. On the slate dark grounds this sets dark
-`--risk` to `#FD8FA0` and dark `--idle` to `#B0B8C6`, lighter than the rose and grey
-the zinc palette used.
+hue as well as by symbol and word. On the slate dark grounds dark `--risk` is
+`#FD8FA0` and dark `--idle` is `#B0B8C6` to meet it.
 
 The cab identity is an amber taxi roof sign. The navigation (92px wide on desktop, 62px
 in the phone header) and sign-in show the full "cab" roof sign
@@ -192,29 +182,19 @@ Review layouts at desktop 1366 wide (at least 768 high), phone 390 × 844, table
 fixed application dimensions.
 
 - **Navigation:** the app's shell is an ink (`--ink`) navigation column with the roof
-  sign, the destinations in `--fg-2` (the current one in `--fg` at 600 with an amber
-  icon), Notifications and Sign out. At 720px and below it becomes the phone header
+  sign, the destinations in `--fg-2` (the current one in `--fg` at 600), Notifications and Sign out. At 720px and below it becomes the phone header
   across the top, on the same ink ground.
-- **Shell:** a 232px sidebar (cab mark, installation name, Search work field
-  with ⌘K, Inbox (the home page) with an amber count, the projects list with
-  activity meta — a paused project shows the paused symbol and the word "Paused" as that meta,
-  and project names stay on one line with an ellipsis, the full name in the link's title — a capacity meter and the account menu), a 48px top bar (`--top-bar-height`)
-  (breadcrumb, connection status — Connected, Updates delayed or Disconnected — and
-  New item with its key), then the page. Settings, Getting started, Approval and
-  delivery forms, the Theme choice and Sign out live in the account menu. Main content uses 20px padding and 12–16px gaps and is at most 1200px wide
-  (`--page-max-width`); multi-pane screens run panes edge to edge with hairline
-  dividers, and the Board's columns alone use the full width.
-- **Breakpoints:** the production shell uses the navigation drawer through 1120 CSS
-  pixels; the browser test checks 1119, 1120 and 1121px as well as 759, 760 and
-  800px. Tablet widths show the drawer behind a 44px Open navigation button in the
-  top bar. This shell breakpoint does not qualify task-row, Inbox or reading
-  layouts by itself. Phone controls accommodate touch, keyboard and safe-area space
-  without covering content: the viewport is `viewport-fit=cover`, and the shell nav, the
-  shell's sides, the page's end and the action row honour
-  `env(safe-area-inset-*)`.
+- **Shell:** the navigation column (at most 220px), then the page. Main content uses
+  20px padding and 12–16px gaps and is at most 1200px wide (`--page-max-width`). Threads
+  runs the thread list and the selected thread as panes edge to edge with a hairline
+  divider; through 676px it shows one pane at a time.
+- **Breakpoints:** at 720px and below the navigation is the phone header and the page
+  takes the full width; phone controls are 44px from 676px down. The viewport is
+  `viewport-fit=cover`, and the phone header's top, the shell's sides and the page's end
+  honour `env(safe-area-inset-*)`.
 - **Settings navigation:** global Settings uses a stable nine-link section
   navigation. Desktop content keeps the 176px local column within the existing
-  232px/48px shell. Through 759px a house Button exposes the same ordinary links
+  shell. Through 759px a house Button exposes the same ordinary links
   inline, reports expanded state, and keeps the current section visible while closed.
   At 760px local links remain visible; the global drawer threshold stays 1120px.
   Phone controls keep 44px targets. Section route, page title, current link, ancestor
@@ -377,7 +357,7 @@ fixed application dimensions.
 
 | Component | Use |
 | --- | --- |
-| Sidebar | Every desktop screen: navigation, projects, capacity and the account menu |
+| Navigation | Every screen: the roof sign, the five destinations, Notifications and Sign out |
 | Top bar | Every desktop screen: breadcrumb, connection status and New task |
 | Foundations and controls ([`web/src/ui/`](https://github.com/chrisbanes/cab/tree/archive/legacy-task-service/web/src/ui)) | Buttons, fields, selects, badges, cards, dialogs, sheets and alerts |
 | Domain components | Request row, board card, source identity chip, execution blocker, recorded response, structured answers, phone headers, navigation row, column tabs |

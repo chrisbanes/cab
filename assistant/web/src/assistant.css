@@ -870,8 +870,7 @@
 
 @media (max-width: 676px) {
   .settings .control,
-  .settings input:not([type="checkbox"], [type="radio"]),
-  .settings select {
+  .settings input:not([type="checkbox"], [type="radio"]) {
     min-height: 44px;
   }
 

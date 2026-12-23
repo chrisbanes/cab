@@ -108,7 +108,7 @@ export function ResourceStatus<T>({
         <p className="body">{message}</p>
         {state.fetchedAt && (
           <p className="metadata">
-            Last fetched {new Date(state.fetchedAt).toLocaleTimeString()}
+            Last fetched <When at={state.fetchedAt} />
           </p>
         )}
         {state.error && (
