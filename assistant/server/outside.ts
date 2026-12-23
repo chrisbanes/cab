@@ -83,8 +83,9 @@ export function outsideQuestion(
     threadId: _t,
     subject: _s,
     source: _source,
+    repositoryTaskId: _repositoryTask,
     ...content
-  } = request;
+  } = { repositoryTaskId: undefined, ...request };
   const notice = "notice" in content;
   const asked = notice
     ? {
@@ -198,6 +199,8 @@ export function insertOutsideDecision(
     credentialId: string;
     subject: string | undefined;
     source: OutsideSource | undefined;
+    /** The repository task it is about. */
+    repositoryTaskId: string | undefined;
     title: string;
     question: OutsideQuestion;
     times: OutsideTimes;
@@ -212,13 +215,14 @@ export function insertOutsideDecision(
     "INSERT INTO tasks (id, threadId, title, state, runtime, sessionId, createdAt) VALUES (?, ?, ?, 'open', NULL, NULL, ?)",
   ).run(taskId, input.threadId, input.title, now);
   db.prepare(
-    "INSERT INTO outside_tasks (taskId, credentialId, subject, source, notice, createdAt) VALUES (?, ?, ?, ?, ?, ?)",
+    "INSERT INTO outside_tasks (taskId, credentialId, subject, source, notice, repositoryTaskId, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?)",
   ).run(
     taskId,
     input.credentialId,
     input.subject ?? null,
     input.source ? JSON.stringify(input.source) : null,
     question.notice ? 1 : 0,
+    input.repositoryTaskId ?? null,
     now,
   );
   db.prepare(

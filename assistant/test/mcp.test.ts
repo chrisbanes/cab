@@ -15,7 +15,12 @@ import {
   assistantTodayResponseSchema,
 } from "../server/contracts.js";
 import type { Config } from "../server/service.js";
-import { createFixture, sessionClient, until } from "./fixtures.js";
+import {
+  createFixture,
+  fakeRepositoryTools,
+  sessionClient,
+  until,
+} from "./fixtures.js";
 
 const cli = fileURLToPath(new URL("../server/cli.js", import.meta.url));
 const api = "/api/assistant/v1";
@@ -25,6 +30,7 @@ function cleanEnv() {
   const {
     CAB_ASSISTANT_TOKEN: _t,
     CAB_ASSISTANT_URL: _u,
+    T3CODE_THREAD_ID: _thread,
     ...rest
   } = process.env;
   return rest as Record<string, string>;
@@ -42,11 +48,15 @@ async function started(t: TestContext, config?: Config) {
    * Connects an MCP client to `cab-assistant mcp` run with `token`. Every tool result and
    * everything the server writes to stderr is checked for the credential.
    */
-  const connect = async (token = issued.token, url = web.origin) => {
+  const connect = async (
+    token = issued.token,
+    url = web.origin,
+    env: Record<string, string> = {},
+  ) => {
     const transport = new StdioClientTransport({
       command: process.execPath,
       args: [cli, "mcp", "--url", url],
-      env: { ...cleanEnv(), CAB_ASSISTANT_TOKEN: token },
+      env: { ...cleanEnv(), ...env, CAB_ASSISTANT_TOKEN: token },
       stderr: "pipe",
     });
     let stderr = "";
@@ -93,11 +103,14 @@ test("mcp lists its tools", async (t) => {
   const { client } = await connect();
   const { tools } = await client.listTools();
   assert.deepEqual(tools.map((tool) => tool.name).sort(), [
+    "cab_add_task",
     "cab_ask",
     "cab_list_open",
+    "cab_list_tasks",
     "cab_next_check_in",
     "cab_notify",
     "cab_update",
+    "cab_update_task",
     "cab_wait",
     "cab_withdraw",
   ]);
@@ -124,6 +137,98 @@ test("mcp serves the cab skill as its instructions: a one-line trigger first, un
     rest.join("\n"),
     skill.slice(skill.indexOf("\n---\n", 4) + 5).trim(),
   );
+});
+
+test("the task tools keep a task from its T3 thread and give everything about it back", async (t) => {
+  const tools = await fakeRepositoryTools(t);
+  await tools.thread("worker-1", "running", Date.now());
+  const { fixture, web, issued, connect } = await started(t, {
+    agent: { runtime: "claude" },
+    sources: tools.sources,
+  });
+  const settings = { leadThread: "lead-1", slots: 2, mergeWithoutAsking: true };
+  fixture.service.repositories.add(
+    { name: "octo/alpha", ...settings },
+    () => {},
+  );
+  const lead = await connect(issued.token, web.origin, {
+    T3CODE_THREAD_ID: "lead-1",
+  });
+  const added = await lead.call("cab_add_task", {
+    repository: "octo/alpha",
+    title: "Fix the sign",
+    issue: 7,
+  });
+  const { task } = JSON.parse(added.text) as { task: { id: string } };
+  const worker = await connect(issued.token, web.origin, {
+    T3CODE_THREAD_ID: "worker-1",
+  });
+  const updated = await worker.call("cab_update_task", {
+    id: task.id,
+    stage: "working",
+    note: "Reading the code",
+  });
+  assert.equal(updated.isError, false, updated.text);
+  const asked = await worker.call("cab_ask", {
+    question: "Use the new font?",
+    task: task.id,
+  });
+  assert.equal(asked.isError, false, asked.text);
+
+  const listed = await lead.call("cab_list_tasks", {
+    repository: "octo/alpha",
+  });
+  const read = JSON.parse(listed.text);
+  assert.equal(read.yourThread, "lead-1");
+  assert.equal(read.repository.leadThread, settings.leadThread);
+  assert.equal(read.repository.slots, settings.slots);
+  assert.equal(read.repository.mergeWithoutAsking, settings.mergeWithoutAsking);
+  assert.equal(read.repository.lead.status, "active");
+  const [shown] = read.repository.tasks;
+  assert.equal(shown.issue, 7);
+  assert.equal(shown.stage, "working");
+  assert.equal(shown.thread, "worker-1");
+  assert.equal(shown.threadFact.state, "running");
+  assert.deepEqual(
+    shown.history.map((e: { thread: string }) => e.thread),
+    ["lead-1", "worker-1"],
+  );
+  assert.deepEqual(
+    read.questions.map((q: AssistantDecision) => [q.question, q.status]),
+    [["Use the new font?", "open"]],
+  );
+
+  // Without T3 Code's variable the agent names its thread; where it is set, it wins.
+  const elsewhere = await connect();
+  const yourThread = async (from: typeof lead, said?: string) =>
+    JSON.parse(
+      (
+        await from.call("cab_list_tasks", {
+          repository: "octo/alpha",
+          ...(said ? { yourThread: said } : {}),
+        })
+      ).text,
+    ).yourThread;
+  assert.equal(await yourThread(elsewhere), null);
+  assert.equal(await yourThread(elsewhere, "worker-2"), "worker-2");
+  assert.equal(await yourThread(worker, "lead-1"), "worker-1");
+  const own = await elsewhere.call("cab_add_task", {
+    repository: "octo/alpha",
+    title: "Paint the door",
+    stage: "working",
+    yourThread: "worker-2",
+  });
+  assert.equal(JSON.parse(own.text).task.thread, "worker-2");
+  const noted = await elsewhere.call("cab_update_task", {
+    id: task.id,
+    note: "Reviewed",
+    yourThread: "worker-2",
+  });
+  assert.equal(JSON.parse(noted.text).task.history.at(-1).thread, "worker-2");
+
+  const absent = await lead.call("cab_list_tasks", { repository: "octo/no" });
+  assert.equal(absent.isError, true);
+  assert.match(absent.text, /not in cab\. The operator adds it in Settings/);
 });
 
 test("cab_ask asks at once and cab_wait returns the operator's answer", async (t) => {

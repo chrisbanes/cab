@@ -1,0 +1,183 @@
+import type {
+  AssistantRepositoryTask,
+  AssistantRepositoryTasks,
+  RepositoryTaskStage,
+} from "../../server/contracts.js";
+import { shortDate } from "./date-presentation.js";
+
+export const stageLabels: Record<RepositoryTaskStage, string> = {
+  queued: "Up next",
+  planning: "Planning",
+  working: "Working",
+  reviewing: "Reviewing",
+  merging: "Merging",
+  stopped: "Stopped",
+  held: "Held",
+  done: "Done",
+  cancelled: "Cancelled",
+};
+
+/** The stages a task passes through, in order, as its page shows its progress. */
+export const progressStages = [
+  "queued",
+  "planning",
+  "working",
+  "reviewing",
+  "merging",
+  "done",
+] as const satisfies readonly RepositoryTaskStage[];
+
+/** What cab read about a task's pull request, never what an agent said; null without one. */
+export function pullRequestNote(
+  task: Pick<AssistantRepositoryTask, "pr" | "prFact">,
+): string | null {
+  if (task.pr === null || !task.prFact) return null;
+  const pr = `PR #${task.pr}`;
+  switch (task.prFact.state) {
+    case "merged":
+      return `${pr} merged`;
+    case "open":
+      return `${pr} not merged`;
+    case "closed":
+      return `${pr} closed without merging`;
+    case "checking":
+      return `${pr}: checking GitHub…`;
+    case "unavailable":
+      return `${pr}: couldn't check GitHub`;
+  }
+}
+
+/** What cab read about a task's T3 thread; null without one, or once the task is finished. */
+export function threadNote(
+  task: Pick<AssistantRepositoryTask, "threadFact">,
+  now: number,
+  locales?: Intl.LocalesArgument,
+): string | null {
+  const fact = task.threadFact;
+  if (!fact) return null;
+  if (fact.state === "running") return "Agent running";
+  if (fact.state === "checking") return "Checking T3 Code…";
+  if (fact.state === "unavailable" || fact.lastActiveAt === null)
+    return "Couldn't check T3 Code";
+  return `Agent not running, last active ${shortDate(fact.lastActiveAt, now, locales)}`;
+}
+
+/** How many unfinished tasks a queued or held one waits for; null for none. */
+export function waitingNote(
+  task: Pick<AssistantRepositoryTask, "waitsFor">,
+): string | null {
+  const left = task.waitsFor.filter(
+    ({ stage }) => stage !== "done" && stage !== "cancelled",
+  ).length;
+  return left ? `Waits for ${left === 1 ? "1 task" : `${left} tasks`}` : null;
+}
+
+/** The quiet line under a task's title in the list. */
+export function taskExcerpt(task: AssistantRepositoryTask): string {
+  return [
+    task.stage === "queued" || task.stage === "held" ? waitingNote(task) : null,
+    pullRequestNote(task),
+    task.note,
+  ]
+    .filter((part) => part !== null)
+    .join(" · ");
+}
+
+/**
+ * What Today says about a repository whose lead may need a look: it has gone quiet, or cab
+ * couldn't check. Null while it is active, being checked, or has nothing under way.
+ */
+export function leadNote(
+  repository: Pick<AssistantRepositoryTasks, "name" | "lead">,
+  now: number,
+  locales?: Intl.LocalesArgument,
+): { quiet: boolean; words: string } | null {
+  const { status, lastActiveAt } = repository.lead;
+  if (status === "unavailable")
+    return {
+      quiet: false,
+      words: `Couldn't check whether the lead of ${repository.name} is active.`,
+    };
+  if (status !== "quiet") return null;
+  return {
+    quiet: true,
+    words: `The lead of ${repository.name} has gone quiet with tasks under way.${
+      lastActiveAt === null
+        ? ""
+        : ` Last heard from ${shortDate(lastActiveAt, now, locales)}.`
+    }`,
+  };
+}
+
+/** One entry of a task's history: what changed, in words. */
+export function changesNote(
+  changes: AssistantRepositoryTask["history"][number]["changes"],
+): string {
+  const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+  return [
+    changes.title !== undefined && `Title: ${changes.title}`,
+    changes.stage && `Moved to ${stageLabels[changes.stage]}`,
+    changes.issue !== undefined &&
+      (changes.issue === null ? "Issue removed" : `Issue #${changes.issue}`),
+    changes.pr !== undefined &&
+      (changes.pr === null ? "PR removed" : `PR #${changes.pr}`),
+    changes.waitsFor &&
+      (changes.waitsFor.length
+        ? `Waits for ${count(changes.waitsFor.length, "task")}`
+        : "Waits for nothing"),
+    changes.files &&
+      (changes.files.length
+        ? `Expects to change ${count(changes.files.length, "file")}`
+        : "Expects to change no files"),
+    changes.thread !== undefined &&
+      (changes.thread === null ? "Thread removed" : "Thread set"),
+    changes.note !== undefined &&
+      (changes.note === null ? "Note removed" : changes.note),
+  ]
+    .filter((part) => typeof part === "string")
+    .join(" · ");
+}
+
+export const repositoryUrl = (
+  name: string,
+  kind: "issues" | "pull",
+  number: number,
+) => `https://github.com/${name}/${kind}/${number}`;
+
+/** A T3 thread's id from what the operator pasted: the id itself, or a T3 Code link to the thread. */
+export function threadIdFrom(pasted: string): string {
+  const text = pasted.trim();
+  const path =
+    /^t3-thread:\/\/v2\/[^/]+\/([^/?#]+)/.exec(text)?.[1] ??
+    /^https:\/\/[^/]+\/(?:threads\/)?[^/]+\/([^/?#]+)/.exec(text)?.[1];
+  if (path === undefined) return text;
+  // A web link escapes the id once; an app link carries it as it is.
+  if (text.startsWith("t3-thread:")) return path;
+  try {
+    return decodeURIComponent(path);
+  } catch {
+    return path;
+  }
+}
+
+/** Why adding, saving or removing a repository was refused. */
+export function repositoryRefusal(
+  action: "add" | "save" | "remove",
+  code: string,
+  fields: readonly string[] = [],
+): string {
+  if (code === "conflict") return "That repository is already in cab.";
+  if (code === "invalid-input")
+    return fields.includes("name")
+      ? "Name the repository as owner/repo."
+      : fields.includes("leadThread")
+        ? "Give the lead's T3 thread: its id, or a link copied from T3 Code."
+        : fields.includes("slots")
+          ? "Slots are a number from 1 to 20."
+          : "Review the fields and try again.";
+  if (code === "not-found")
+    return "That repository is no longer in cab. Add it again.";
+  if (code === "command-outcome-unknown")
+    return "We couldn't confirm this was saved. Check the list before trying again.";
+  return `Couldn't ${action} the repository. Try again.`;
+}

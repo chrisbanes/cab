@@ -47,6 +47,7 @@ import {
   assistantThreadStartSchema,
   assistantTodayResponseSchema,
   type AssistantOutsideDecisionCreateInput,
+  type AssistantRepositoryTasks,
   type OutsideSource,
   outsideSourceSchema,
 } from "./contracts.js";
@@ -180,6 +181,9 @@ interface QuestionRow {
   outsideName: string | null;
   /** The source an outside asker named, as stored JSON; null when none. */
   outsideSource: string | null;
+  /** The repository task it is about, with its repository; null without one, or once that is removed. */
+  repositoryTaskId: string | null;
+  repositoryName: string | null;
   /** 1 when its outside task holds a Notice, which asks nothing; null for one cab asked. */
   notice: 0 | 1 | null;
   /** The reply its settlement owes its outside asker; null when none is owed. */
@@ -196,10 +200,12 @@ const sentLimit = 20;
 const questionSelect = `SELECT q.id, t.threadId, q.taskId, t.state AS taskState, q.kind, q.prompt,
     q.form, q.request, q.withheld, q.status, q.answers, q.revision, q.createdAt, q.updatedAt, q.answeredAt,
     q.dismissedAt, q.cancelledAt, q.snoozedUntil, q.snoozeRevision, th.snoozedUntil AS threadSnoozedUntil,
-    q.deadline, q.preparationMs, q.expiresAt, ts.stoppedAt, q.withdrawReason, q.evidence, q.stopped, q.holdsUp, ot.credentialId AS outsideCredentialId, cr.name AS outsideName, ot.source AS outsideSource, ot.notice,
+    q.deadline, q.preparationMs, q.expiresAt, ts.stoppedAt, q.withdrawReason, q.evidence, q.stopped, q.holdsUp, ot.credentialId AS outsideCredentialId, cr.name AS outsideName, ot.source AS outsideSource, ot.notice, ot.repositoryTaskId, rr.name AS repositoryName,
     rp.outcome AS replyOutcome, rp.status AS replyStatus, rp.failure AS replyFailure, rp.deliveredAt AS replyDeliveredAt
   FROM questions q JOIN tasks t ON t.id = q.taskId JOIN threads th ON th.id = t.threadId
   LEFT JOIN outside_tasks ot ON ot.taskId = q.taskId LEFT JOIN credentials cr ON cr.id = ot.credentialId
+  LEFT JOIN repository_tasks rt ON rt.id = ot.repositoryTaskId
+  LEFT JOIN repositories rr ON rr.id = rt.repositoryId AND rr.removedAt IS NULL
   LEFT JOIN replies rp ON rp.decisionId = q.id LEFT JOIN task_stops ts ON ts.taskId = q.taskId`;
 
 /** The clock and check interval decisions are read against. */
@@ -225,6 +231,10 @@ export interface AssistantOptions {
   dismissed?: (taskId: string) => void;
   /** Each home thread with an active watch in a persistent gap: which watch, and since when. */
   watchGaps?: () => ReadonlyMap<string, WatchGap>;
+  /** The repositories the operator added, with their tasks. */
+  repositories?: (
+    access: AssistantAccess,
+  ) => Promise<AssistantRepositoryTasks[]>;
 }
 
 /** A watch's persistent gap, as its home thread's Inbox row carries it. */
@@ -246,6 +256,8 @@ interface Shown {
   withdrawReason: string | null;
   /** The source its outside asker named, when it can be shown safely. */
   outsideSource?: AssistantDecision["source"];
+  /** The repository task it is about, when its repository's name can be shown safely. */
+  repositoryTask?: AssistantDecision["repositoryTask"];
   /** The reply its outside asker is owed, when one is. */
   reply?: AssistantDecision["reply"];
 }
@@ -1551,8 +1563,10 @@ export class Assistant {
         ),
       ),
     );
+    const repositories = await this.options.repositories?.(access);
     return validated(assistantTodayResponseSchema, {
       apiVersion: assistantApiVersion,
+      ...(repositories?.length ? { repositories } : {}),
       decisions,
       snoozed,
       undelivered,
@@ -1930,6 +1944,22 @@ export class Assistant {
         const now = this.now(),
           times = outsideTimes(request, now);
         if (!times) throw expiryRefused(question.notice);
+        const repositoryTaskId =
+          "repositoryTaskId" in request ? request.repositoryTaskId : undefined;
+        if (
+          repositoryTaskId !== undefined &&
+          !this.db
+            .prepare(
+              `SELECT 1 FROM repository_tasks t JOIN repositories r ON r.id = t.repositoryId
+                WHERE t.id = ? AND r.removedAt IS NULL`,
+            )
+            .get(repositoryTaskId)
+        )
+          throw new ApiError(
+            400,
+            "invalid-input",
+            "cab has no such repository task. List the repository's tasks for its id.",
+          );
         let threadId = outsideThread(this.db, credentialId, request);
         if (threadId === undefined) {
           threadId = randomUUID();
@@ -1946,6 +1976,7 @@ export class Assistant {
             credentialId,
             subject: request.subject,
             source: request.source,
+            repositoryTaskId,
             title: taskTitle(question.headline),
             question,
             times,
@@ -2020,20 +2051,40 @@ export class Assistant {
     }
     const decisions: AssistantDecision[] = [];
     for (const row of matched.slice(0, query.limit))
-      decisions.push(
-        decision(
-          row,
-          this.shownQuestion(row, await access.exclusions(row.taskId)),
-          this.status(row, clock.now),
-          clock,
-          await this.lineage(row.taskId, access, clock),
-        ),
-      );
+      decisions.push(await this.shownRow(row, access, clock));
     return validated(assistantDecisionListResponseSchema, {
       apiVersion: assistantApiVersion,
       decisions,
       hasMore: matched.length > query.limit,
     });
+  }
+
+  /** One outside decision's row as reads show it. */
+  private async shownRow(
+    row: QuestionRow,
+    access: AssistantAccess,
+    clock: Clock,
+  ) {
+    return decision(
+      row,
+      this.shownQuestion(row, await access.exclusions(row.taskId)),
+      this.status(row, clock.now),
+      clock,
+      await this.lineage(row.taskId, access, clock),
+    );
+  }
+
+  /** The open, answered and dismissed questions about a repository's tasks, oldest first. */
+  async repositoryQuestions(
+    repositoryId: string,
+    access: AssistantAccess,
+  ): Promise<AssistantDecision[]> {
+    const clock = this.clock();
+    const rows = this.questionRows("rr.id = ?", repositoryId);
+    const shown = await Promise.all(
+      rows.map((row) => this.shownRow(row, access, clock)),
+    );
+    return shown.filter((d) => d.status !== "withdrawn");
   }
 
   /**
@@ -2472,6 +2523,16 @@ export class Assistant {
           holdsUp,
           withdrawReason,
           ...(source ? { outsideSource: source } : {}),
+          ...(row.repositoryTaskId !== null &&
+          row.repositoryName !== null &&
+          intact([row.repositoryName], excluded)
+            ? {
+                repositoryTask: {
+                  id: row.repositoryTaskId,
+                  repository: row.repositoryName,
+                },
+              }
+            : {}),
           ...(reply ? { reply } : {}),
         }
       : withheld;
@@ -2616,6 +2677,7 @@ function decision(
           },
         }
       : {}),
+    ...(shown.repositoryTask ? { repositoryTask: shown.repositoryTask } : {}),
     ...(shown.outsideSource ? { source: shown.outsideSource } : {}),
     ...(shown.reply ? { reply: shown.reply } : {}),
   };

@@ -111,6 +111,15 @@ const STANDING_INSTRUCTIONS = `${assistantApiPrefix}/standing-instructions`;
 const STANDING_INSTRUCTION_WITHDRAW = new RegExp(
   `^${assistantApiPrefix}/standing-instructions/([^/]+)/withdraw$`,
 );
+/** Repositories: any reader may list them; only the operator's browser adds, changes or removes one. */
+const REPOSITORIES = `${assistantApiPrefix}/repositories`;
+const REPOSITORY = new RegExp(`^${REPOSITORIES}/([^/]+)$`);
+const REPOSITORY_REMOVE = new RegExp(`^${REPOSITORIES}/([^/]+)/remove$`);
+/** A repository's tasks: any reader may list them; agents add and update them. */
+const REPOSITORY_TASKS = `${assistantApiPrefix}/repository-tasks`;
+const REPOSITORY_TASK_UPDATE = new RegExp(
+  `^${REPOSITORY_TASKS}/([^/]+)/update$`,
+);
 /** Push routes serve a signed-in browser only. */
 const PUSH_KEY = `${assistantApiPrefix}/push/key`;
 const PUSH_SUBSCRIPTIONS = `${assistantApiPrefix}/push/subscriptions`;
@@ -587,6 +596,18 @@ export class AssistantHttp {
       REPLY_ACKNOWLEDGE.test(path)
     )
       return { method: "POST", kind: "command", path, sessionOnly: true };
+    if (path === REPOSITORIES)
+      return method === "POST"
+        ? { method: "POST", kind: "command", path, sessionOnly: true }
+        : { method: "GET", kind: "read", path };
+    if (REPOSITORY.test(path) || REPOSITORY_REMOVE.test(path))
+      return { method: "POST", kind: "command", path, sessionOnly: true };
+    if (path === REPOSITORY_TASKS)
+      return method === "POST"
+        ? { method: "POST", kind: "command", path, bearerOnly: true }
+        : { method: "GET", kind: "read", path };
+    if (REPOSITORY_TASK_UPDATE.test(path))
+      return { method: "POST", kind: "command", path, bearerOnly: true };
     if (path === LOOKS)
       return method === "POST"
         ? { method: "POST", kind: "command", path, sessionOnly: true }
@@ -645,7 +666,7 @@ export class AssistantHttp {
 
   /**
    * A GET read: one thread, the Inbox (or with `view=archived` or `view=snoozed`, those threads),
-   * Today, a search (`q` only), the watches or one watch, the push key, the daily looks, or
+   * Today, a search (`q` only), the repositories, the tasks of one (`repository` only), the watches or one watch, the push key, the daily looks, or
    * `credentialId`'s outside decisions (its list's filters) or one of them. No other query is
    * accepted.
    */
@@ -675,6 +696,16 @@ export class AssistantHttp {
         service.access(),
       );
     }
+    if (path === REPOSITORY_TASKS) {
+      const name = query.get("repository");
+      if ([...query].length !== 1 || !name)
+        throw new ApiError(400, "invalid-input");
+      return service.repositories.read(
+        name,
+        service.access(),
+        credentialId !== undefined,
+      );
+    }
     const view = query.get("view");
     const listed =
       path.endsWith("/inbox") &&
@@ -683,6 +714,7 @@ export class AssistantHttp {
         ? view
         : undefined;
     if ([...query].length && !listed) throw new ApiError(400, "invalid-input");
+    if (path === REPOSITORIES) return service.repositories.list();
     if (path === LOOKS) return readLooks(service.db, service.assistant.now);
     if (path === CHECK_INS) return service.checkInSettings();
     if (path === CREDENTIALS)
@@ -744,6 +776,7 @@ export class AssistantHttp {
    * watch or cancels its occurrence; or makes a push endpoint active,
    * revokes it or reports whether it is active; or lists the active ones or revokes one by id; or records a look; or acknowledges a failed reply;
    * or connects or disconnects a coding agent on this host;
+   * or adds, changes or removes a repository, or adds or updates one of its tasks;
    * or asks, updates or withdraws an outside decision for `credentialId`. `authorized` runs inside its write transaction. Returns the
    * status and body.
    */
@@ -846,6 +879,46 @@ export class AssistantHttp {
         status: 200,
         body: await assistant.updateFromOutside(
           segment(outsideUpdate[1]),
+          bearerId(credentialId),
+          body,
+          access,
+          authorized,
+        ),
+      };
+    const repositories = service.repositories;
+    if (path === REPOSITORIES)
+      return { status: 200, body: repositories.add(body, authorized) };
+    const repository = REPOSITORY.exec(path);
+    if (repository)
+      return {
+        status: 200,
+        body: repositories.update(segment(repository[1]), body, authorized),
+      };
+    const repositoryRemove = REPOSITORY_REMOVE.exec(path);
+    if (repositoryRemove)
+      return {
+        status: 200,
+        body: repositories.remove(
+          segment(repositoryRemove[1]),
+          body,
+          authorized,
+        ),
+      };
+    if (path === REPOSITORY_TASKS) {
+      const added = await repositories.addTask(
+        bearerId(credentialId),
+        body,
+        access,
+        authorized,
+      );
+      return { status: added.created ? 201 : 200, body: added.response };
+    }
+    const taskUpdate = REPOSITORY_TASK_UPDATE.exec(path);
+    if (taskUpdate)
+      return {
+        status: 200,
+        body: await repositories.updateTask(
+          segment(taskUpdate[1]),
           bearerId(credentialId),
           body,
           access,

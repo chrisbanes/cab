@@ -1,0 +1,561 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { test, type TestContext } from "node:test";
+import {
+  assistantDecisionResponseSchema,
+  type AssistantRepositoryTask,
+  assistantRepositoryListResponseSchema,
+  assistantRepositoryResponseSchema,
+  assistantRepositoryTaskResponseSchema,
+  assistantRepositoryTasksResponseSchema,
+  assistantTodayResponseSchema,
+} from "../server/contracts.js";
+import { migrations, openDatabase, schemaVersion } from "../server/db.js";
+import {
+  createFixture,
+  fakeRepositoryTools,
+  recordingPush,
+  sessionClient,
+} from "./fixtures.js";
+
+const api = "/api/assistant/v1";
+const minute = 60_000;
+const lead = "lead-thread";
+
+/** A cab on fake `gh` and `t3` commands and a test clock, with an operator and an agent's credential. */
+async function started(t: TestContext) {
+  let now = Date.now();
+  const tools = await fakeRepositoryTools(t);
+  const f = await createFixture(
+    t,
+    { agent: { runtime: "claude" }, sources: tools.sources },
+    () => now,
+  );
+  const web = await f.startWeb();
+  const operator = await sessionClient(web);
+  const { token } = f.service.credentials.issue({
+    name: "Lead bot",
+    scope: "read-write",
+  });
+  const headers = { authorization: `Bearer ${token}` };
+  const agent = {
+    get: (path: string) => fetch(`${web.origin}${path}`, { headers }),
+    post: (path: string, body: unknown) =>
+      fetch(`${web.origin}${path}`, {
+        method: "POST",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+  };
+  const s = {
+    f,
+    tools,
+    operator,
+    agent,
+    get now() {
+      return now;
+    },
+    advance: (ms: number) => (now += ms),
+    async repository(name = "octo/alpha", settings: object = {}) {
+      const response = await operator.post(`${api}/repositories`, {
+        name,
+        leadThread: lead,
+        ...settings,
+      });
+      assert.equal(response.status, 200);
+      return assistantRepositoryResponseSchema.parse(await response.json())
+        .repository;
+    },
+    async add(body: object, status = 201) {
+      const response = await agent.post(`${api}/repository-tasks`, {
+        commandId: randomUUID(),
+        repository: "octo/alpha",
+        title: "Fix the sign",
+        ...body,
+      });
+      assert.equal(response.status, status);
+      return assistantRepositoryTaskResponseSchema.parse(await response.json())
+        .task;
+    },
+    async update(id: string, body: object) {
+      const response = await agent.post(
+        `${api}/repository-tasks/${id}/update`,
+        body,
+      );
+      assert.equal(response.status, 200);
+      return assistantRepositoryTaskResponseSchema.parse(await response.json())
+        .task;
+    },
+    /** What an agent reads back, once cab has read GitHub and T3. */
+    async list(name = "octo/alpha") {
+      const response = await agent.get(
+        `${api}/repository-tasks?repository=${encodeURIComponent(name)}`,
+      );
+      assert.equal(response.status, 200);
+      return assistantRepositoryTasksResponseSchema.parse(
+        await response.json(),
+      );
+    },
+    today: async () =>
+      assistantTodayResponseSchema.parse(
+        await (await operator.get(`${api}/today`)).json(),
+      ),
+  };
+  return s;
+}
+
+test("only the operator's browser adds, changes or removes a repository; an agent may read them", async (t) => {
+  const { agent, operator, repository } = await started(t);
+  const settings = { leadThread: "mine", slots: 9, mergeWithoutAsking: true };
+  const added = await repository();
+  assert.equal(added.slots, 3);
+  assert.equal(added.mergeWithoutAsking, false);
+  for (const [path, body] of [
+    ["", { name: "octo/beta", ...settings }],
+    [`/${added.id}`, settings],
+    [`/${added.id}/remove`, {}],
+  ] as const)
+    assert.equal(
+      (await agent.post(`${api}/repositories${path}`, body)).status,
+      403,
+      path,
+    );
+  const read = assistantRepositoryListResponseSchema.parse(
+    await (await agent.get(`${api}/repositories`)).json(),
+  );
+  assert.deepEqual(read.repositories, [added]);
+  const changed = await operator.post(
+    `${api}/repositories/${added.id}`,
+    settings,
+  );
+  assert.equal(changed.status, 200);
+  const { repository: after } = assistantRepositoryResponseSchema.parse(
+    await changed.json(),
+  );
+  assert.equal(after.leadThread, "mine");
+  assert.equal(after.slots, 9);
+  assert.equal(after.mergeWithoutAsking, true);
+});
+
+test("a repository is added once by name, whatever its case, and only as owner/repo", async (t) => {
+  const { operator, repository } = await started(t);
+  await repository();
+  for (const [name, status] of [
+    ["OCTO/Alpha", 409],
+    ["alpha", 400],
+    ["octo/..", 400],
+  ] as const)
+    assert.equal(
+      (await operator.post(`${api}/repositories`, { name, leadThread: lead }))
+        .status,
+      status,
+      name,
+    );
+});
+
+test("removing a repository hides its tasks, and adding it again brings them back", async (t) => {
+  const { add, agent, list, operator, repository, today, update } =
+    await started(t);
+  const { id } = await repository();
+  const task = await add({});
+  for (const [body, status] of [
+    [[], 400],
+    [5, 400],
+    [{}, 200],
+  ] as const)
+    assert.equal(
+      (await operator.post(`${api}/repositories/${id}/remove`, body)).status,
+      status,
+    );
+  assert.equal((await today()).repositories, undefined);
+  for (const response of [
+    await agent.get(`${api}/repository-tasks?repository=octo%2Falpha`),
+    await agent.post(`${api}/repository-tasks/${task.id}/update`, {
+      stage: "working",
+    }),
+    await agent.post(`${api}/repository-tasks`, {
+      commandId: randomUUID(),
+      repository: "octo/alpha",
+      title: "Another",
+    }),
+  ])
+    assert.equal(response.status, 404);
+  assert.equal(
+    (await repository("octo/alpha", { leadThread: "new-lead" })).id,
+    id,
+  );
+  const restored = (await list()).repository;
+  assert.equal(restored.leadThread, "new-lead");
+  assert.deepEqual(
+    restored.tasks.map((x) => x.id),
+    [task.id],
+  );
+  await update(task.id, { stage: "working" });
+});
+
+test("a task keeps every change an agent makes, the last one winning, and a repeat records nothing", async (t) => {
+  const { add, advance, list, operator, repository, update } = await started(t);
+  await repository();
+  const first = await add({ title: "Before", stage: "working" });
+  const commandId = randomUUID();
+  const body = {
+    commandId,
+    issue: 7,
+    files: ["src/sign.ts"],
+    waitsFor: [first.id],
+  };
+  const task = await add(body);
+  assert.equal(task.stage, "queued");
+  assert.deepEqual(task.waitsFor, [
+    { id: first.id, title: "Before", stage: "working" },
+  ]);
+  assert.equal((await add(body, 200)).id, task.id);
+  advance(minute);
+  await update(task.id, {
+    stage: "working",
+    note: "Half way",
+    caller: "worker-1",
+  });
+  await update(task.id, {
+    stage: "working",
+    note: "Half way",
+    caller: "worker-1",
+  });
+  const latest = await update(task.id, { note: null, stage: "cancelled" });
+  assert.equal(latest.note, null);
+  assert.ok(latest.finishedAt !== null);
+  // Reopened, it is no longer finished.
+  assert.equal((await update(task.id, { stage: "stopped" })).finishedAt, null);
+  const { repository: read } = await list();
+  assert.deepEqual(
+    read.tasks[1]!.history.map(({ by, thread, changes }) => ({
+      by,
+      thread,
+      changes,
+    })),
+    [
+      {
+        by: "Lead bot",
+        thread: null,
+        changes: {
+          title: "Fix the sign",
+          stage: "queued",
+          issue: 7,
+          waitsFor: [first.id],
+          files: ["src/sign.ts"],
+        },
+      },
+      {
+        by: "Lead bot",
+        thread: "worker-1",
+        changes: { stage: "working", note: "Half way", thread: "worker-1" },
+      },
+      {
+        by: "Lead bot",
+        thread: null,
+        changes: { stage: "cancelled", note: null },
+      },
+      { by: "Lead bot", thread: null, changes: { stage: "stopped" } },
+    ],
+  );
+  // The record is the agents': the operator's browser reads it.
+  assert.equal(
+    (
+      await operator.post(`${api}/repository-tasks/${task.id}/update`, {
+        stage: "done",
+      })
+    ).status,
+    403,
+  );
+});
+
+test("a task refuses a secret, and a wait for itself or for another repository's task", async (t) => {
+  const { add, agent, f, repository } = await started(t);
+  await repository();
+  await repository("octo/beta");
+  const task = await add({});
+  const other = await add({ repository: "octo/beta" });
+  const secret = "correct-horse-battery-staple";
+  await f.secret(secret);
+  for (const body of [
+    { note: `The key is ${secret}` },
+    { waitsFor: [task.id] },
+    { waitsFor: [other.id] },
+  ])
+    assert.equal(
+      (await agent.post(`${api}/repository-tasks/${task.id}/update`, body))
+        .status,
+      400,
+    );
+});
+
+test("a thread id or repository name that later becomes a secret is left out of links and questions", async (t) => {
+  const { add, agent, f, list, repository, today } = await started(t);
+  await repository("octo/hush-hush-alpha", { leadThread: "hush-hush-lead" });
+  const task = await add({
+    repository: "octo/hush-hush-alpha",
+    stage: "working",
+    thread: "hush-hush-worker",
+  });
+  assert.ok(task.threadLinks);
+  const asked = await agent.post(`${api}/decisions`, {
+    commandId: randomUUID(),
+    question: "Merge it?",
+    repositoryTaskId: task.id,
+  });
+  assert.equal(asked.status, 201);
+  await f.secret("hush-hush-worker", "hush-hush-lead", "hush-hush-alpha");
+  const read = (await list("octo/hush-hush-alpha")).repository;
+  assert.equal(read.lead.links, null);
+  assert.equal(read.tasks[0]!.threadLinks, null);
+  assert.ok(!JSON.stringify(read.tasks).includes("hush-hush-worker"));
+  const [question] = (await today()).decisions;
+  assert.equal(question!.question, "Merge it?");
+  assert.equal(question!.repositoryTask, undefined);
+});
+
+test("the lead's own updates never make it a task's thread; the agent working the task's do", async (t) => {
+  const { add, repository, update } = await started(t);
+  await repository();
+  const task = await add({ stage: "working", caller: lead });
+  assert.equal(task.thread, null);
+  assert.equal((await update(task.id, { caller: "worker" })).thread, "worker");
+  assert.equal(
+    (await update(task.id, { note: "Mine too", caller: "reviewer" })).thread,
+    "worker",
+  );
+});
+
+test("a question can name its task: an agent reads it and the answer back with the repository's tasks", async (t) => {
+  const { add, agent, list, operator, repository, today } = await started(t);
+  await repository();
+  const task = await add({});
+  const ask = (body: object) =>
+    agent.post(`${api}/decisions`, {
+      commandId: randomUUID(),
+      question: "Merge the sign fix?",
+      ...body,
+    });
+  const asked = await ask({ repositoryTaskId: task.id });
+  assert.equal(asked.status, 201);
+  const { decision } = assistantDecisionResponseSchema.parse(
+    await asked.json(),
+  );
+  assert.deepEqual((await today()).decisions[0]!.repositoryTask, {
+    id: task.id,
+    repository: "octo/alpha",
+  });
+  await operator.post(`${api}/decisions/${decision.id}/answer`, {
+    commandId: randomUUID(),
+    expectedRevision: decision.revision,
+    answers: { answer: { optionIds: [], text: "Yes, merge it" } },
+  });
+  assert.deepEqual(
+    (await list()).questions.map((q) => [q.id, q.status, q.answers]),
+    [
+      [
+        decision.id,
+        "answered",
+        { answer: { optionIds: [], text: "Yes, merge it" } },
+      ],
+    ],
+  );
+  assert.equal((await ask({ repositoryTaskId: randomUUID() })).status, 400);
+});
+
+for (const withRepositories of [false, true])
+  test(`a question about no task arrives, alerts and gives its answer back ${withRepositories ? "beside" : "without"} repositories`, async (t) => {
+    const push = recordingPush();
+    const tools = await fakeRepositoryTools(t);
+    const f = await createFixture(
+      t,
+      {
+        agent: { runtime: "claude" },
+        attention: { vapidSubject: "mailto:operator@example.com" },
+        sources: tools.sources,
+      },
+      undefined,
+      push.transport,
+    );
+    const operator = await sessionClient(await f.startWeb());
+    assert.equal(
+      (await operator.post(`${api}/push/subscriptions`, push.subscription()))
+        .ok,
+      true,
+    );
+    if (withRepositories)
+      await operator.post(`${api}/repositories`, {
+        name: "octo/alpha",
+        leadThread: lead,
+      });
+    const { credential } = f.service.credentials.issue({
+      name: "OpenBot",
+      scope: "read-write",
+    });
+    const { decision } = (
+      await f.service.assistant.askFromOutside(
+        credential.id,
+        {
+          commandId: randomUUID(),
+          question: "Which captain?",
+          deadline: new Date(Date.now() + 5 * minute).toISOString(),
+        },
+        f.service.access(),
+        () => {},
+      )
+    ).response;
+    await f.service.attention.evaluate();
+    assert.equal(push.sent.length, 1);
+    const today = assistantTodayResponseSchema.parse(
+      await (await operator.get(`${api}/today`)).json(),
+    );
+    assert.deepEqual(
+      today.decisions.map((d) => [d.id, d.repositoryTask]),
+      [[decision.id, undefined]],
+    );
+    assert.equal(today.repositories?.length, withRepositories ? 1 : undefined);
+    await operator.post(`${api}/decisions/${decision.id}/answer`, {
+      commandId: randomUUID(),
+      expectedRevision: decision.revision,
+      answers: { answer: { optionIds: [], text: "Saka" } },
+    });
+    const read = await f.service.assistant.outsideDecision(
+      decision.id,
+      credential.id,
+      f.service.access(),
+    );
+    assert.deepEqual(read.decision.answers, {
+      answer: { optionIds: [], text: "Saka" },
+    });
+  });
+
+const factOf = (task: AssistantRepositoryTask | undefined) =>
+  task?.prFact?.state;
+
+test("a pull request is merged only when GitHub says so, and cab says when it couldn't check", async (t) => {
+  const { add, advance, list, repository, tools, update } = await started(t);
+  await repository();
+  await tools.pullRequest("alpha", 12, "OPEN");
+  const task = await add({ stage: "merging", pr: 12 });
+  await update(task.id, { stage: "done", note: "Merged" });
+  assert.equal(factOf((await list()).repository.tasks[0]), "open");
+  await tools.lose("pr-alpha-12");
+  advance(minute);
+  assert.equal(factOf((await list()).repository.tasks[0]), "unavailable");
+  await tools.pullRequest("alpha", 12, "MERGED");
+  advance(minute);
+  const [merged] = (await list()).repository.tasks;
+  assert.deepEqual(merged!.prFact, {
+    state: "merged",
+    mergedAt: Date.parse("2026-12-01T10:00:00Z"),
+  });
+});
+
+test("a lead reads quiet once it and its tasks' threads have been still for an hour, and never while cab can't tell", async (t) => {
+  const s = await started(t);
+  const { add, advance, list, repository, tools, update } = s;
+  await repository();
+  const status = async () => (await list()).repository.lead.status;
+  const heard = s.now;
+  await tools.thread(lead, "completed", heard);
+  await tools.thread("worker", "completed", heard);
+  // With nothing under way, a still lead is normal.
+  const task = await add({});
+  advance(120 * minute);
+  assert.equal(await status(), "idle");
+
+  await update(task.id, { stage: "working", thread: "worker" });
+  assert.equal(await status(), "quiet");
+  assert.equal((await list()).repository.lead.lastActiveAt, heard);
+  // One active thread is enough: running, or active within the hour.
+  await tools.thread("worker", "running", heard);
+  advance(minute);
+  assert.equal(await status(), "active");
+  await tools.thread("worker", "completed", s.now);
+  advance(59 * minute);
+  assert.equal(await status(), "active");
+  advance(minute);
+  assert.equal(await status(), "quiet");
+  // A thread T3 can't show may be active.
+  await tools.lose("thread-worker");
+  advance(minute);
+  assert.equal(await status(), "unavailable");
+});
+
+test("Today lists every repository's tasks, finished ones for a week", async (t) => {
+  const { add, advance, repository, today, update } = await started(t);
+  await repository("octo/beta");
+  await repository();
+  const done = await add({});
+  await add({ repository: "octo/beta", title: "Other" });
+  await update(done.id, { stage: "done" });
+  const listed = async () =>
+    (await today()).repositories?.map(({ name, tasks }) => [
+      name,
+      tasks.length,
+    ]);
+  assert.deepEqual(await listed(), [
+    ["octo/alpha", 1],
+    ["octo/beta", 1],
+  ]);
+  advance(8 * 24 * 60 * minute);
+  assert.deepEqual(await listed(), [
+    ["octo/alpha", 0],
+    ["octo/beta", 1],
+  ]);
+});
+
+test("upgrading an older database keeps every row and adds no repositories", async (t) => {
+  const dataDir = await mkdtemp(join(tmpdir(), "cab-assistant-"));
+  t.after(() => rm(dataDir, { recursive: true, force: true }));
+  const file = join(dataDir, "assistant.sqlite");
+  // The schema before repositories, holding an answered outside question.
+  const level = migrations.findIndex((sql) =>
+    sql.includes("CREATE TABLE repositories"),
+  );
+  const old = new DatabaseSync(file);
+  for (const migration of migrations.slice(0, level)) old.exec(migration);
+  old.exec(`
+    INSERT INTO threads (id, title, createdAt) VALUES ('th', 'Kept', 1);
+    INSERT INTO tasks (id, threadId, title, state, createdAt) VALUES ('ta', 'th', 'Kept', 'open', 1);
+    INSERT INTO credentials (id, name, scope, verifier, createdAt, expiresAt) VALUES ('cr', 'Bot', 'read-write', 'h', 1, 2);
+    INSERT INTO outside_tasks (taskId, credentialId, subject, notice, createdAt) VALUES ('ta', 'cr', 'Release', 0, 1);
+    PRAGMA user_version = ${level};`);
+  const tables = old
+    .prepare(
+      "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
+    )
+    .all()
+    .map((row) => row.name as string);
+  const rows = (db: DatabaseSync) =>
+    Object.fromEntries(
+      tables.map((name) => [
+        name,
+        db
+          .prepare(`SELECT * FROM "${name}"`)
+          .all()
+          .map((row) => ({ ...row })),
+      ]),
+    );
+  const before = rows(old);
+  old.close();
+
+  const db = openDatabase(file);
+  t.after(() => db.close());
+  assert.equal(
+    db.prepare("PRAGMA user_version").get()!.user_version,
+    schemaVersion,
+  );
+  const { outside_tasks: outside, ...kept } = rows(db);
+  const { outside_tasks: outsideBefore, ...keptBefore } = before;
+  assert.deepEqual(kept, keptBefore);
+  assert.deepEqual(outside, [{ ...outsideBefore![0], repositoryTaskId: null }]);
+  assert.equal(
+    db.prepare("SELECT count(*) AS n FROM repositories").get()!.n,
+    0,
+  );
+});

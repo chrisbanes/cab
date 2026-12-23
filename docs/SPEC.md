@@ -3711,6 +3711,16 @@ up. Today shows this as the agent's own words and lists such questions first, af
 it never changes whether or when an alert is sent. The rules are in
 [assistant API v1](design/assistant-api.md#outside-decisions).
 
+The operator can add GitHub repositories, each with the T3 thread that leads it, its slots and whether
+it merges without asking. Outside agents then keep those repositories' tasks in cab. Today shows the
+open questions no snooze hides in one Needs you section, in the order above, and the tasks under Working, Stopped, Up
+next, Held and Finished today, with a filter by repository. Opening a task shows its progress, details
+and history. cab runs none of these tasks. It reads whether a pull request has merged from GitHub and
+whether a thread is active from T3 Code, never from an agent, and says when it could not check. Today
+says when a lead with tasks under way has gone quiet for 60 minutes; this never sends an alert. With no
+repository added, Today is as described without them. The rules are in
+[assistant API v1](design/assistant-api.md#repositories).
+
 The same agent can post a Notice, a card that asks nothing, such as a status or a result. It shows
 in Today at once, or behind the "N new" button like any question when it arrives while Today's
 list is open, and never alerts, whatever the credential's delivery policy. It takes only a

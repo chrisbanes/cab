@@ -299,6 +299,14 @@ export const assistantDecisionSchema = z
       .strict()
       .optional(),
     /**
+     * The repository task its outside asker said it is about; absent without one, once its
+     * repository is removed, or on reads while the repository's name can't be shown safely.
+     */
+    repositoryTask: z
+      .object({ id: uuid, repository: z.string() })
+      .strict()
+      .optional(),
+    /**
      * The app an outside decision was asked from and its links back: `app` opens the native app,
      * `web` an https address; null where there is none. Absent when it named no source.
      */
@@ -354,6 +362,8 @@ const blockFields = {
   stopped: stoppedSchema.optional(),
   holdsUp: holdsUpSchema.optional(),
 };
+/** The repository task a new question is about; none when omitted. A Notice and an update take none. */
+const taskField = { repositoryTaskId: uuid.optional() };
 /** A Notice's content: its headline in `notice`, and none of a question's own fields. */
 const postedNotice = askedQuestion
   .omit({ question: true, deadline: true, preparationMinutes: true })
@@ -363,8 +373,10 @@ const postedNotice = askedQuestion
  * asks nothing; keyed by `commandId`.
  */
 export const assistantOutsideDecisionCreateSchema = z.union([
-  askedQuestion.extend({ ...outsideFields, ...blockFields }).strict(),
-  askedForm.extend({ ...outsideFields, ...blockFields }).strict(),
+  askedQuestion
+    .extend({ ...outsideFields, ...blockFields, ...taskField })
+    .strict(),
+  askedForm.extend({ ...outsideFields, ...blockFields, ...taskField }).strict(),
   postedNotice.extend(outsideFields).strict(),
 ]);
 export type AssistantOutsideDecisionCreate = z.infer<
@@ -435,6 +447,278 @@ export const assistantOutsideDecisionWithdrawSchema = z
   .strict();
 export type AssistantOutsideDecisionWithdraw = z.infer<
   typeof assistantOutsideDecisionWithdrawSchema
+>;
+
+/** A repository's GitHub name, `owner/repo`; GitHub ignores its case, and so does cab. */
+export const repositoryNameSchema = z
+  .string()
+  .regex(
+    /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/(?!\.{1,2}$)[A-Za-z0-9._-]{1,100}$/,
+    "must be owner/repo",
+  );
+export const repositorySlotLimits = { min: 1, max: 20, default: 3 } as const;
+const repositorySettings = {
+  /** The T3 thread that leads it. */
+  leadThread: t3Id,
+  /** How many tasks the lead may have under way at once. */
+  slots: z
+    .number()
+    .int()
+    .min(repositorySlotLimits.min)
+    .max(repositorySlotLimits.max),
+  /** Whether approving a task's start also covers its merge. */
+  mergeWithoutAsking: z.boolean(),
+};
+/** The operator adds a repository, or brings a removed one back with its tasks. */
+export const assistantRepositoryCreateSchema = z
+  .object({
+    ...repositorySettings,
+    name: repositoryNameSchema,
+    slots: repositorySettings.slots.default(repositorySlotLimits.default),
+    mergeWithoutAsking: repositorySettings.mergeWithoutAsking.default(false),
+  })
+  .strict();
+export type AssistantRepositoryCreate = z.input<
+  typeof assistantRepositoryCreateSchema
+>;
+/** The operator changes a repository's settings: all of them, so saving again is safe. */
+export const assistantRepositoryUpdateSchema = z
+  .object(repositorySettings)
+  .strict();
+export type AssistantRepositoryUpdate = z.infer<
+  typeof assistantRepositoryUpdateSchema
+>;
+export const assistantRepositorySchema = z
+  .object({
+    id: uuid,
+    name: z.string(),
+    ...repositorySettings,
+    createdAt: timestamp,
+    updatedAt: timestamp,
+  })
+  .strict();
+export type AssistantRepository = z.infer<typeof assistantRepositorySchema>;
+export const assistantRepositoryResponseSchema = z
+  .object({
+    apiVersion: z.literal(assistantApiVersion),
+    repository: assistantRepositorySchema,
+  })
+  .strict();
+export const assistantRepositoryListResponseSchema = z
+  .object({
+    apiVersion: z.literal(assistantApiVersion),
+    repositories: z.array(assistantRepositorySchema),
+  })
+  .strict();
+
+/** Where a repository task stands, as the agent working it last said. */
+export const repositoryTaskStageSchema = z.enum([
+  "queued",
+  "planning",
+  "working",
+  "reviewing",
+  "merging",
+  "stopped",
+  "held",
+  "done",
+  "cancelled",
+]);
+export type RepositoryTaskStage = z.infer<typeof repositoryTaskStageSchema>;
+/** The stages that take one of the repository's slots. */
+export const underWayStages: ReadonlySet<RepositoryTaskStage> = new Set([
+  "planning",
+  "working",
+  "reviewing",
+  "merging",
+]);
+
+const githubNumber = z.number().int().positive().max(2_147_483_647);
+const repositoryTaskFields = {
+  title: oneLine(200),
+  stage: repositoryTaskStageSchema,
+  /** Where it stands, in one line. */
+  note: oneLine(300),
+  /** Its GitHub issue and pull request in the repository, by number. */
+  issue: githubNumber,
+  pr: githubNumber,
+  /** The tasks of the same repository it waits for, by id. */
+  waitsFor: z.array(uuid).max(50),
+  /** The files it expects to change. */
+  files: z.array(oneLine(300)).max(100),
+  /** The T3 thread working it. */
+  thread: t3Id,
+};
+/** The T3 thread the request came from, for the history and, on a task under way with no thread, its thread. */
+const callerField = { caller: t3Id.optional() };
+/** An agent adds a task to a repository; keyed by `commandId`. */
+export const assistantRepositoryTaskCreateSchema = z
+  .object({
+    commandId: uuid,
+    repository: repositoryNameSchema,
+    title: repositoryTaskFields.title,
+    stage: repositoryTaskFields.stage.default("queued"),
+    note: repositoryTaskFields.note.optional(),
+    issue: repositoryTaskFields.issue.optional(),
+    pr: repositoryTaskFields.pr.optional(),
+    waitsFor: repositoryTaskFields.waitsFor.default([]),
+    files: repositoryTaskFields.files.default([]),
+    thread: repositoryTaskFields.thread.optional(),
+    ...callerField,
+  })
+  .strict();
+export type AssistantRepositoryTaskCreate = z.input<
+  typeof assistantRepositoryTaskCreateSchema
+>;
+const repositoryTaskChanges = {
+  title: repositoryTaskFields.title.optional(),
+  stage: repositoryTaskFields.stage.optional(),
+  note: repositoryTaskFields.note.nullable().optional(),
+  issue: repositoryTaskFields.issue.nullable().optional(),
+  pr: repositoryTaskFields.pr.nullable().optional(),
+  waitsFor: repositoryTaskFields.waitsFor.optional(),
+  files: repositoryTaskFields.files.optional(),
+  thread: repositoryTaskFields.thread.nullable().optional(),
+};
+/** What one change to a task records, and its lists, as the database keeps them in JSON. */
+export const repositoryTaskChangesSchema = z
+  .object(repositoryTaskChanges)
+  .strict();
+export const repositoryTaskWaitsForSchema = repositoryTaskFields.waitsFor;
+export const repositoryTaskFilesSchema = repositoryTaskFields.files;
+/**
+ * An agent changes a task: only the fields given, `null` clearing one. The last update wins, and
+ * one that changes nothing records nothing. It carries no `commandId`: a repeat is a new update, which
+ * undoes any made since.
+ */
+export const assistantRepositoryTaskUpdateSchema = z
+  .object({ ...repositoryTaskChanges, ...callerField })
+  .strict();
+export type AssistantRepositoryTaskUpdate = z.infer<
+  typeof assistantRepositoryTaskUpdateSchema
+>;
+
+const threadLinks = z
+  .object({ app: z.string().nullable(), web: z.string().nullable() })
+  .strict()
+  .nullable();
+/**
+ * A pull request as `gh` reports it, never as an agent says: `checking` until the first read
+ * ends, `unavailable` when it could not be read.
+ */
+export const pullRequestFactSchema = z
+  .object({
+    state: z.enum(["checking", "unavailable", "open", "closed", "merged"]),
+    /** When it merged; null unless it has. */
+    mergedAt: timestamp.nullable(),
+  })
+  .strict();
+export type PullRequestFact = z.infer<typeof pullRequestFactSchema>;
+/** A T3 thread as `t3 thread show` reports it, with `checking` and `unavailable` as above. */
+export const threadFactSchema = z
+  .object({
+    state: z.enum(["checking", "unavailable", "running", "idle"]),
+    /** Null while `checking` or `unavailable`. */
+    lastActiveAt: timestamp.nullable(),
+  })
+  .strict();
+export type ThreadFact = z.infer<typeof threadFactSchema>;
+
+/** A task as reads show it. Its text is redacted at read time, so it has no length of its own. */
+export const assistantRepositoryTaskSchema = z
+  .object({
+    id: uuid,
+    title: z.string(),
+    stage: repositoryTaskStageSchema,
+    note: z.string().nullable(),
+    issue: githubNumber.nullable(),
+    pr: githubNumber.nullable(),
+    /** Null without a `pr`. */
+    prFact: pullRequestFactSchema.nullable(),
+    waitsFor: z.array(
+      z
+        .object({
+          id: uuid,
+          title: z.string(),
+          stage: repositoryTaskStageSchema,
+        })
+        .strict(),
+    ),
+    files: z.array(z.string()),
+    thread: z.string().nullable(),
+    threadLinks,
+    /** Null without a `thread`, and once the task is finished. */
+    threadFact: threadFactSchema.nullable(),
+    createdAt: timestamp,
+    updatedAt: timestamp,
+    /** When it became done or cancelled; null otherwise. */
+    finishedAt: timestamp.nullable(),
+    /** What happened, oldest first: who changed it, from which T3 thread, and the new values. */
+    history: z.array(
+      z
+        .object({
+          at: timestamp,
+          by: z.string(),
+          thread: z.string().nullable(),
+          changes: z
+            .object({
+              title: z.string().optional(),
+              stage: repositoryTaskStageSchema.optional(),
+              note: z.string().nullable().optional(),
+              issue: githubNumber.nullable().optional(),
+              pr: githubNumber.nullable().optional(),
+              waitsFor: z.array(uuid).optional(),
+              files: z.array(z.string()).optional(),
+              thread: z.string().nullable().optional(),
+            })
+            .strict(),
+        })
+        .strict(),
+    ),
+  })
+  .strict();
+export type AssistantRepositoryTask = z.infer<
+  typeof assistantRepositoryTaskSchema
+>;
+export const assistantRepositoryTaskResponseSchema = z
+  .object({
+    apiVersion: z.literal(assistantApiVersion),
+    task: assistantRepositoryTaskSchema,
+  })
+  .strict();
+
+/** A repository with its tasks: every unfinished one and those finished in the last 7 days, oldest first. */
+export const assistantRepositoryTasksSchema = assistantRepositorySchema
+  .extend({
+    /**
+     * Whether its lead has gone quiet. `idle`: no task is under way, which is normal. `quiet`: some
+     * are, and neither the lead's thread nor theirs has been active for 60 minutes. `checking` and
+     * `unavailable`: cab cannot say.
+     */
+    lead: z
+      .object({
+        status: z.enum(["idle", "active", "quiet", "checking", "unavailable"]),
+        /** When the lead's own thread was last active; null when idle or unknown. */
+        lastActiveAt: timestamp.nullable(),
+        links: threadLinks,
+      })
+      .strict(),
+    tasks: z.array(assistantRepositoryTaskSchema),
+  })
+  .strict();
+export type AssistantRepositoryTasks = z.infer<
+  typeof assistantRepositoryTasksSchema
+>;
+/** Everything a lead needs to carry on: the settings, tasks, and the questions asked about them. */
+export const assistantRepositoryTasksResponseSchema = z
+  .object({
+    apiVersion: z.literal(assistantApiVersion),
+    repository: assistantRepositoryTasksSchema,
+    /** Open, answered and dismissed questions about the listed tasks, oldest first. */
+    questions: z.array(assistantDecisionSchema),
+  })
+  .strict();
+export type AssistantRepositoryTasksResponse = z.infer<
+  typeof assistantRepositoryTasksResponseSchema
 >;
 
 /** A context link lives for one request (its task) or for the thread until revoked. */
@@ -755,6 +1039,8 @@ export const assistantTodayResponseSchema = z
      * read shows it, or null when it cannot be shown.
      */
     threadTitles: z.record(uuid, z.string().min(1).max(512).nullable()),
+    /** Each repository the operator added, by name, with its tasks; absent when there is none. */
+    repositories: z.array(assistantRepositoryTasksSchema).optional(),
   })
   .strict();
 export type AssistantTodayResponse = z.infer<

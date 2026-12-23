@@ -42,13 +42,13 @@ and `/api/logout`.
 | `GET /inbox` | no query, `view=archived` or `view=snoozed` | `200` with one row per Inbox thread, or per archived or snoozed thread |
 | `GET /search` | `q` only | `200` with the threads whose shown title or text holds `q`, newest activity first |
 | `POST /threads/{threadId}/pin` | `{pinned}` | `200` with `{apiVersion: 1, threadId, pinnedAt}` |
-| `GET /today` | no query | `200` with the open decisions, the undelivered replies, the recent answers and the reading list |
+| `GET /today` | no query | `200` with the open decisions, the undelivered replies, the recent answers, the reading list and, once one is added, the [repositories](#repositories) with their tasks |
 | `GET /events` | no query | `200` with a `text/event-stream` of content-free `changed` events; see [Events](#events) |
 | `POST /decisions/{decisionId}/answer` | `{commandId, expectedRevision, answers}`; browser session only | `200` with the decision |
 | `POST /decisions/{decisionId}/dismiss` | `{commandId, expectedRevision}`; browser session only | `200` with the decision |
 | `POST /decisions/{decisionId}/snooze` | `{commandId, until, expectedSnoozeRevision?}`; browser session only | `200` with the decision |
 | `POST /decisions/{decisionId}/reply/acknowledge` | `{}`; session only | `200` with the decision once its failed reply is marked done; `409 conflict` when its reply has not failed |
-| `POST /decisions` | `{commandId, question, context?}` or `{commandId, form}`, with `evidence?`, `stopped?`, `holdsUp?`, `deadline?`, `preparationMinutes?`, `expiresAt?`, `threadId?`, `subject?`, `source?`; or a [Notice](#notices), `{commandId, notice, context?}` with `evidence?`, `expiresAt?`, `threadId?`, `subject?`, `source?`; bearer only | `201` with the outside decision; `200` with it on the same credential's replay |
+| `POST /decisions` | `{commandId, question, context?}` or `{commandId, form}`, with `evidence?`, `stopped?`, `holdsUp?`, `deadline?`, `preparationMinutes?`, `expiresAt?`, `threadId?`, `subject?`, `source?`, `repositoryTaskId?`; or a [Notice](#notices), `{commandId, notice, context?}` with `evidence?`, `expiresAt?`, `threadId?`, `subject?`, `source?`; bearer only | `201` with the outside decision; `200` with it on the same credential's replay |
 | `GET /decisions` | `status?`, `subject?`, `threadId?`, `limit?`; bearer only | `200` with `{apiVersion: 1, decisions, hasMore}`: the credential's own outside decisions, newest first |
 | `GET /decisions/{decisionId}` | no query; bearer only | `200` with the decision, for the credential that asked it |
 | `POST /decisions/{decisionId}/update` | `{commandId, question, context?}` or `{commandId, form}`, with `evidence?`, `stopped?`, `holdsUp?`, `deadline?`, `preparationMinutes?`, `expiresAt?`; or, for a Notice, `{commandId, notice, context?}` with `evidence?`, `expiresAt?`; bearer only | `200` with the decision, updated in place; `409 conflict` once it is settled |
@@ -90,6 +90,13 @@ and `/api/logout`.
 | `POST /watches/{watchId}/context-links/{linkId}/revoke` | `{commandId}` | `200` with the watch |
 | `POST /watches/{watchId}/thread-links/{linkId}/revoke` | `{commandId}` | `200` with the watch; the home thread's kept link no longer reaches this watch's runs |
 | `POST /watches/{watchId}/thread-links/{linkId}/restore` | `{commandId}` | `200` with the watch; it reaches them again |
+| `GET /repositories` | no query | `200` with `{apiVersion: 1, repositories}`; see [Repositories](#repositories) |
+| `POST /repositories` | `{name, leadThread, slots?, mergeWithoutAsking?}`; browser session only | `200` with `{apiVersion: 1, repository}`, added or brought back; `409 conflict` when it is in cab already |
+| `POST /repositories/{id}` | `{leadThread, slots, mergeWithoutAsking}`; browser session only | `200` with the repository |
+| `POST /repositories/{id}/remove` | `{}`; browser session only | `200` with the repository, hidden with its tasks |
+| `GET /repository-tasks` | `repository` only: `owner/repo` | `200` with `{apiVersion: 1, repository, questions}`: its settings, its lead's state, its tasks and the questions about them |
+| `POST /repository-tasks` | `{commandId, repository, title, stage?, note?, issue?, pr?, waitsFor?, files?, thread?, caller?}`; bearer only | `201` with `{apiVersion: 1, task}`; `200` with it on a replay |
+| `POST /repository-tasks/{id}/update` | any of `title`, `stage`, `note`, `issue`, `pr`, `waitsFor`, `files`, `thread`, with `caller?`; bearer only | `200` with `{apiVersion: 1, task}` |
 | `GET /standing-instructions` | no query | `200` with every standing instruction, active first (see [Standing instructions](#standing-instructions)) |
 | `POST /standing-instructions/{id}/withdraw` | `{commandId, revision}` | `200` with the standing instruction, the same on a replay |
 
@@ -306,6 +313,7 @@ a browser session gets `403 forbidden`.
   threadId?,                          // the thread to put it in
   subject?,                           // 1 to 200 characters, one line: groups this credential's decisions
   source?,                            // where it was asked from; its app must be one the credential lists
+  repositoryTaskId?,                  // the repository task it is about, see Repositories
 }
 ```
 
@@ -358,7 +366,7 @@ parameter is `400 invalid-input`. Decisions cab tasks or other credentials asked
 
 `POST /decisions/{decisionId}/update` replaces the content of one it asked, with `read-write`
 scope, matched by the decision's id alone. The body is strict: `POST /decisions`' fields without
-`threadId`, `subject` and `source`, under the same limits, headline rules, expiry rules and secret
+`threadId`, `subject`, `source` and `repositoryTaskId`, under the same limits, headline rules, expiry rules and secret
 refusal. It replaces every content field, so an omitted `deadline`, `preparationMinutes`,
 `expiresAt`, `context`, `evidence`, `stopped` or `holdsUp` is cleared. The decision keeps its id,
 thread, subject, source, `createdAt` and snooze, and takes `updatedAt` now and a new `revision`, so an answer or
@@ -468,6 +476,85 @@ and dismissed only by a browser session.
 
 Notices are marked by `outside_tasks.notice`; every outside task from before they existed holds a
 decision.
+
+## Repositories
+
+cab keeps the record of the tasks agents work on in the repositories the operator added. It runs
+none of them: agents report, cab stores. These tasks are apart from the tasks in a thread, which
+cab's own runtime works.
+
+**The operator's part.** Only a browser session adds, changes or removes a repository; a bearer
+credential may read them and gets `403 forbidden` for the rest, so an agent cannot name itself lead
+or change the slots or merge setting.
+
+```ts
+repository = {
+  id, name,             // name: GitHub's owner/repo, unique whatever its case
+  leadThread,           // the T3 thread that leads it
+  slots,                // how many tasks may be under way at once: 1 to 20, 3 by default
+  mergeWithoutAsking,   // false by default
+  createdAt, updatedAt,
+}
+```
+
+Removing one hides it and its tasks from every read, and refuses changes to them with
+`404 not-found`. Adding the same name again brings back its tasks, under the settings given then.
+cab stores the slots and merge setting and gives them to agents; it does not enforce them.
+
+**The agents' part.** Any `read-write` credential may add a task to any repository in cab, or update
+one. An update holds only what changed; `null` clears `note`, `issue`, `pr` or `thread`. The last
+update wins, and one that changes nothing records nothing. It has no `commandId`: repeating one is a new
+update, which undoes any made since, so read the task again after an unknown outcome.
+
+```ts
+task = {
+  id, title,            // title: one line, at most 200 characters
+  stage,                // queued | planning | working | reviewing | merging | stopped | held | done | cancelled
+  note,                 // one line, at most 300 characters, or null
+  issue, pr,            // GitHub numbers, or null
+  prFact,               // what cab read from GitHub: {state, mergedAt}, or null without a pr
+  waitsFor: [{ id, title, stage }],   // sent as ids of tasks in the same repository
+  files,                // the files it expects to change
+  thread, threadLinks,  // its T3 thread, and the {app, web} links that open it
+  threadFact,           // what cab read from T3: {state, lastActiveAt}, or null without a thread or once finished
+  createdAt, updatedAt, finishedAt,
+  history: [{ at, by, thread, changes }],   // by: the credential's name; thread: the caller it gave
+}
+```
+
+`caller` is the T3 thread the request came from. It is recorded in the history. A task under way
+(planning, working, reviewing or merging) with no thread takes it as its own, unless it is the
+repository's lead. Text holding a configured secret value is refused with `400 invalid-input`, and
+reads are redacted like the rest of cab. A finished task (done or cancelled) is listed for 7 days
+and then kept but no longer listed.
+
+**What cab reads itself.** Whether a pull request has merged comes from `gh pr view` run as the
+service's user, against github.com, and whether a thread is running and when it was last active from
+`t3 thread show`. An agent's word changes neither: a `done` task whose pull request GitHub calls
+open shows it as not merged. `prFact.state` is `checking`, `open`, `closed`, `merged` or
+`unavailable`; `threadFact.state` is `checking`, `running`, `idle` or `unavailable`. `unavailable`
+means cab couldn't check. A fact is read again after 30 seconds, in the background; a browser gets
+what is known at once, and a bearer `GET /repository-tasks` waits up to 15 seconds for the reads.
+`config.json` may name the commands by absolute path, `sources.github.executable` and
+`sources.t3.executable`; otherwise `gh` and `t3` come from the service's `PATH`.
+
+**The lead.** `GET /repository-tasks` and Today give each repository a `lead: {status, lastActiveAt,
+links}`. `status` is `idle` with no task under way. Otherwise it is `active` when the lead's thread
+or the thread of any task under way is running or was active in the last 60 minutes; `checking` or
+`unavailable` when none is known to be and one could not be read; and `quiet` when all were read and
+none was active. Today shows a quiet lead with when it was last heard from. It never sends an alert.
+
+**Questions.** An outside decision may name its task with `repositoryTaskId`; one that is not a task
+of a repository in cab is `400 invalid-input`. Reads then give it `repositoryTask: {id, repository}`,
+left out while the repository's name holds a configured secret or the exclusions can't be read.
+`questions` lists those about the tasks listed, open, answered and dismissed, whichever credential
+asked, so a lead that lost its context reads the operator's answers there. A question without a
+task behaves as described under [Outside decisions](#outside-decisions).
+
+**Today.** `GET /today` has `repositories`, each with its tasks, once the operator added one, and
+leaves the field out before. The web app then shows open questions in one section, Needs you,
+ordered as before, and the tasks under Working, Stopped, Up next, Held and Finished today (by the
+browser's local date), with a filter by repository.
 
 ## Watches
 
@@ -1495,7 +1582,7 @@ configured and `waiting` otherwise; a latest `failed` run stays `failed`. Each t
 threads, messages, tasks, runs with the usage their runtime reported (`runs.usage`, JSON
 read back through the attempt `usage` schema; a value that does not parse reads as absent)
 and their agent items, questions, context links, watches
-with their occurrences, links and per-watch link exclusions, agents' next steps, created tasks' origins, task moves, findings with their subjects, standing instructions, command receipts, bearer credentials, push subscriptions,
+with their occurrences, links and per-watch link exclusions, repositories with their tasks and each task's history, agents' next steps, created tasks' origins, task moves, findings with their subjects, standing instructions, command receipts, bearer credentials, push subscriptions,
 recorded alerts and looks. `outside_tasks` records each outside task's credential and subject. The VAPID key pair is
 `push-vapid.json` in the data directory, owner-only, created on first use. Its migrations start at 1, and a service refuses a
 database newer than it understands. Sign-in sessions are held in memory, so a restart
@@ -1631,7 +1718,8 @@ Every operation accepts one of two:
   `read-write`. A `POST` checks the credential again after reading the body, just
   before writing anything, and again before responding. `GET /events` accepts either
   scope. The push routes,
-  `POST /looks`, `POST /decisions/{decisionId}/reply/acknowledge`, and the
+  `POST /looks`, `POST /decisions/{decisionId}/reply/acknowledge`, adding, changing or removing
+  a [repository](#repositories), and the
   [Settings](#settings) routes refuse a credential with `403 forbidden`.
 
 Only a browser session may answer, dismiss or snooze a decision or Notice, or snooze a thread:

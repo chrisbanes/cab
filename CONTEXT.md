@@ -35,7 +35,8 @@ One piece of work in a **Thread**, started by an operator message, a **Watch** o
 or an agent. It has one **Agent**, which holds its conversation and is accountable for its
 outcome, and it can span several **Agent runs** on the same agent session. A task that is moved
 keeps its **Messages**, runs and **Decisions**.
-_Avoid_: Decision, project, assignment
+_Avoid_: Decision, project, assignment. The operator's word "task" in Today means a
+**Repository task**, which is kept apart from these.
 _Frozen_: tasks an **Agent** works are removed by default after
 [#1982](https://github.com/chrisbanes/cab/issues/1982); an **Outside task** is not.
 
@@ -107,6 +108,24 @@ alerted). Set on the credential in Settings, which also counts its interruptions
 **Outside task**:
 The **Task** holding one **Outside decision** or **Notice**. It records the credential and never runs;
 answering, dismissing or withdrawing what it holds closes it.
+
+**Repository**:
+A GitHub repository the operator added to cab, with the T3 thread that leads it, its slots and
+whether it merges without asking. Only the operator adds, changes or removes one; a removed one keeps
+its tasks and brings them back when added again.
+_Avoid_: Project
+
+**Repository task**:
+One piece of work agents do in a **Repository**, outside cab. cab holds its record, which agents add
+and update: stage, note, issue, pull request, what it waits for, files, T3 thread and history. It is
+not a **Task**: it belongs to no **Thread**, has no **Agent run**, and stays when cab's own execution
+is removed. An **Outside decision** may name the one it is about. Shown to the operator as "task".
+_Avoid_: Coding task, ticket
+
+**Lead**:
+The T3 thread the operator named to run a **Repository**'s tasks. It is quiet when tasks are under
+way and neither it nor their threads has been active for 60 minutes.
+_Avoid_: Agent, coordinator
 
 **Action**:
 An operation that carries out a choice, such as saving a draft or sending a reply.

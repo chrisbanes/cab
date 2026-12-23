@@ -1,6 +1,10 @@
-import type {
-  AssistantDecision,
-  AssistantMessage,
+import {
+  type AssistantDecision,
+  type AssistantMessage,
+  type AssistantRepositoryTask,
+  type AssistantRepositoryTasks,
+  type RepositoryTaskStage,
+  underWayStages,
 } from "../../server/contracts.js";
 import type {
   Evidence,
@@ -598,6 +602,13 @@ export type TodayItem<D, R> =
   | { kind: "snoozed"; id: string; decision: D; until: number }
   | { kind: "undelivered"; id: string; decision: D }
   | { kind: "sent"; id: string; decision: D }
+  | {
+      kind: "task";
+      id: string;
+      task: AssistantRepositoryTask;
+      /** Its repository's name. */
+      repository: string;
+    }
   | { kind: "reading"; id: string; reading: R };
 
 export type TodaySectionKey =
@@ -605,6 +616,12 @@ export type TodaySectionKey =
   | "stopped"
   | "holding"
   | "waiting"
+  | "needs"
+  | "working"
+  | "tasks-stopped"
+  | "queued"
+  | "held"
+  | "finished"
   | "undelivered"
   | "notices"
   | "snoozed"
@@ -616,6 +633,12 @@ const sectionTitles: Record<TodaySectionKey, string> = {
   stopped: "Stopped on you",
   holding: "Holding up work",
   waiting: "Waiting on you",
+  needs: "Needs you",
+  working: "Working",
+  "tasks-stopped": "Stopped",
+  queued: "Up next",
+  held: "Held",
+  finished: "Finished today",
   undelivered: "Not delivered",
   notices: "Notices",
   snoozed: "Snoozed",
@@ -628,6 +651,10 @@ const sectionTitles: Record<TodaySectionKey, string> = {
  * service's order), Stopped on you, Holding up work, Waiting on you, Not delivered, Notices,
  * Snoozed, Sent, then Reading. A question is in the first section it fits, by what its asker says it
  * blocks. Every other section keeps the service's order, and an empty section is left out.
+ *
+ * Once the operator has added a repository, one Needs you section holds the first four's questions
+ * in that order, and the repositories' tasks follow Not delivered: Working, Stopped, Up next, Held,
+ * and Finished today, newest first, by the local date `day`.
  */
 export function todaySections<
   D extends Pick<
@@ -641,6 +668,11 @@ export function todaySections<
   undelivered: readonly D[];
   sent: readonly D[];
   reading: readonly R[];
+  repositories?:
+    | readonly Pick<AssistantRepositoryTasks, "name" | "tasks">[]
+    | undefined;
+  /** The local date, as `toDateString` writes it. */
+  day?: string;
 }): { key: TodaySectionKey; title: string; items: TodayItem<D, R>[] }[] {
   const position = new Map(today.decisions.map((d, i) => [d, i]));
   const open = (d: D) => ({ kind: "decision" as const, id: d.id, decision: d });
@@ -696,10 +728,66 @@ export function todaySections<
       })),
     ],
   ];
+  if (today.repositories?.length) {
+    const [risk, stopped, holding, waiting, undelivered, ...rest] = sections;
+    const tasks = today.repositories
+      .flatMap(({ name, tasks }) =>
+        tasks.map((task) => ({
+          kind: "task" as const,
+          id: task.id,
+          task,
+          repository: name,
+        })),
+      )
+      .sort((a, b) => a.task.createdAt - b.task.createdAt);
+    const at = (...stages: RepositoryTaskStage[]) =>
+      tasks.filter(({ task }) => stages.includes(task.stage));
+    const day = today.day ?? new Date().toDateString();
+    sections.splice(
+      0,
+      sections.length,
+      [
+        "needs",
+        [risk!, stopped!, holding!, waiting!].flatMap(([, items]) => items),
+      ],
+      undelivered!,
+      ["working", at(...underWayStages)],
+      ["tasks-stopped", at("stopped")],
+      ["queued", at("queued")],
+      ["held", at("held")],
+      [
+        "finished",
+        at("done", "cancelled")
+          .filter(
+            ({ task }) =>
+              task.finishedAt !== null &&
+              new Date(task.finishedAt).toDateString() === day,
+          )
+          .sort((a, b) => b.task.finishedAt! - a.task.finishedAt!),
+      ],
+      ...rest,
+    );
+  }
   return sections
     .filter(([, items]) => items.length > 0)
     .map(([key, items]) => ({ key, title: sectionTitles[key], items }));
 }
+
+/** The repository an item of Today's list belongs to; null for one about no repository. */
+export const itemRepository = (
+  item: TodayItem<Pick<AssistantDecision, "repositoryTask">, unknown>,
+): string | null =>
+  item.kind === "task"
+    ? item.repository
+    : item.kind === "reading"
+      ? null
+      : (item.decision.repositoryTask?.repository ?? null);
+
+/** Beside a repository filter: how many waiting questions it leaves out; null for none. */
+export const filteredOutNote = (count: number): string | null =>
+  count
+    ? `${count === 1 ? "1 question" : `${count} questions`} outside this repository`
+    : null;
 
 /**
  * The open decisions Today's list shows, so arrivals wait rather than move its rows: those it

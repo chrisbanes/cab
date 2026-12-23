@@ -14,6 +14,8 @@ import {
   assistantPushKeyResponseSchema,
   assistantPushListResponseSchema,
   assistantPushSubscriptionResponseSchema,
+  assistantRepositoryListResponseSchema,
+  assistantRepositoryResponseSchema,
   assistantSearchResponseSchema,
   assistantStandingInstructionListResponseSchema,
   assistantStandingInstructionResponseSchema,
@@ -32,6 +34,8 @@ import {
   type AssistantDecisionDismiss,
   type AssistantPushSubscribe,
   type AssistantDecisionSnooze,
+  type AssistantRepositoryCreate,
+  type AssistantRepositoryUpdate,
   type AssistantSnooze,
   type AssistantStandingInstructionWithdraw,
   type AssistantTaskMove,
@@ -558,6 +562,45 @@ export class AssistantClient {
     return this.request(
       assistantCredentialResponseSchema,
       `${assistantApiPrefix}/credentials/${encodeURIComponent(credentialId)}/revoke`,
+      post({}, csrfToken),
+    );
+  }
+
+  /** Settings: the repositories whose agents keep their tasks in cab. */
+  readRepositories(signal?: AbortSignal) {
+    return this.request(
+      assistantRepositoryListResponseSchema,
+      `${assistantApiPrefix}/repositories`,
+      signal ? { signal } : {},
+    );
+  }
+
+  /** Adds a repository, or brings a removed one back with its tasks. */
+  addRepository(input: AssistantRepositoryCreate, csrfToken: string) {
+    return this.request(
+      assistantRepositoryResponseSchema,
+      `${assistantApiPrefix}/repositories`,
+      post(input, csrfToken),
+    );
+  }
+
+  updateRepository(
+    id: string,
+    input: AssistantRepositoryUpdate,
+    csrfToken: string,
+  ) {
+    return this.request(
+      assistantRepositoryResponseSchema,
+      `${assistantApiPrefix}/repositories/${encodeURIComponent(id)}`,
+      post(input, csrfToken),
+    );
+  }
+
+  /** Hides a repository and its tasks until it is added again. */
+  removeRepository(id: string, csrfToken: string) {
+    return this.request(
+      assistantRepositoryResponseSchema,
+      `${assistantApiPrefix}/repositories/${encodeURIComponent(id)}/remove`,
       post({}, csrfToken),
     );
   }

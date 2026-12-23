@@ -47,6 +47,7 @@ import {
   withdrawalNote,
 } from "../web/src/decision-presentation.js";
 import type { Evidence, QuestionForm } from "../server/questions.js";
+import type { AssistantRepositoryTask } from "../server/contracts.js";
 import { choiceForm } from "./fixtures.js";
 
 const decision = (
@@ -831,6 +832,65 @@ test("Today lists At risk by urgency, then Stopped on you, Holding up work, Wait
       reading: [],
     }),
     [],
+  );
+});
+
+test("with a repository in cab, Today lists one Needs you section and the tasks by stage", () => {
+  const at = new Date(2026, 11, 23, 9).getTime();
+  const task = (
+    id: string,
+    stage: AssistantRepositoryTask["stage"],
+    createdAt: number,
+    finishedAt: number | null = null,
+  ) => ({ id, stage, createdAt, finishedAt }) as AssistantRepositoryTask;
+  const question = (id: string, overrides: Partial<AssistantDecision> = {}) =>
+    decision({ id, status: "open", ...overrides });
+  const sections = todaySections({
+    decisions: [
+      question("plain"),
+      question("holds", { holdsUp: ["The release"] }),
+      question("stops", { stopped: "No key" }),
+      question("risk", { atRisk: true, deadline: 1 }),
+      question("notice", { kind: "notice" }),
+    ],
+    snoozed: [],
+    undelivered: [question("undelivered")],
+    sent: [],
+    reading: [],
+    repositories: [
+      {
+        name: "octo/alpha",
+        tasks: [
+          task("merging", "merging", 2),
+          task("stopped", "stopped", 3),
+          task("yesterday", "done", 4, at - 24 * 60 * 60_000),
+          task("earlier", "done", 5, at),
+          task("held", "held", 6),
+        ],
+      },
+      {
+        name: "octo/beta",
+        tasks: [
+          task("planning", "planning", 1),
+          task("queued", "queued", 7),
+          task("later", "cancelled", 8, at + 1),
+        ],
+      },
+    ],
+    day: new Date(at).toDateString(),
+  });
+  assert.deepEqual(
+    sections.map(({ title, items }) => [title, items.map(({ id }) => id)]),
+    [
+      ["Needs you", ["risk", "stops", "holds", "plain"]],
+      ["Not delivered", ["undelivered"]],
+      ["Working", ["planning", "merging"]],
+      ["Stopped", ["stopped"]],
+      ["Up next", ["queued"]],
+      ["Held", ["held"]],
+      ["Finished today", ["later", "earlier"]],
+      ["Notices", ["notice"]],
+    ],
   );
 });
 

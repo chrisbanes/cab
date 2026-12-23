@@ -66,7 +66,9 @@ import {
   draftClearedNote,
   earlierNote,
   evidenceStatusLabels,
+  filteredOutNote,
   type Fact,
+  itemRepository,
   moreEvidenceLabel,
   newArrivalsLabel,
   type TodayItem,
@@ -99,6 +101,12 @@ import {
 } from "./pending-actions.js";
 import { onIos } from "./platform.js";
 import { answerSummary } from "./question-response-state.js";
+import {
+  LeadNotes,
+  RepositoryFilter,
+  TaskDetail,
+  TaskRow,
+} from "./repository-tasks.js";
 import { useResource } from "./resource.js";
 import { store, stored } from "./safe-storage.js";
 import { Alert } from "./ui/alert.js";
@@ -1153,8 +1161,20 @@ export function DecisionCard({
       </span>,
       headerSlot,
     );
-  const lineage = (decision.follows || decision.watch || decision.reply) && (
+  const lineage = (decision.follows ||
+    decision.watch ||
+    decision.reply ||
+    decision.repositoryTask) && (
     <div className="decision-details">
+      {decision.repositoryTask && (
+        <a
+          className="decision-row-link metadata"
+          href={`/today/${decision.repositoryTask.id}`}
+        >
+          About a task in {decision.repositoryTask.repository}
+          <ChevronRight aria-hidden="true" size={16} />
+        </a>
+      )}
       {decision.follows && (
         <a
           className="decision-row-link metadata"
@@ -1950,7 +1970,7 @@ function TodayRow({
   unconfirmed,
   onFollow,
 }: {
-  item: Item;
+  item: Exclude<Item, { kind: "task" }>;
   current: boolean;
   /** Its answer or dismissal awaits Retry or Discard. */
   unconfirmed: boolean;
@@ -1965,6 +1985,7 @@ function TodayRow({
   );
   // Reading and Sent rows ask nothing: quieter, with no chip.
   const quiet = item.kind === "reading" || item.kind === "sent";
+  const repository = item.kind === "decision" && itemRepository(item);
   const chip = quiet
     ? null
     : unconfirmed
@@ -2001,6 +2022,9 @@ function TodayRow({
           <span className="today-row-excerpt metadata muted">
             {item.reading.text}
           </span>
+        )}
+        {repository && (
+          <span className="today-row-excerpt metadata muted">{repository}</span>
         )}
         {item.kind === "sent" && (
           <span className="today-row-excerpt metadata muted">
@@ -2196,7 +2220,7 @@ function useKeyboardInset() {
 
 /**
  * Today: a list of every open decision no snooze hides (and any at risk despite one), the
- * replies not delivered, the Notices, the snoozed, the recent answers and each thread's latest reply, in sections,
+ * replies not delivered, the repositories' tasks, the Notices, the snoozed, the recent answers and each thread's latest reply, in sections,
  * beside the one item open at `/today/<id>` (design/DESIGN.md "Today"). Plain `/today` opens the
  * first decision beside the list, and on a phone shows the list alone. J and K move between
  * items from anywhere on the page. When the open decision leaves, the next one opens, else the
@@ -2273,8 +2297,18 @@ export function Today({
   if (admitted !== shownIds) setShownIds(admitted);
   if (opening && today && (state.fetchedAt ?? 0) >= mountedAt.current)
     setOpening(false);
-  const held = listed.filter((d) => !admitted.has(d.id));
-  const sections = useMemo(
+  const repositories = today?.repositories;
+  // One repository's questions and tasks alone; every item while null.
+  const [chosen, setChosen] = useState<string | null>(null);
+  const filter = repositories?.some(({ name }) => name === chosen)
+    ? chosen
+    : null;
+  const inFilter = (d: AssistantDecision) =>
+    filter === null || d.repositoryTask?.repository === filter;
+  const held = listed.filter((d) => !admitted.has(d.id) && inFilter(d));
+  const outside = listed.filter((d) => d.kind !== "notice" && !inFilter(d));
+  const day = new Date().toDateString();
+  const everything = useMemo(
     () =>
       today
         ? todaySections({
@@ -2287,10 +2321,33 @@ export function Today({
             undelivered: today.undelivered,
             sent: today.sent,
             reading: today.reading,
+            repositories: today.repositories,
+            day,
           })
         : [],
-    [today, closed, hidden, listed, admitted],
+    [today, closed, hidden, listed, admitted, day],
   );
+  const sections = useMemo(
+    () =>
+      filter === null
+        ? everything
+        : everything
+            .map((section) => ({
+              ...section,
+              items: section.items.filter((i) => itemRepository(i) === filter),
+            }))
+            .filter((section) => section.items.length > 0),
+    [everything, filter],
+  );
+  // An address opens its item whichever repository was chosen.
+  if (
+    filter !== null &&
+    addressed !== null &&
+    everything.some(({ items }) =>
+      items.some((i) => i.id === addressed && itemRepository(i) !== filter),
+    )
+  )
+    setChosen(null);
   const items = useMemo(() => sections.flatMap((s) => s.items), [sections]);
   const decisions = items.flatMap((i) =>
     i.kind === "decision" ? [i.decision] : [],
@@ -2298,10 +2355,18 @@ export function Today({
   // Plain `/today` keeps the decision it opened while that stays open, else the first; after a
   // gone address ("") it opens nothing until the operator picks one.
   const [auto, setAuto] = useState<string | null>(null);
+  // A question can link to a task no section lists any more, as one finished before today.
+  const linked = useMemo<Item | null>(() => {
+    for (const { name, tasks } of repositories ?? [])
+      for (const task of tasks)
+        if (task.id === addressed)
+          return { kind: "task", id: task.id, task, repository: name };
+    return null;
+  }, [repositories, addressed]);
   // An address shows only its own item, never a stand-in the keys could answer.
   const selected =
     addressed !== null
-      ? (items.find((i) => i.id === addressed) ?? null)
+      ? (items.find((i) => i.id === addressed) ?? linked)
       : auto === ""
         ? null
         : (items.find((i) => i.id === auto && i.kind === "decision") ??
@@ -2338,13 +2403,16 @@ export function Today({
   };
   // Undo reopens the question it took back, focused, with its typed text; a conflict that finds
   // the decision settled elsewhere shows it once, with its accepted answer.
-  const latestSelect = useRef({ addressed, onSelect });
-  latestSelect.current = { addressed, onSelect };
+  const isInFilter = (id: string) =>
+    today?.decisions.some((d) => d.id === id && inFilter(d)) ?? false;
+  const latestSelect = useRef({ addressed, onSelect, isInFilter });
+  latestSelect.current = { addressed, onSelect, isInFilter };
   useEffect(
     () =>
       pending.subscribe({
         reopened: (id) => {
-          const { addressed, onSelect } = latestSelect.current;
+          const { addressed, onSelect, isInFilter } = latestSelect.current;
+          if (!isInFilter(id)) setChosen(null);
           focusNext.current = `decision-${id}`;
           setAnnouncement("");
           if (addressed === null && !narrow()) setAuto(id);
@@ -2421,7 +2489,7 @@ export function Today({
     if (
       addressed !== null &&
       (state.fetchedAt ?? 0) >= mountedAt.current &&
-      !items.some((i) => i.id === addressed) &&
+      selected === null &&
       before.selected?.id !== addressed
     ) {
       setAnnouncement("That question is no longer in Today.");
@@ -2431,13 +2499,20 @@ export function Today({
     }
     const gone = before.selected;
     if (!gone) return;
-    const now = items.find((i) => i.id === gone.id);
+    const now =
+      selected?.id === gone.id ? selected : items.find((i) => i.id === gone.id);
     // An item stays open as it changes, except a decision that leaves the open ones.
     if (now && (gone.kind !== "decision" || now.kind === "decision")) return;
-    // A reply or answer that left stays where it was, without opening a neighbour.
-    if (gone.kind === "reading" || gone.kind === "sent") {
+    // A reply, answer or task that left stays where it was, without opening a neighbour.
+    if (
+      gone.kind === "reading" ||
+      gone.kind === "sent" ||
+      gone.kind === "task"
+    ) {
       if (addressed === gone.id) {
-        setAnnouncement("That question is no longer in Today.");
+        setAnnouncement(
+          `That ${gone.kind === "task" ? "task" : "question"} is no longer in Today.`,
+        );
         setAuto("");
         onSelect(null, true);
       }
@@ -2480,8 +2555,24 @@ export function Today({
     setAnnouncement(why ? `${why} ${moved}` : moved);
   }, [today, items, selected, addressed, onSelect, state.fetchedAt, hidden]);
 
+  const choose = (name: string | null) => {
+    // Another list, not an item leaving this one: nothing is announced and focus stays.
+    shown.current = { selected: null, items: [] };
+    setAnnouncement("");
+    setAuto(null);
+    if (addressed !== null) onSelect(null, true);
+    setChosen(name);
+  };
+
   const pane = (item: Item) =>
-    item.kind === "snoozed" ? (
+    item.kind === "task" ? (
+      <TaskDetail
+        key={item.id}
+        task={item.task}
+        repository={item.repository}
+        questions={listed.filter((d) => d.repositoryTask?.id === item.id)}
+      />
+    ) : item.kind === "snoozed" ? (
       <SnoozedDecision
         key={`${item.id}:${item.decision.snoozedUntil}`}
         decision={item.decision}
@@ -2546,9 +2637,29 @@ export function Today({
           </summary>
           <KeyList />
         </details>
-        {decisions.length > 0 && (
+        {repositories && repositories.length > 0 && (
+          <div className="today-repositories">
+            <RepositoryFilter
+              repositories={repositories}
+              value={filter}
+              onChange={choose}
+            />
+            {outside.length > 0 && (
+              <button
+                type="button"
+                className="today-outside metadata"
+                onClick={() => choose(null)}
+              >
+                {filteredOutNote(outside.length)}
+              </button>
+            )}
+          </div>
+        )}
+        {(decisions.length > 0 || held.length > 0) && (
           <div className="today-bar">
-            <p className="body today-batch">{cardCount(decisions)}</p>
+            <p className="body today-batch">
+              {decisions.length > 0 && cardCount(decisions)}
+            </p>
             {held.length > 0 && (
               <Button type="button" className="today-new" onClick={showHeld}>
                 <ArrowUp aria-hidden="true" />
@@ -2563,6 +2674,13 @@ export function Today({
             state={state}
             retry={() => void refresh()}
             label="Today"
+          />
+        )}
+        {repositories && (
+          <LeadNotes
+            repositories={repositories.filter(
+              ({ name }) => filter === null || name === filter,
+            )}
           />
         )}
         {/* Said only while the count is known: never after a failed refresh. */}
@@ -2585,26 +2703,37 @@ export function Today({
               {title} <span className="muted">{rows.length}</span>
             </h2>
             <ul className="today-rows">
-              {rows.map((item) => (
-                <TodayRow
-                  key={item.id}
-                  item={item}
-                  // A phone's list alone has nothing open beside it.
-                  current={
-                    item === selected && !(addressed === null && narrow())
-                  }
-                  unconfirmed={pending.of(item.id)?.phase === "unconfirmed"}
-                  onFollow={(event) => {
-                    listScroll = window.scrollY;
-                    cameFromList.current = addressed === null;
-                    focusNext.current = paneId(item);
-                    // A phone slides the question in from the list; a desktop pick doesn't move.
-                    if (!narrow() || !isPlainClick(event)) return;
-                    event.preventDefault();
-                    moving("push", () => onSelect(item.id, false));
-                  }}
-                />
-              ))}
+              {rows.map((item) => {
+                // A phone's list alone has nothing open beside it.
+                const current =
+                  item === selected && !(addressed === null && narrow());
+                const follow = (event: MouseEvent<HTMLAnchorElement>) => {
+                  listScroll = window.scrollY;
+                  cameFromList.current = addressed === null;
+                  focusNext.current = paneId(item);
+                  // A phone slides the question in from the list; a desktop pick doesn't move.
+                  if (!narrow() || !isPlainClick(event)) return;
+                  event.preventDefault();
+                  moving("push", () => onSelect(item.id, false));
+                };
+                return item.kind === "task" ? (
+                  <TaskRow
+                    key={item.id}
+                    task={item.task}
+                    repository={item.repository}
+                    current={current}
+                    onFollow={follow}
+                  />
+                ) : (
+                  <TodayRow
+                    key={item.id}
+                    item={item}
+                    current={current}
+                    unconfirmed={pending.of(item.id)?.phase === "unconfirmed"}
+                    onFollow={follow}
+                  />
+                );
+              })}
             </ul>
           </section>
         ))}

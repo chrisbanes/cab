@@ -7,10 +7,16 @@ import {
   type AssistantDecisionListResponse,
   type AssistantOutsideDecisionCreate,
   type AssistantOutsideDecisionUpdate,
+  type AssistantRepositoryTask,
+  type AssistantRepositoryTaskCreate,
+  type AssistantRepositoryTasksResponse,
+  type AssistantRepositoryTaskUpdate,
   apiErrorSchema,
   assistantApiPrefix,
   assistantDecisionListResponseSchema,
   assistantDecisionResponseSchema,
+  assistantRepositoryTaskResponseSchema,
+  assistantRepositoryTasksResponseSchema,
   loopback,
   type OutsideSource,
 } from "./contracts.js";
@@ -272,6 +278,59 @@ export async function readNextCheckIn(
   return today.nextCheckInAt;
 }
 
+const taskOf = async (read: Promise<{ task: AssistantRepositoryTask }>) =>
+  (await read).task;
+
+/** Adds a task to a repository in cab. A replay under the same `commandId` returns it as it now stands. */
+export async function addRepositoryTask(
+  connection: OutsideConnection,
+  task: AssistantRepositoryTaskCreate,
+): Promise<AssistantRepositoryTask> {
+  return taskOf(
+    request(
+      connection,
+      "/repository-tasks",
+      assistantRepositoryTaskResponseSchema,
+      task,
+      undefined,
+      "a task",
+    ),
+  );
+}
+
+/** Changes the fields given of a task; a repeat is a new update. */
+export async function updateRepositoryTask(
+  connection: OutsideConnection,
+  id: string,
+  update: AssistantRepositoryTaskUpdate,
+): Promise<AssistantRepositoryTask> {
+  return taskOf(
+    request(
+      connection,
+      `/repository-tasks/${encodeURIComponent(id)}/update`,
+      assistantRepositoryTaskResponseSchema,
+      update,
+      undefined,
+      "a task",
+    ),
+  );
+}
+
+/** A repository's settings, tasks and the questions about them. */
+export async function listRepositoryTasks(
+  connection: OutsideConnection,
+  repository: string,
+): Promise<AssistantRepositoryTasksResponse> {
+  return request(
+    connection,
+    `/repository-tasks?${new URLSearchParams({ repository })}`,
+    assistantRepositoryTasksResponseSchema,
+    undefined,
+    undefined,
+    "a task list",
+  );
+}
+
 /**
  * Reads a decision every `intervalMs` until it is no longer open, or until `timeoutMs` passes.
  * Retryable failures (see `OutsideClientError.retryable`) are retried, which rides out a
@@ -339,6 +398,8 @@ export interface OutsideAsk {
   holdsUp?: string[] | undefined;
   /** The app and place it was asked from; its credential must allow the app. */
   source?: OutsideSource | undefined;
+  /** The id of the repository task it is about. */
+  task?: string | undefined;
 }
 
 /** A Notice to post, in the fields `cab-assistant notify` and `cab_notify` take. */
@@ -391,6 +452,7 @@ export function outsideAsk(
       : { preparationMinutes: ask.preparationMinutes }),
     ...(ask.stopped === undefined ? {} : { stopped: ask.stopped }),
     ...(ask.holdsUp === undefined ? {} : { holdsUp: ask.holdsUp }),
+    ...(ask.task === undefined ? {} : { repositoryTaskId: ask.task }),
   };
   if (!ask.options?.length) {
     if (ask.recommended !== undefined) return "recommended needs options";

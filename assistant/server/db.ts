@@ -375,6 +375,52 @@ export const migrations: readonly string[] = [
   ALTER TABLE questions ADD COLUMN holdsUp TEXT;`,
   // Moves on every applied snooze or End snooze of the decision, so a stale one can be refused.
   `ALTER TABLE questions ADD COLUMN snoozeRevision INTEGER NOT NULL DEFAULT 0;`,
+  // Repository tasks: the record agents outside cab keep of their work, apart from `tasks`, which
+  // cab's own runtime works. A removed repository keeps its row, so adding it again brings it back.
+  `CREATE TABLE repositories (
+    id TEXT PRIMARY KEY,
+    -- GitHub's owner/repo.
+    name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    leadThread TEXT NOT NULL,
+    slots INTEGER NOT NULL DEFAULT 3 CHECK (slots > 0),
+    mergeWithoutAsking INTEGER NOT NULL DEFAULT 0 CHECK (mergeWithoutAsking IN (0, 1)),
+    removedAt INTEGER,
+    createdAt INTEGER NOT NULL,
+    updatedAt INTEGER NOT NULL
+  );
+  CREATE TABLE repository_tasks (
+    id TEXT PRIMARY KEY,
+    repositoryId TEXT NOT NULL REFERENCES repositories(id),
+    title TEXT NOT NULL,
+    stage TEXT NOT NULL CHECK (stage IN
+      ('queued','planning','working','reviewing','merging','stopped','held','done','cancelled')),
+    note TEXT,
+    issue INTEGER,
+    pr INTEGER,
+    -- JSON arrays: task ids and paths.
+    waitsFor TEXT NOT NULL,
+    files TEXT NOT NULL,
+    thread TEXT,
+    createdAt INTEGER NOT NULL,
+    updatedAt INTEGER NOT NULL,
+    finishedAt INTEGER,
+    CHECK ((stage IN ('done','cancelled')) = (finishedAt IS NOT NULL))
+  );
+  CREATE INDEX repository_tasks_repository ON repository_tasks(repositoryId);
+  CREATE TABLE repository_task_events (
+    id INTEGER PRIMARY KEY,
+    taskId TEXT NOT NULL REFERENCES repository_tasks(id),
+    credentialId TEXT NOT NULL REFERENCES credentials(id),
+    -- The T3 thread the change came from, as the agent said; null when it gave none.
+    thread TEXT,
+    -- The fields that changed with their new values, as JSON.
+    changes TEXT NOT NULL,
+    createdAt INTEGER NOT NULL
+  );
+  CREATE INDEX repository_task_events_task ON repository_task_events(taskId);
+  -- The repository task an outside question is about; null for one asked without.
+  ALTER TABLE outside_tasks ADD COLUMN repositoryTaskId TEXT REFERENCES repository_tasks(id);
+  CREATE INDEX outside_tasks_repository_task ON outside_tasks(repositoryTaskId);`,
 ];
 
 /** The newest schema this build writes. */
