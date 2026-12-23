@@ -51,6 +51,10 @@ test("without the change stream, Today still shows a change at the next poll and
 
   const second = await askFromOutside(f, "Which hotel?");
   await page.clock.runFor(5000);
+  // The poll brings it in, held behind the button while another question is open.
+  const arrived = page.getByRole("button", { name: "1 new", exact: true });
+  await arrived.waitFor();
+  await arrived.click();
   await page
     .locator(`#today-row-${second}`)
     .getByText("Which hotel?")
