@@ -156,7 +156,10 @@ function shortTime(
   })} ${time}`;
 }
 
-/** What another client did with a decision first, with the answer it recorded. */
+/**
+ * What another client did with a decision first, with the answer it recorded, when the
+ * operator's own answer or dismissal was refused for it: theirs was not sent.
+ */
 export function settledElsewhereNote(decision: AssistantDecision): string {
   const recorded =
     decision.form && decision.answers
@@ -164,7 +167,28 @@ export function settledElsewhereNote(decision: AssistantDecision): string {
       : "";
   return `Already ${statusLabels[decision.status].label.toLowerCase()} elsewhere${
     recorded ? `: ${recorded}` : ""
-  }.`;
+  }. Yours was not sent.`;
+}
+
+/**
+ * Where a Sent answer stands, as its row says it: "Queued to T3 Code" while its reply waits,
+ * "Delivered 14:05" once delivered, "Recorded 14:02" when no reply is owed (cab's own question,
+ * or an asker that collects the answer itself), and "Already answered elsewhere. Yours was not
+ * sent." when `refused` (this tab's own answer lost to it). Times as `closureNote` words them.
+ */
+export function sentNote(
+  decision: Pick<AssistantDecision, "reply" | "source" | "disposedAt">,
+  refused: boolean,
+  now: number,
+  locales?: Intl.LocalesArgument,
+): string {
+  if (refused) return "Already answered elsewhere. Yours was not sent.";
+  const reply = decision.reply;
+  if (reply?.status === "pending")
+    return `Queued${decision.source ? ` to ${sourceAppLabels[decision.source.app]}` : ""}`;
+  if (reply?.status === "delivered" && reply.deliveredAt !== null)
+    return `Delivered ${shortTime(reply.deliveredAt, now, locales)}`;
+  return `Recorded ${shortTime(decision.disposedAt ?? now, now, locales)}`;
 }
 
 /** A settled decision's recorded answer, as its "Reply not delivered" card shows it; else how it ended. */
@@ -547,6 +571,7 @@ export type TodayItem<D, R> =
   | { kind: "decision"; id: string; decision: D }
   | { kind: "snoozed"; id: string; decision: D; until: number }
   | { kind: "undelivered"; id: string; decision: D }
+  | { kind: "sent"; id: string; decision: D }
   | { kind: "reading"; id: string; reading: R };
 
 export type TodaySectionKey =
@@ -557,6 +582,7 @@ export type TodaySectionKey =
   | "undelivered"
   | "notices"
   | "snoozed"
+  | "sent"
   | "reading";
 
 const sectionTitles: Record<TodaySectionKey, string> = {
@@ -567,13 +593,14 @@ const sectionTitles: Record<TodaySectionKey, string> = {
   undelivered: "Not delivered",
   notices: "Notices",
   snoozed: "Snoozed",
+  sent: "Sent",
   reading: "Reading",
 };
 
 /**
  * Today's list in the order it shows: At risk (most urgent first: earliest deadline, then the
  * service's order), Stopped on you, Holding up work, Waiting on you, Not delivered, Notices,
- * Snoozed, then Reading. A question is in the first section it fits, by what its asker says it
+ * Snoozed, Sent, then Reading. A question is in the first section it fits, by what its asker says it
  * blocks. Every other section keeps the service's order, and an empty section is left out.
  */
 export function todaySections<
@@ -586,6 +613,7 @@ export function todaySections<
   decisions: readonly D[];
   snoozed: readonly { decision: D; until: number }[];
   undelivered: readonly D[];
+  sent: readonly D[];
   reading: readonly R[];
 }): { key: TodaySectionKey; title: string; items: TodayItem<D, R>[] }[] {
   const position = new Map(today.decisions.map((d, i) => [d, i]));
@@ -628,6 +656,10 @@ export function todaySections<
         decision,
         until,
       })),
+    ],
+    [
+      "sent",
+      today.sent.map((d) => ({ kind: "sent" as const, id: d.id, decision: d })),
     ],
     [
       "reading",

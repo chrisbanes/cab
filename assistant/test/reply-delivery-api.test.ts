@@ -228,6 +228,7 @@ test("an answered T3 ask sends its reply to the thread on stdin, in cab's fixed 
   assert.deepEqual(read?.reply, {
     status: "delivered",
     failure: null,
+    deliveredAt: s.now,
     text: null,
   });
   // Delivered once: a later pass sends nothing.
@@ -568,6 +569,7 @@ test("a secret is redacted before quoting escapes it or truncation cuts through 
   assert.deepEqual(undelivered?.reply, {
     status: "failed",
     failure: "T3 thread not found",
+    deliveredAt: null,
     text: null,
   });
 });
@@ -758,6 +760,7 @@ test("a failed reply too long to show leaves out its text, and every read still 
   assert.deepEqual(card?.reply, {
     status: "failed",
     failure: "T3 thread not found",
+    deliveredAt: null,
     text: null,
   });
   const thread = await s.operator.get(`${api}/threads/${decision.threadId}`);
@@ -900,4 +903,94 @@ test("a Notice owes no reply when it is dismissed, expires, is updated or is wit
   assert.equal(s.f.db.prepare("SELECT COUNT(*) AS n FROM replies").get()!.n, 0);
   assert.equal(await s.t3.count(), 0);
   assert.deepEqual((await s.today()).undelivered, []);
+});
+
+test("Today's Sent lists each answer with where its reply stands, and none for an asker with no reply route", async (t) => {
+  const s = await setup(t);
+  const t3 = await s.ask({ question: "Ship it?", source: t3Source });
+  const routeless = await s.ask({ question: "Archive the board?" });
+  await s.answer(t3, { answer: { optionIds: [], text: "Yes" } });
+  s.advance(1);
+  await s.answer(routeless, { answer: { optionIds: [], text: "No" } });
+  let today = await s.today();
+  assert.deepEqual(today.decisions, []);
+  assert.deepEqual(
+    today.sent.map((d) => [d.id, d.reply]),
+    [
+      [routeless.id, undefined],
+      [
+        t3.id,
+        { status: "pending", failure: null, deliveredAt: null, text: null },
+      ],
+    ],
+  );
+  s.advance(minute);
+  await s.deliver();
+  today = await s.today();
+  assert.deepEqual(today.sent[1]?.reply, {
+    status: "delivered",
+    failure: null,
+    deliveredAt: s.now,
+    text: null,
+  });
+});
+
+test("an answer whose reply failed is never in Sent, before or after it is marked done", async (t) => {
+  const s = await setup(t);
+  await s.t3.mode("gone");
+  const decision = await s.ask({ question: "Ship it?", source: t3Source });
+  await s.answer(decision, { answer: { optionIds: [], text: "Yes" } });
+  await s.deliver();
+  let today = await s.today();
+  assert.deepEqual(
+    [today.undelivered.map((d) => d.id), today.sent],
+    [[decision.id], []],
+  );
+  const done = await s.operator.post(
+    `${api}/decisions/${decision.id}/reply/acknowledge`,
+    {},
+  );
+  assert.equal(done.status, 200);
+  today = await s.today();
+  assert.deepEqual([today.undelivered, today.sent], [[], []]);
+});
+
+test("Sent keeps an answer for under 24 hours, lists at most 20 newest first, and only answers", async (t) => {
+  const s = await setup(t);
+  const dismissed = await s.ask({ question: "Rotate the keys?" });
+  await s.dismiss(dismissed);
+  const withdrawn = await s.ask({ question: "Retry the job?" });
+  await s.f.service.assistant.withdrawFromOutside(
+    withdrawn.id,
+    s.credentialId,
+    { commandId: randomUUID() },
+    s.f.service.access(),
+    () => {},
+  );
+  await s.ask({
+    question: "Merge the update?",
+    expiresAt: new Date(s.now + minute).toISOString(),
+  });
+  const first = await s.ask({ question: "Answer 0?" });
+  await s.answer(first, { answer: { optionIds: [], text: "Yes" } });
+  const answeredAt = s.now;
+  const later: string[] = [];
+  for (let n = 1; n <= 20; n++) {
+    s.advance(1);
+    const decision = await s.ask({ question: `Answer ${n}?` });
+    await s.answer(decision, { answer: { optionIds: [], text: "Yes" } });
+    later.push(decision.id);
+  }
+  s.advance(2 * minute);
+  const sent = (await s.today()).sent.map((d) => d.id);
+  assert.deepEqual(sent, later.toReversed());
+
+  // The 24-hour edge: an answer is listed just below it and gone at it.
+  s.advance(answeredAt + 1 + 24 * 60 * minute - 1 - s.now);
+  assert.equal((await s.today()).sent.at(-1)?.id, later[0]);
+  s.advance(1);
+  assert.deepEqual(
+    (await s.today()).sent.map((d) => d.id),
+    later.slice(1).toReversed(),
+  );
 });

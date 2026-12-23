@@ -316,13 +316,15 @@ export const assistantDecisionSchema = z
     /**
      * The reply cab owes the outside asker for this decision's settlement: `pending` while cab
      * retries it, `delivered`, or `failed` with cab's short reason and, for *Copy reply*, the reply
-     * as cab would send it, redacted at read time (null when it cannot be shown safely). Absent
-     * when no reply is owed: a cab decision, an open one, or a source with no reply route.
+     * as cab would send it, redacted at read time (null when it cannot be shown safely), and when
+     * it was delivered (null until then). Absent when no reply is owed: a cab decision, an open
+     * one, or a source with no reply route.
      */
     reply: z
       .object({
         status: z.enum(["pending", "delivered", "failed"]),
         failure: z.string().min(1).max(200).nullable(),
+        deliveredAt: timestamp.nullable(),
         text: z.string().min(1).max(assistantTextLimit).nullable(),
       })
       .strict()
@@ -714,7 +716,7 @@ export type AssistantPinResponse = z.infer<typeof assistantPinResponseSchema>;
 /**
  * Today: every open decision no snooze hides, oldest first, then those a snooze hides with
  * when they wake, the settled decisions whose reply failed and the operator has not yet marked
- * done, and a separate reading list that asks nothing.
+ * done, the recent answers, and a separate reading list that asks nothing.
  */
 export const assistantTodayResponseSchema = z
   .object({
@@ -727,6 +729,11 @@ export const assistantTodayResponseSchema = z
     ),
     /** Settled outside decisions whose reply failed, oldest failure first, until acknowledged. */
     undelivered: z.array(assistantDecisionSchema),
+    /**
+     * Decisions answered in the last 24 hours, at most 20, newest answer first, across every
+     * thread; one whose reply failed is in `undelivered` instead, and never returns here.
+     */
+    sent: z.array(assistantDecisionSchema),
     reading: z.array(
       z
         .object({

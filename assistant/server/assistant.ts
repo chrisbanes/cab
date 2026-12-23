@@ -184,13 +184,18 @@ interface QuestionRow {
   replyOutcome: "answered" | "dismissed" | "expired" | null;
   replyStatus: "pending" | "delivered" | "failed" | null;
   replyFailure: string | null;
+  replyDeliveredAt: number | null;
 }
+
+/** How long an answer stays in Today's Sent, and how many it lists at most. */
+const sentWindowMs = 24 * 60 * 60_000;
+const sentLimit = 20;
 
 const questionSelect = `SELECT q.id, t.threadId, q.taskId, t.state AS taskState, q.kind, q.prompt,
     q.form, q.request, q.withheld, q.status, q.answers, q.revision, q.createdAt, q.updatedAt, q.answeredAt,
     q.dismissedAt, q.cancelledAt, q.snoozedUntil, th.snoozedUntil AS threadSnoozedUntil,
     q.deadline, q.preparationMs, q.expiresAt, ts.stoppedAt, q.withdrawReason, q.evidence, q.stopped, q.holdsUp, ot.credentialId AS outsideCredentialId, cr.name AS outsideName, ot.source AS outsideSource, ot.notice,
-    rp.outcome AS replyOutcome, rp.status AS replyStatus, rp.failure AS replyFailure
+    rp.outcome AS replyOutcome, rp.status AS replyStatus, rp.failure AS replyFailure, rp.deliveredAt AS replyDeliveredAt
   FROM questions q JOIN tasks t ON t.id = q.taskId JOIN threads th ON th.id = t.threadId
   LEFT JOIN outside_tasks ot ON ot.taskId = q.taskId LEFT JOIN credentials cr ON cr.id = ot.credentialId
   LEFT JOIN replies rp ON rp.decisionId = q.id LEFT JOIN task_stops ts ON ts.taskId = q.taskId`;
@@ -1415,7 +1420,7 @@ export class Assistant {
   /**
    * Every open decision no snooze hides, oldest first, including archived threads' and those at
    * risk despite a snooze; then the snoozed ones with when they wake; and each thread's latest
-   * shown reply to read.
+   * shown reply to read; and the answers given in the last 24 hours, newest first.
    */
   async today(access: AssistantAccess): Promise<AssistantTodayResponse> {
     const clock = this.clock();
@@ -1473,6 +1478,17 @@ export class Assistant {
       const decision = settled.get(id);
       return decision ? [decision] : [];
     });
+    // Answers from the last day, newest first, a failed reply's excepted: it stays in undelivered.
+    const sent = [...settled.values()]
+      .filter(
+        (d) =>
+          d.status === "answered" &&
+          d.disposedAt !== null &&
+          clock.now - d.disposedAt < sentWindowMs &&
+          d.reply?.status !== "failed",
+      )
+      .sort((a, b) => b.disposedAt! - a.disposedAt!)
+      .slice(0, sentLimit);
     const routine = this.occurrenceTasks();
     // A finding version a newer one replaced: its late reply is obsolete advice. One the operator
     // stopped keeps its earlier reply until a newer version of its event is filed.
@@ -1532,6 +1548,7 @@ export class Assistant {
       decisions,
       snoozed,
       undelivered,
+      sent,
       reading,
       nextCheckInAt: this.options.nextCheckIn?.(clock.now) ?? null,
       threadTitles,
@@ -2615,6 +2632,7 @@ function replyState(
   return {
     status: row.replyStatus,
     failure: row.replyFailure,
+    deliveredAt: row.replyDeliveredAt,
     // A frame past the read limit is left out, as other long text is, so the decision still reads.
     text: text !== null && text.length <= assistantTextLimit ? text : null,
   };
