@@ -13,9 +13,11 @@ import {
   assistantThreadResponseSchema,
   assistantTodayResponseSchema,
 } from "../server/contracts.js";
+import { AssistantService } from "../server/service.js";
 import { migrations, openDatabase, schemaVersion } from "../server/db.js";
 import {
   createFixture,
+  FakeRuntime,
   type Fixture,
   sessionClient,
   until,
@@ -1840,13 +1842,16 @@ test("a decision asked before updates existed survives the migration, never upda
   const before = migrations.findIndex((m) =>
     m.includes("ALTER TABLE questions ADD COLUMN updatedAt"),
   );
+  const [threadId, taskId, runId, decisionId] = Array.from({ length: 4 }, () =>
+    randomUUID(),
+  );
   const old = new DatabaseSync(file);
   for (const migration of migrations.slice(0, before)) old.exec(migration);
-  old.exec(`INSERT INTO threads (id, title, createdAt) VALUES ('th', 'Release', 1);
-    INSERT INTO tasks (id, threadId, title, state, createdAt) VALUES ('ta', 'th', 'Release', 'open', 1);
-    INSERT INTO runs (id, taskId, state, prompt, createdAt) VALUES ('r', 'ta', 'done', '', 1);
+  old.exec(`INSERT INTO threads (id, title, createdAt) VALUES ('${threadId}', 'Release', 1);
+    INSERT INTO tasks (id, threadId, title, state, createdAt) VALUES ('${taskId}', '${threadId}', 'Release', 'open', 1);
+    INSERT INTO runs (id, taskId, state, prompt, createdAt) VALUES ('${runId}', '${taskId}', 'done', '', 1);
     INSERT INTO questions (id, taskId, runId, kind, prompt, status, revision, createdAt, deadline)
-      VALUES ('q', 'ta', 'r', 'plain', 'Ship it?', 'open', 3, 1, 5);
+      VALUES ('${decisionId}', '${taskId}', '${runId}', 'plain', 'Ship it?', 'open', 3, 1, 5);
     PRAGMA user_version = ${before};`);
   const read = "SELECT * FROM questions";
   const row = { ...old.prepare(read).get() };
@@ -1862,8 +1867,33 @@ test("a decision asked before updates existed survives the migration, never upda
       .prepare(read)
       .all()
       .map((r) => ({ ...r })),
-    [{ ...row, updatedAt: null, stopped: null, holdsUp: null }],
+    [
+      {
+        ...row,
+        updatedAt: null,
+        stopped: null,
+        holdsUp: null,
+        snoozeRevision: 0,
+      },
+    ],
   );
+  const service = await AssistantService.open({
+    dataDir: dir,
+    runtime: () => new FakeRuntime(),
+    pushTransport: async () => undefined,
+  });
+  t.after(() => service.close());
+  const { decision } = await service.assistant.snoozeDecision(
+    decisionId!,
+    {
+      commandId: randomUUID(),
+      until: Date.now() + 3_600_000,
+      expectedSnoozeRevision: 0,
+    },
+    service.access(),
+    () => {},
+  );
+  assert.equal(decision.snoozeRevision, 1);
 });
 
 async function listed(client: Agent, query = "") {

@@ -63,6 +63,11 @@ const actionSchema = z.object({
   kind: z.enum(["answer", "dismiss", "snooze"]),
   /** The decision's revision when the action started: an answer or dismissal's expected revision. */
   revision: z.number(),
+  /**
+   * The decision's snooze revision when the action started: a snooze's expected one. Absent on
+   * records stored before it existed, which send none.
+   */
+  snoozeRevision: z.number().optional(),
   /** The decision is a Notice, which a conflict names. */
   notice: z.boolean(),
   answers: questionAnswersSchema.optional(),
@@ -274,7 +279,13 @@ export function PendingActionsProvider({
                 )
               : await client.snoozeDecision(
                   decisionId,
-                  { commandId, until: action.until ?? null },
+                  {
+                    commandId,
+                    until: action.until ?? null,
+                    ...(action.snoozeRevision === undefined
+                      ? {}
+                      : { expectedSnoozeRevision: action.snoozeRevision }),
+                  },
                   scope,
                   sending,
                 );
@@ -521,7 +532,13 @@ export function PendingActionsProvider({
     );
     for (const action of api.waiting()) {
       const decision = listed.get(action.decisionId);
-      if (decision && decision.revision !== action.revision)
+      if (
+        decision &&
+        (decision.revision !== action.revision ||
+          (action.kind === "snooze" &&
+            action.snoozeRevision !== undefined &&
+            decision.snoozeRevision !== action.snoozeRevision))
+      )
         api.cancel(decision);
     }
   }, [today, api]);

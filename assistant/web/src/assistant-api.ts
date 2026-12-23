@@ -31,6 +31,7 @@ import {
   type AssistantDecisionAnswer,
   type AssistantDecisionDismiss,
   type AssistantPushSubscribe,
+  type AssistantDecisionSnooze,
   type AssistantSnooze,
   type AssistantStandingInstructionWithdraw,
   type AssistantTaskMove,
@@ -209,7 +210,7 @@ export class AssistantClient {
   /** Snoozes a decision until `until`, or ends its snooze (`until: null`). */
   snoozeDecision(
     decisionId: string,
-    input: AssistantSnooze,
+    input: AssistantDecisionSnooze,
     csrfToken: string,
     sending?: Sending,
   ) {

@@ -46,7 +46,7 @@ and `/api/logout`.
 | `GET /events` | no query | `200` with a `text/event-stream` of content-free `changed` events; see [Events](#events) |
 | `POST /decisions/{decisionId}/answer` | `{commandId, expectedRevision, answers}` | `200` with the decision |
 | `POST /decisions/{decisionId}/dismiss` | `{commandId, expectedRevision}` | `200` with the decision |
-| `POST /decisions/{decisionId}/snooze` | `{commandId, until}` | `200` with the decision |
+| `POST /decisions/{decisionId}/snooze` | `{commandId, until, expectedSnoozeRevision?}` | `200` with the decision |
 | `POST /decisions/{decisionId}/reply/acknowledge` | `{}`; session only | `200` with the decision once its failed reply is marked done; `409 conflict` when its reply has not failed |
 | `POST /decisions` | `{commandId, question, context?}` or `{commandId, form}`, with `evidence?`, `stopped?`, `holdsUp?`, `deadline?`, `preparationMinutes?`, `expiresAt?`, `threadId?`, `subject?`, `source?`; or a [Notice](#notices), `{commandId, notice, context?}` with `evidence?`, `expiresAt?`, `threadId?`, `subject?`, `source?`; bearer only | `201` with the outside decision; `200` with it on the same credential's replay |
 | `GET /decisions` | `status?`, `subject?`, `threadId?`, `limit?`; bearer only | `200` with `{apiVersion: 1, decisions, hasMore}`: the credential's own outside decisions, newest first |
@@ -162,6 +162,7 @@ decision = {
   createdAt, disposedAt,              // disposedAt: when it was answered, dismissed or withdrawn (its expiresAt when it expired), when known
   updatedAt?,                         // when its outside asker last updated it in place; absent until it does
   snoozedUntil,                       // when its own snooze ends, or null when none is in force
+  snoozeRevision,                     // moves on every applied snooze or End snooze, see Attention
   deadline, preparationMinutes,       // when it must be settled by (or null), and how long before it the operator needs
   atRisk,                             // open, with a deadline the operator would miss before next seeing it
   expiresAt,                          // when it stops being actionable and reads withdrawn, or null when it never expires
@@ -671,7 +672,11 @@ leaves the other, and a decision stays hidden while either is in force. Snoozes 
 clock on every read, with no timer to miss across sleep or a restart. None of these changes a
 thread's messages, tasks, runs or decisions, or a decision's status, answers or revision, so
 a decision answered or dismissed meanwhile stays settled when its snooze ends. Only an open
-decision can be snoozed. A follow-up into an archived or snoozed thread neither restores nor
+decision can be snoozed. Each decision's `snoozeRevision` starts at 0 and moves on every applied
+snooze or End snooze of that decision. A decision's snooze request may carry it as
+`expectedSnoozeRevision`: when it is no longer current the request is `409 conflict` and changes
+nothing; without it the request applies as sent. A replay of a command that was recorded applies
+nothing again and returns the decision as it now stands, never a conflict over the revision. A follow-up into an archived or snoozed thread neither restores nor
 wakes it.
 
 An agent gives a decision a deadline with `cab_ask_question`'s optional `deadline` (ISO 8601
@@ -1720,7 +1725,7 @@ Errors use the body `{error: {code, message, fieldPaths?}}`.
 | 403 | `forbidden` | A bearer credential on a push or Settings route; a browser session on `POST /decisions` or `GET /decisions/{decisionId}` |
 | 404 | `not-found` | An unknown thread, decision, watch, occurrence, link or credential, a next step not in the thread it is chosen in, a task not in the thread it is moved from, or a context link or watch to an unknown thread; a watch thread-link command naming no kept link of its home thread |
 | 405 | `method-not-allowed` | Another method on a known path |
-| 409 | `conflict` | A `commandId` reused with a different request; a decision that changed since `expectedRevision` or is no longer open; a `request` link with no open task, or meant for a task it would no longer bind to; snoozing a decision that is not open; a 21st active push subscription, or any subscribe while `attention.vapidSubject` is unset; a watch edit or removal at a stale `revision` or on a removed watch; cancelling an occurrence no longer pending; linking a removed watch, or revoking or restoring a thread link for one; revoking for a watch a kept link the thread already revoked; choosing a next step that is no longer live; moving a task at a stale `revision`, with a run queued or running, or that is a watch occurrence's or an outside task; an outside decision's `commandId` already used by another credential; updating an outside decision that is no longer open; setting the apps of a revoked or expired credential |
+| 409 | `conflict` | A `commandId` reused with a different request; a decision that changed since `expectedRevision` or is no longer open; a `request` link with no open task, or meant for a task it would no longer bind to; snoozing a decision that is not open, or at a stale `expectedSnoozeRevision`; a 21st active push subscription, or any subscribe while `attention.vapidSubject` is unset; a watch edit or removal at a stale `revision` or on a removed watch; cancelling an occurrence no longer pending; linking a removed watch, or revoking or restoring a thread link for one; revoking for a watch a kept link the thread already revoked; choosing a next step that is no longer live; moving a task at a stale `revision`, with a run queued or running, or that is a watch occurrence's or an outside task; an outside decision's `commandId` already used by another credential; updating an outside decision that is no longer open; setting the apps of a revoked or expired credential |
 | 409 | `config-invalid` | A Settings check-in read or write while `config.json` is unreadable or invalid |
 | 413 | `body-too-large` | A body over 64 KiB; for `POST /decisions/{decisionId}/answer`, over the structured-answer allowance (256 KiB of answers plus the command fields); for `POST /decisions`, over 320 KiB (the 256 KiB question payload plus 64 KiB); for `POST /watch-files/preview` and `POST /watch-files/import`, over 6 × 64 KiB plus 64 KiB, so a 64 KiB file fits with every character JSON-escaped (a file over 64 KiB is refused by the parser, naming the limit) |
 | 415 | `unsupported-media` | A body that is not JSON |

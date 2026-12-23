@@ -38,6 +38,7 @@ import {
   assistantSearchExcerptLimit,
   assistantSearchResponseSchema,
   assistantSearchResultLimit,
+  assistantDecisionSnoozeSchema,
   assistantSnoozeSchema,
   assistantTaskMoveSchema,
   assistantTextLimit,
@@ -159,6 +160,7 @@ interface QuestionRow {
   dismissedAt: number | null;
   cancelledAt: number | null;
   snoozedUntil: number | null;
+  snoozeRevision: number;
   threadSnoozedUntil: number | null;
   deadline: number | null;
   preparationMs: number;
@@ -193,7 +195,7 @@ const sentLimit = 20;
 
 const questionSelect = `SELECT q.id, t.threadId, q.taskId, t.state AS taskState, q.kind, q.prompt,
     q.form, q.request, q.withheld, q.status, q.answers, q.revision, q.createdAt, q.updatedAt, q.answeredAt,
-    q.dismissedAt, q.cancelledAt, q.snoozedUntil, th.snoozedUntil AS threadSnoozedUntil,
+    q.dismissedAt, q.cancelledAt, q.snoozedUntil, q.snoozeRevision, th.snoozedUntil AS threadSnoozedUntil,
     q.deadline, q.preparationMs, q.expiresAt, ts.stoppedAt, q.withdrawReason, q.evidence, q.stopped, q.holdsUp, ot.credentialId AS outsideCredentialId, cr.name AS outsideName, ot.source AS outsideSource, ot.notice,
     rp.outcome AS replyOutcome, rp.status AS replyStatus, rp.failure AS replyFailure, rp.deliveredAt AS replyDeliveredAt
   FROM questions q JOIN tasks t ON t.id = q.taskId JOIN threads th ON th.id = t.threadId
@@ -691,7 +693,7 @@ export class Assistant {
     access: AssistantAccess,
     authorized: () => void,
   ): Promise<AssistantDecisionResponse> {
-    const request = assistantSnoozeSchema.parse(input);
+    const request = assistantDecisionSnoozeSchema.parse(input);
     const applied = this.receipted(
       request.commandId,
       { decisionId, action: "snooze", request },
@@ -699,7 +701,11 @@ export class Assistant {
       () => {
         const row = this.located(decisionId),
           now = this.now();
-        if (this.status(row, now) !== "open")
+        if (
+          this.status(row, now) !== "open" ||
+          (request.expectedSnoozeRevision !== undefined &&
+            request.expectedSnoozeRevision !== row.snoozeRevision)
+        )
           throw new ApiError(409, "conflict");
         if (row.notice)
           throw new ApiError(
@@ -708,7 +714,9 @@ export class Assistant {
             "A Notice can't be snoozed: it expires on its own. Dismiss it instead.",
           );
         this.db
-          .prepare("UPDATE questions SET snoozedUntil = ? WHERE id = ?")
+          .prepare(
+            "UPDATE questions SET snoozedUntil = ?, snoozeRevision = snoozeRevision + 1 WHERE id = ?",
+          )
           .run(snoozeEnd(request, now), decisionId);
         return {};
       },
@@ -2593,6 +2601,7 @@ function decision(
               (row.cancelledAt ?? (lapsed(row, now) ? row.expiresAt : null))
             : null,
     snoozedUntil: snoozing(row.snoozedUntil, now) ? row.snoozedUntil : null,
+    snoozeRevision: row.snoozeRevision,
     deadline: row.deadline,
     preparationMinutes: Math.floor(row.preparationMs / 60_000),
     atRisk: status === "open" && atRisk(row, now, nextCheckAt),

@@ -65,6 +65,7 @@ const decision = (
   createdAt: 1_000,
   disposedAt: 2_000,
   snoozedUntil: null,
+  snoozeRevision: 0,
   deadline: null,
   preparationMinutes: 0,
   atRisk: false,

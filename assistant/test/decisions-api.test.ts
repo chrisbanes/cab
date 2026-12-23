@@ -402,6 +402,68 @@ test("Today names the thread of every snoozed decision too, and no thread withou
   assert.deepEqual(today.threadTitles, { [threadId]: "Plan the trip" });
 });
 
+test("a decision's snooze or End snooze sent for a snooze revision since moved is refused and changes nothing", async (t) => {
+  const setup = await started(t);
+  const { client } = setup;
+  await askedTwice(setup);
+  const [decision] = (await read.today(client)).decisions;
+  assert.equal(decision!.snoozeRevision, 0);
+  const snooze = (body: Record<string, unknown>) =>
+    client.post(`${api}/decisions/${decision!.id}/snooze`, body);
+  const stored = () =>
+    setup.fixture.db
+      .prepare(
+        "SELECT snoozedUntil, snoozeRevision, revision FROM questions WHERE id = ?",
+      )
+      .get(decision!.id);
+  const hour = 3_600_000;
+
+  const first = {
+    commandId: randomUUID(),
+    until: Date.now() + hour,
+    expectedSnoozeRevision: 0,
+  };
+  const applied = await decided(await snooze(first));
+  assert.deepEqual(
+    [applied.snoozedUntil, applied.snoozeRevision, applied.revision],
+    [first.until, 1, decision!.revision],
+  );
+  // Without an expected revision it replaces whatever is there, and still moves it.
+  const later = Date.now() + 2 * hour;
+  const unchecked = await decided(
+    await snooze({ commandId: randomUUID(), until: later }),
+  );
+  assert.deepEqual(
+    [unchecked.snoozedUntil, unchecked.snoozeRevision],
+    [later, 2],
+  );
+  const before = { ...stored() };
+  for (const until of [Date.now() + 3 * hour, null])
+    assert.deepEqual(
+      await code(
+        await snooze({
+          commandId: randomUUID(),
+          until,
+          expectedSnoozeRevision: 1,
+        }),
+      ),
+      [409, "conflict"],
+    );
+  assert.deepEqual({ ...stored() }, before);
+
+  const ended = await decided(
+    await snooze({
+      commandId: randomUUID(),
+      until: null,
+      expectedSnoozeRevision: 2,
+    }),
+  );
+  assert.deepEqual([ended.snoozedUntil, ended.snoozeRevision], [null, 3]);
+  // The first command committed: its replay is no conflict, and applies nothing again.
+  const replayed = await decided(await snooze(first));
+  assert.deepEqual([replayed.snoozedUntil, replayed.snoozeRevision], [null, 3]);
+});
+
 test("an answered cab decision is in Today's Sent with no reply, redacted as its thread read shows it", async (t) => {
   const setup = await started(t);
   const { fixture, client } = setup;
