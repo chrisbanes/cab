@@ -1658,6 +1658,8 @@ test("any answer waits out an Undo window, which Escape ends with nothing sent a
   await chosen.getByText("Answering Harbour Inn…").waitFor();
   assert.deepEqual(sent, []);
   await until(() => recorded(f, hotel).status === "answered", 10_000);
+  // The page's request event can reach the test after the server has recorded the answer.
+  await until(() => sent.length === 1);
   assert.deepEqual(sent, [hotel]);
 });
 
