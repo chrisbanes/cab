@@ -13,7 +13,8 @@ cab is the only record: write no ledger or task state file, in the repository or
 ## Start, resume or lost context
 
 Call `cab_list_tasks` with the repository (`owner/repo`) and find your task by its id, or by
-`thread` equal to `yourThread`. Its note, history, issue and `pr`, the `questions` about it, and your
+`thread` equal to `yourThread`. When `yourThread` is null, pass your own T3 thread id as `yourThread`
+to each task tool. Its note, history, issue and `pr`, the `questions` about it, and your
 branch say where you are.
 
 If the brief is unclear, read the issue and the code first, then ask your lead. The task is what the

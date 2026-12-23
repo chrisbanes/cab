@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { z } from "zod";
+import { z } from "zod";
 import {
   ApiError,
   type AssistantAccess,
@@ -22,6 +22,9 @@ import {
   assistantRepositoryTaskUpdateSchema,
   assistantRepositoryUpdateSchema,
   type RepositoryTaskStage,
+  repositoryTaskChangesSchema,
+  repositoryTaskFilesSchema,
+  repositoryTaskWaitsForSchema,
   type ThreadFact,
   underWayStages,
 } from "./contracts.js";
@@ -169,8 +172,7 @@ export class Repositories {
 
   /** Hides a repository and its tasks; adding its name again reverses it. Safe to repeat. */
   remove(id: string, input: unknown, authorized: () => void) {
-    if (Object.keys((input as object | null) ?? {}).length)
-      throw new ApiError(400, "invalid-input");
+    z.object({}).strict().parse(input);
     const { db, now } = this.options;
     transaction(db, () => {
       authorized();
@@ -562,7 +564,10 @@ export class Repositories {
       updatedAt: row.updatedAt,
       finishedAt: row.finishedAt,
       history: events.map((event) => {
-        const changes = JSON.parse(event.changes) as Changes;
+        const changes: Changes = validated(
+          repositoryTaskChangesSchema,
+          JSON.parse(event.changes),
+        );
         return {
           at: event.createdAt,
           by: event.name,
@@ -643,8 +648,8 @@ function stored(row: TaskRow) {
     note,
     issue,
     pr,
-    waitsFor: JSON.parse(row.waitsFor) as string[],
-    files: JSON.parse(row.files) as string[],
+    waitsFor: validated(repositoryTaskWaitsForSchema, JSON.parse(row.waitsFor)),
+    files: validated(repositoryTaskFilesSchema, JSON.parse(row.files)),
     thread,
   } satisfies z.infer<typeof assistantRepositoryTaskUpdateSchema>;
 }

@@ -162,10 +162,15 @@ test("removing a repository hides its tasks, and adding it again brings them bac
     await started(t);
   const { id } = await repository();
   const task = await add({});
-  assert.equal(
-    (await operator.post(`${api}/repositories/${id}/remove`, {})).status,
-    200,
-  );
+  for (const [body, status] of [
+    [[], 400],
+    [5, 400],
+    [{}, 200],
+  ] as const)
+    assert.equal(
+      (await operator.post(`${api}/repositories/${id}/remove`, body)).status,
+      status,
+    );
   assert.equal((await today()).repositories, undefined);
   for (const response of [
     await agent.get(`${api}/repository-tasks?repository=octo%2Falpha`),

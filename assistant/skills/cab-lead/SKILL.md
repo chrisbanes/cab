@@ -16,7 +16,9 @@ repository or outside it.
 
 Call `cab_list_tasks` with the repository (`owner/repo`). It is everything you need to carry on:
 
-- `leadThread`: the thread that leads. If it is not `yourThread`, stop and tell the operator.
+- `leadThread`: the thread that leads. If it is not `yourThread`, stop and tell the operator. When
+  `yourThread` is null, cab wasn't told your thread: pass your own T3 thread id as `yourThread` to
+  each task tool. If you don't know it, ask the operator; never copy it from `leadThread`.
 - `slots`: how many tasks may be under way (planning, working, reviewing or merging) at once.
 - `mergeWithoutAsking`: whether you may merge without asking.
 - `tasks`: each with its stage, note, issue, `pr`, `waitsFor`, `files`, `thread` and history.
@@ -41,7 +43,8 @@ code and settle what you can yourself. Ask the operator only for what is theirs 
 ## Start a task
 
 Start a queued task when a slot is free, the tasks it waits for are done, and it would not change
-the same files as one under way. Leave a `held` task alone until the operator lets it go.
+the same files as one under way. Leave a `held` task alone until
+the operator tells you to start it, in this thread or in an answer in cab; then move it on yourself.
 
 1. Plan it in proportion to its size, and move it to `planning` while you do.
 2. Launch a T3 Code thread for it in its own worktree. Brief it with the goal, how to tell it is

@@ -53,10 +53,15 @@ test("a task's row gives its waits only before it starts, then its pull request 
   const waitsFor = [
     { id: "a", title: "A", stage: "working" as const },
     { id: "b", title: "B", stage: "done" as const },
+    { id: "c", title: "C", stage: "cancelled" as const },
   ];
   assert.equal(
     taskExcerpt(task({ stage: "queued", waitsFor, note: "Small" })),
     "Waits for 1 task · Small",
+  );
+  assert.equal(
+    taskExcerpt(task({ stage: "queued", waitsFor: waitsFor.slice(1) })),
+    "",
   );
   assert.equal(
     taskExcerpt(

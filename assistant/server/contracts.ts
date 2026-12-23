@@ -576,6 +576,12 @@ const repositoryTaskChanges = {
   files: repositoryTaskFields.files.optional(),
   thread: repositoryTaskFields.thread.nullable().optional(),
 };
+/** What one change to a task records, and its lists, as the database keeps them in JSON. */
+export const repositoryTaskChangesSchema = z
+  .object(repositoryTaskChanges)
+  .strict();
+export const repositoryTaskWaitsForSchema = repositoryTaskFields.waitsFor;
+export const repositoryTaskFilesSchema = repositoryTaskFields.files;
 /**
  * An agent changes a task: only the fields given, `null` clearing one. The last update wins, and
  * one that changes nothing records nothing, so it is safe to repeat and carries no `commandId`.

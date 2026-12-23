@@ -402,8 +402,10 @@ history entries of each unfinished task and none of a finished one.
 
 `T3CODE_THREAD_ID`, which T3 Code sets in an agent's environment, tells the server which thread calls.
 It is recorded with each change, and returned as `yourThread`. When `thread` is left out, a task under
-way that has none takes the calling thread, unless that thread is the repository's lead. Outside T3
-Code, or when a client does not pass the variable on, name `thread` yourself.
+way that has none takes the calling thread, unless that thread is the repository's lead. When a client
+does not pass the variable on, `yourThread` comes back null and the agent passes its own thread id as
+the optional `yourThread` argument, which all three tools take. The variable wins when both are given.
+cab does not check a thread the agent names.
 
 ## Waiting
 

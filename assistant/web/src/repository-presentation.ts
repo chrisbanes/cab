@@ -66,7 +66,9 @@ export function threadNote(
 export function waitingNote(
   task: Pick<AssistantRepositoryTask, "waitsFor">,
 ): string | null {
-  const left = task.waitsFor.filter(({ stage }) => stage !== "done").length;
+  const left = task.waitsFor.filter(
+    ({ stage }) => stage !== "done" && stage !== "cancelled",
+  ).length;
   return left ? `Waits for ${left === 1 ? "1 task" : `${left} tasks`}` : null;
 }
 

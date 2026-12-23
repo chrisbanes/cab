@@ -138,12 +138,19 @@ const taskWords = {
   thread: "The id of the T3 thread working the task",
 };
 
+/** The agent's own thread, for a client that does not pass T3 Code's environment on. */
+const yourThreadField = {
+  yourThread: taskShape.caller.describe(
+    "The id of the T3 thread you run in. Needed only when cab_list_tasks returns yourThread null; ignored when T3 Code already told this server",
+  ),
+};
+
 /**
- * The T3 thread this server's agent runs in, which T3 Code sets in its environment; undefined
- * elsewhere, or when it is not a thread id.
+ * The T3 thread this server's agent runs in: the one T3 Code sets in its environment, else the one
+ * the agent `said`, so it cannot claim another where T3 Code names it.
  */
-const callingThread = () =>
-  taskShape.caller.safeParse(process.env.T3CODE_THREAD_ID).data;
+const callingThread = (said: string | undefined) =>
+  taskShape.caller.safeParse(process.env.T3CODE_THREAD_ID).data ?? said;
 
 /**
  * What the server tells every client about using cab, from the cab skill: its description is
@@ -527,6 +534,7 @@ export async function serveMcp(
         thread: taskShape.thread.describe(
           `${taskWords.thread}. Left out, a task under way takes the T3 thread you run in, unless that is the repository's lead`,
         ),
+        ...yourThreadField,
         commandId: z
           .string()
           .optional()
@@ -535,12 +543,12 @@ export async function serveMcp(
           ),
       }),
     },
-    async ({ commandId = randomUUID(), ...task }, { signal }) => {
+    async ({ commandId = randomUUID(), yourThread, ...task }, { signal }) => {
       try {
         const added = await addRepositoryTask(outside(signal), {
           ...task,
           commandId,
-          caller: callingThread(),
+          caller: callingThread(yourThread),
         });
         return text(
           JSON.stringify({ apiVersion: assistantApiVersion, task: added }),
@@ -580,13 +588,14 @@ export async function serveMcp(
         thread: taskChanges.thread.describe(
           `${taskWords.thread}. Left out, a task under way with none takes the T3 thread you run in, unless that is the repository's lead`,
         ),
+        ...yourThreadField,
       }),
     },
-    async ({ id, ...changes }, { signal }) => {
+    async ({ id, yourThread, ...changes }, { signal }) => {
       try {
         const task = await updateRepositoryTask(outside(signal), id, {
           ...changes,
-          caller: callingThread(),
+          caller: callingThread(yourThread),
         });
         return text(JSON.stringify({ apiVersion: assistantApiVersion, task }));
       } catch (error) {
@@ -609,10 +618,11 @@ export async function serveMcp(
         repository: taskShape.repository.describe(
           "The repository's GitHub name, owner/repo",
         ),
+        ...yourThreadField,
       },
       annotations: { readOnlyHint: true },
     },
-    async ({ repository: name }, { signal }) => {
+    async ({ repository: name, yourThread }, { signal }) => {
       try {
         const { repository, questions, apiVersion } = await listRepositoryTasks(
           outside(signal),
@@ -631,7 +641,7 @@ export async function serveMcp(
               ),
             },
             questions,
-            yourThread: callingThread() ?? null,
+            yourThread: callingThread(yourThread) ?? null,
           }),
         );
       } catch (error) {

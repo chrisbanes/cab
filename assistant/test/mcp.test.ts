@@ -198,6 +198,34 @@ test("the task tools keep a task from its T3 thread and give everything about it
     [["Use the new font?", "open"]],
   );
 
+  // Without T3 Code's variable the agent names its thread; where it is set, it wins.
+  const elsewhere = await connect();
+  const yourThread = async (from: typeof lead, said?: string) =>
+    JSON.parse(
+      (
+        await from.call("cab_list_tasks", {
+          repository: "octo/alpha",
+          ...(said ? { yourThread: said } : {}),
+        })
+      ).text,
+    ).yourThread;
+  assert.equal(await yourThread(elsewhere), null);
+  assert.equal(await yourThread(elsewhere, "worker-2"), "worker-2");
+  assert.equal(await yourThread(worker, "lead-1"), "worker-1");
+  const own = await elsewhere.call("cab_add_task", {
+    repository: "octo/alpha",
+    title: "Paint the door",
+    stage: "working",
+    yourThread: "worker-2",
+  });
+  assert.equal(JSON.parse(own.text).task.thread, "worker-2");
+  const noted = await elsewhere.call("cab_update_task", {
+    id: task.id,
+    note: "Reviewed",
+    yourThread: "worker-2",
+  });
+  assert.equal(JSON.parse(noted.text).task.history.at(-1).thread, "worker-2");
+
   const absent = await lead.call("cab_list_tasks", { repository: "octo/no" });
   assert.equal(absent.isError, true);
   assert.match(absent.text, /not in cab\. The operator adds it in Settings/);
