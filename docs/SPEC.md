@@ -3712,8 +3712,8 @@ it never changes whether or when an alert is sent. The rules are in
 [assistant API v1](design/assistant-api.md#outside-decisions).
 
 The operator can add GitHub repositories, each with the T3 thread that leads it, its slots and whether
-it merges without asking. Outside agents then keep those repositories' tasks in cab. Today shows every
-open question in one Needs you section, in the order above, and the tasks under Working, Stopped, Up
+it merges without asking. Outside agents then keep those repositories' tasks in cab. Today shows the
+open questions no snooze hides in one Needs you section, in the order above, and the tasks under Working, Stopped, Up
 next, Held and Finished today, with a filter by repository. Opening a task shows its progress, details
 and history. cab runs none of these tasks. It reads whether a pull request has merged from GitHub and
 whether a thread is active from T3 Code, never from an agent, and says when it could not check. Today

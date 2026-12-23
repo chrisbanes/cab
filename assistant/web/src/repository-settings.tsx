@@ -188,11 +188,8 @@ export function RepositorySettings({
               repository={repository}
               client={client}
               session={session}
-              onSaved={refresh}
-              onRemoved={async () => {
-                setRemoved(repository.name);
-                await refresh();
-              }}
+              refresh={refresh}
+              onRemoved={() => setRemoved(repository.name)}
             />
           ))}
         </ul>
@@ -235,14 +232,14 @@ function RepositoryItem({
   repository,
   client,
   session,
-  onSaved,
+  refresh,
   onRemoved,
 }: {
   repository: AssistantRepository;
   client: AssistantClient;
   session: Session;
-  onSaved: () => Promise<void>;
-  onRemoved: () => Promise<void>;
+  refresh: () => Promise<void>;
+  onRemoved: () => void;
 }) {
   const saved = {
     leadThread: repository.leadThread,
@@ -262,12 +259,16 @@ function RepositoryItem({
         onSubmit={(event) => {
           event.preventDefault();
           void saving.run(async () => {
-            await client.updateRepository(
-              repository.id,
-              sent(settings),
-              session.csrfToken,
-            );
-            await onSaved();
+            try {
+              await client.updateRepository(
+                repository.id,
+                sent(settings),
+                session.csrfToken,
+              );
+            } finally {
+              // After any outcome, as for Add.
+              await refresh();
+            }
           });
         }}
       >
@@ -294,8 +295,15 @@ function RepositoryItem({
             aria-label={`Remove ${repository.name}`}
             onClick={() =>
               void removing.run(async () => {
-                await client.removeRepository(repository.id, session.csrfToken);
-                await onRemoved();
+                try {
+                  await client.removeRepository(
+                    repository.id,
+                    session.csrfToken,
+                  );
+                  onRemoved();
+                } finally {
+                  await refresh();
+                }
               })
             }
           >

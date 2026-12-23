@@ -135,6 +135,34 @@ test("opening a task shows its progress, details, questions and what happened, a
   await task.getByRole("heading", { name: "Fix the sign" }).waitFor();
 });
 
+test("a question's link opens its task though the task finished before today", async (t, browser) => {
+  const { credential, f, merge, page, working } = await twoRepositories(
+    t,
+    browser,
+  );
+  await f.service.repositories.updateTask(
+    working.id,
+    credential.id,
+    { stage: "done" },
+    f.service.access(),
+    () => {},
+  );
+  f.db
+    .prepare("UPDATE repository_tasks SET finishedAt = ? WHERE id = ?")
+    .run(Date.now() - 25 * 60 * 60_000, working.id);
+  await page.reload();
+  await page.locator(`#today-row-${merge.id}`).click();
+  await page.getByRole("link", { name: "About a task in octo/alpha" }).click();
+  await page
+    .locator(`#task-${working.id}`)
+    .getByRole("heading", { name: "Fix the sign" })
+    .waitFor();
+  // It stays open over a poll, and no section lists it.
+  await page.waitForResponse((r) => r.url().endsWith("/today"));
+  assert.ok(await page.locator(`#task-${working.id}`).isVisible());
+  assert.equal(await page.locator(`#today-row-${working.id}`).count(), 0);
+});
+
 test("on a phone a task opens from the list, goes back to it, and nothing runs off the side", async (t, browser) => {
   const { add, page } = await twoRepositories(t, browser);
   const long = await add("octo/beta", "a".repeat(200), {
@@ -192,6 +220,17 @@ test("Settings adds, changes, removes and restores a repository, and Today witho
     await add.getByLabel("GitHub repository").inputValue(),
     "octo/alpha",
   );
+
+  // A removal whose answer was lost still leaves the list as the service has it.
+  const removal = /\/repositories\/[^/]+\/remove$/;
+  await page.route(removal, async (route) => {
+    await route.fetch();
+    await route.abort();
+  });
+  await alpha.getByRole("button", { name: "Remove octo/alpha" }).click();
+  await alpha.waitFor({ state: "detached" });
+  await page.unroute(removal);
+  await addAlpha();
 
   await alpha.getByRole("button", { name: "Remove octo/alpha" }).click();
   await section

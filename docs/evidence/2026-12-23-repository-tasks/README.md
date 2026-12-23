@@ -2,7 +2,8 @@
 
 A live check of [#2327](https://github.com/chrisbanes/cab/issues/2327) by the agent that built it.
 
-- cab: this branch's build, `serve` on a free loopback port with a new, empty data directory and
+- cab: built from `e9bd6af4`, whose server, web app and skills are the same in `c5409ecf`. Later
+  commits were not run live. It was `serve` on a free loopback port with a new, empty data directory and
   `CAB_ASSISTANT_EVIDENCE_ISOLATION=1`. The installed cab was not touched.
 - Repositories: two private throwaway ones, `cab-2327-throwaway-a` and `-b`.
 - Leads: two real T3 Code threads on `claude-haiku-5-5`, runtime mode auto. Each folder held the

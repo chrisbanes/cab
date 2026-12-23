@@ -256,6 +256,8 @@ interface Shown {
   withdrawReason: string | null;
   /** The source its outside asker named, when it can be shown safely. */
   outsideSource?: AssistantDecision["source"];
+  /** The repository task it is about, when its repository's name can be shown safely. */
+  repositoryTask?: AssistantDecision["repositoryTask"];
   /** The reply its outside asker is owed, when one is. */
   reply?: AssistantDecision["reply"];
 }
@@ -2521,6 +2523,16 @@ export class Assistant {
           holdsUp,
           withdrawReason,
           ...(source ? { outsideSource: source } : {}),
+          ...(row.repositoryTaskId !== null &&
+          row.repositoryName !== null &&
+          intact([row.repositoryName], excluded)
+            ? {
+                repositoryTask: {
+                  id: row.repositoryTaskId,
+                  repository: row.repositoryName,
+                },
+              }
+            : {}),
           ...(reply ? { reply } : {}),
         }
       : withheld;
@@ -2665,14 +2677,7 @@ function decision(
           },
         }
       : {}),
-    ...(row.repositoryTaskId !== null && row.repositoryName !== null
-      ? {
-          repositoryTask: {
-            id: row.repositoryTaskId,
-            repository: row.repositoryName,
-          },
-        }
-      : {}),
+    ...(shown.repositoryTask ? { repositoryTask: shown.repositoryTask } : {}),
     ...(shown.outsideSource ? { source: shown.outsideSource } : {}),
     ...(shown.reply ? { reply: shown.reply } : {}),
   };

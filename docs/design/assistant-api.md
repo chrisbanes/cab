@@ -366,7 +366,7 @@ parameter is `400 invalid-input`. Decisions cab tasks or other credentials asked
 
 `POST /decisions/{decisionId}/update` replaces the content of one it asked, with `read-write`
 scope, matched by the decision's id alone. The body is strict: `POST /decisions`' fields without
-`threadId`, `subject` and `source`, under the same limits, headline rules, expiry rules and secret
+`threadId`, `subject`, `source` and `repositoryTaskId`, under the same limits, headline rules, expiry rules and secret
 refusal. It replaces every content field, so an omitted `deadline`, `preparationMinutes`,
 `expiresAt`, `context`, `evidence`, `stopped` or `holdsUp` is cleared. The decision keeps its id,
 thread, subject, source, `createdAt` and snooze, and takes `updatedAt` now and a new `revision`, so an answer or
@@ -503,7 +503,8 @@ cab stores the slots and merge setting and gives them to agents; it does not enf
 
 **The agents' part.** Any `read-write` credential may add a task to any repository in cab, or update
 one. An update holds only what changed; `null` clears `note`, `issue`, `pr` or `thread`. The last
-update wins, and one that changes nothing records nothing.
+update wins, and one that changes nothing records nothing. It has no `commandId`: repeating one is a new
+update, which undoes any made since, so read the task again after an unknown outcome.
 
 ```ts
 task = {
@@ -544,7 +545,8 @@ or the thread of any task under way is running or was active in the last 60 minu
 none was active. Today shows a quiet lead with when it was last heard from. It never sends an alert.
 
 **Questions.** An outside decision may name its task with `repositoryTaskId`; one that is not a task
-of a repository in cab is `400 invalid-input`. Reads then give it `repositoryTask: {id, repository}`.
+of a repository in cab is `400 invalid-input`. Reads then give it `repositoryTask: {id, repository}`,
+left out while the repository's name holds a configured secret or the exclusions can't be read.
 `questions` lists those about the tasks listed, open, answered and dismissed, whichever credential
 asked, so a lead that lost its context reads the operator's answers there. A question without a
 task behaves as described under [Outside decisions](#outside-decisions).

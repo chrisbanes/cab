@@ -298,7 +298,10 @@ export const assistantDecisionSchema = z
       .object({ credentialId: uuid, name: z.string().min(1).max(64) })
       .strict()
       .optional(),
-    /** The repository task its outside asker said it is about; absent without one, or once its repository is removed. */
+    /**
+     * The repository task its outside asker said it is about; absent without one, once its
+     * repository is removed, or on reads while the repository's name can't be shown safely.
+     */
     repositoryTask: z
       .object({ id: uuid, repository: z.string() })
       .strict()
@@ -584,7 +587,8 @@ export const repositoryTaskWaitsForSchema = repositoryTaskFields.waitsFor;
 export const repositoryTaskFilesSchema = repositoryTaskFields.files;
 /**
  * An agent changes a task: only the fields given, `null` clearing one. The last update wins, and
- * one that changes nothing records nothing, so it is safe to repeat and carries no `commandId`.
+ * one that changes nothing records nothing. It carries no `commandId`: a repeat is a new update, which
+ * undoes any made since.
  */
 export const assistantRepositoryTaskUpdateSchema = z
   .object({ ...repositoryTaskChanges, ...callerField })

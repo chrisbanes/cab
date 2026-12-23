@@ -165,6 +165,7 @@ T3 Code only. `connect` installs neither. To use them, copy or link both directo
 agent's skills directory, such as `~/.claude/skills/` or `~/.codex/skills/`:
 
 ```sh
+mkdir -p ~/.claude/skills
 cp -R "$(npm root -g)/@chrisbanes/cab/assistant/skills/"cab-{lead,task} ~/.claude/skills/
 ```
 

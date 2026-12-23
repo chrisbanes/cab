@@ -571,7 +571,7 @@ export async function serveMcp(
     {
       description:
         "Change a repository task: send only what changed, null to clear a field. Update it as the work moves on, " +
-        "whoever does it; the last update wins and is safe to repeat. Returns {apiVersion, task} as JSON.",
+        "whoever does it; the last update wins. When you can't tell whether one was recorded, read the task again before you repeat it. Returns {apiVersion, task} as JSON.",
       inputSchema: z.strictObject({
         id: z.string().describe("task.id from cab_add_task or cab_list_tasks"),
         title: taskChanges.title.describe(taskWords.title),

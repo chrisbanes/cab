@@ -293,6 +293,31 @@ test("a task refuses a secret, and a wait for itself or for another repository's
     );
 });
 
+test("a thread id or repository name that later becomes a secret is left out of links and questions", async (t) => {
+  const { add, agent, f, list, repository, today } = await started(t);
+  await repository("octo/hush-hush-alpha", { leadThread: "hush-hush-lead" });
+  const task = await add({
+    repository: "octo/hush-hush-alpha",
+    stage: "working",
+    thread: "hush-hush-worker",
+  });
+  assert.ok(task.threadLinks);
+  const asked = await agent.post(`${api}/decisions`, {
+    commandId: randomUUID(),
+    question: "Merge it?",
+    repositoryTaskId: task.id,
+  });
+  assert.equal(asked.status, 201);
+  await f.secret("hush-hush-worker", "hush-hush-lead", "hush-hush-alpha");
+  const read = (await list("octo/hush-hush-alpha")).repository;
+  assert.equal(read.lead.links, null);
+  assert.equal(read.tasks[0]!.threadLinks, null);
+  assert.ok(!JSON.stringify(read.tasks).includes("hush-hush-worker"));
+  const [question] = (await today()).decisions;
+  assert.equal(question!.question, "Merge it?");
+  assert.equal(question!.repositoryTask, undefined);
+});
+
 test("the lead's own updates never make it a task's thread; the agent working the task's do", async (t) => {
   const { add, repository, update } = await started(t);
   await repository();

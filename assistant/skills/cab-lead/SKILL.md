@@ -43,13 +43,15 @@ code and settle what you can yourself. Ask the operator only for what is theirs 
 ## Start a task
 
 Start a queued task when a slot is free, the tasks it waits for are done, and it would not change
-the same files as one under way. Leave a `held` task alone until
-the operator tells you to start it, in this thread or in an answer in cab; then move it on yourself.
+the same files as one under way. Leave a `held` task alone until the
+operator tells you to start it, in this thread or in an answer in cab; then move it on yourself.
 
 1. Plan it in proportion to its size, and move it to `planning` while you do.
 2. Launch a T3 Code thread for it in its own worktree. Brief it with the goal, how to tell it is
    done, what is out of scope, the checks to run, the repository and the task's id. Tell it to
-   follow the `cab-task` skill, and give it the skill's text if it does not have it.
+   follow the `cab-task` skill, and give it the skill's text if it does not have it. Put the task's
+   id in the thread's title. When a task in `planning` has no thread, look in T3 Code for one with
+   that title before you launch: an earlier launch may not have been recorded.
 3. Set the task's `thread` and stage with `cab_update_task`.
 
 The task's own agent then keeps its stage, note and pull request up to date. Correct the record when
@@ -61,6 +63,10 @@ yourself follows `cab-task` too.
 Review and the required checks always come first, whatever the merge setting. Read the change
 against what was asked, or have a thread that did not write it do so, and send findings back until
 they are settled.
+
+Call `cab_list_tasks` again right before each merge, and follow what it returns then. If
+`mergeWithoutAsking` is now false, do not merge without an approval. If you are no longer the lead, or
+the repository is gone, do not merge.
 
 - `mergeWithoutAsking` is false: ask before each merge with `cab_ask`, giving the `task` id and
   what you checked. Say in the question which pull request, and in `context` its head commit.

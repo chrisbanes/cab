@@ -39,8 +39,10 @@ Plan in proportion to the task. Run the checks the brief names and report what t
 included. Someone who did not write the change reviews it, and you repair what they find. Review and
 the required checks always come before a merge.
 
-Your lead merges unless the brief says you do. If you do, read the repository's `mergeWithoutAsking`:
-when it is false, ask with `cab_ask`, giving the `task` id, before you merge.
+Your lead merges unless the brief says you do. If you do, call `cab_list_tasks` right before you merge
+and follow the `mergeWithoutAsking` it returns then. When it is false, ask first with `cab_ask`, giving
+the `task` id, which pull request, and in `context` its head commit. An approval covers that commit
+only: if the pull request changes after it, ask again.
 
 ## Asking the operator
 

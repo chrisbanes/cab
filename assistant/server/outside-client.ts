@@ -298,7 +298,7 @@ export async function addRepositoryTask(
   );
 }
 
-/** Changes the fields given of a task; safe to repeat. */
+/** Changes the fields given of a task; a repeat is a new update. */
 export async function updateRepositoryTask(
   connection: OutsideConnection,
   id: string,

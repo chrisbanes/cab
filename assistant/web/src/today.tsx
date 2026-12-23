@@ -2355,10 +2355,18 @@ export function Today({
   // Plain `/today` keeps the decision it opened while that stays open, else the first; after a
   // gone address ("") it opens nothing until the operator picks one.
   const [auto, setAuto] = useState<string | null>(null);
+  // A question can link to a task no section lists any more, as one finished before today.
+  const linked = useMemo<Item | null>(() => {
+    for (const { name, tasks } of repositories ?? [])
+      for (const task of tasks)
+        if (task.id === addressed)
+          return { kind: "task", id: task.id, task, repository: name };
+    return null;
+  }, [repositories, addressed]);
   // An address shows only its own item, never a stand-in the keys could answer.
   const selected =
     addressed !== null
-      ? (items.find((i) => i.id === addressed) ?? null)
+      ? (items.find((i) => i.id === addressed) ?? linked)
       : auto === ""
         ? null
         : (items.find((i) => i.id === auto && i.kind === "decision") ??
@@ -2481,7 +2489,7 @@ export function Today({
     if (
       addressed !== null &&
       (state.fetchedAt ?? 0) >= mountedAt.current &&
-      !items.some((i) => i.id === addressed) &&
+      selected === null &&
       before.selected?.id !== addressed
     ) {
       setAnnouncement("That question is no longer in Today.");
@@ -2491,7 +2499,8 @@ export function Today({
     }
     const gone = before.selected;
     if (!gone) return;
-    const now = items.find((i) => i.id === gone.id);
+    const now =
+      selected?.id === gone.id ? selected : items.find((i) => i.id === gone.id);
     // An item stays open as it changes, except a decision that leaves the open ones.
     if (now && (gone.kind !== "decision" || now.kind === "decision")) return;
     // A reply, answer or task that left stays where it was, without opening a neighbour.

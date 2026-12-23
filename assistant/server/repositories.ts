@@ -508,7 +508,7 @@ export class Repositories {
             )
           : "idle",
         lastActiveAt: lead?.lastActiveAt ?? null,
-        links: this.links(row.leadThread, environmentId),
+        links: this.links(row.leadThread, excluded, environmentId),
       },
       tasks: tasks.map((task) =>
         this.shownTask(task, row.name, excluded, environmentId),
@@ -555,7 +555,9 @@ export class Repositories {
       files: task.files.map(safe),
       thread: maybe(task.thread),
       threadLinks:
-        task.thread === null ? null : this.links(task.thread, environmentId),
+        task.thread === null
+          ? null
+          : this.links(task.thread, excluded, environmentId),
       threadFact:
         task.thread === null || finished(task.stage)
           ? null
@@ -592,14 +594,26 @@ export class Repositories {
     };
   }
 
-  /** The links that open a T3 thread; null while T3's environment id cannot be read. */
-  private links(threadId: string, environmentId: string | undefined) {
-    return environmentId === undefined
-      ? null
-      : shownSource(
-          { app: "t3", environmentId, threadId },
-          this.options.t3WebUrl(),
-        ).links;
+  /**
+   * The links that open a T3 thread; null while T3's environment id cannot be read, or when one
+   * holds a secret, as a thread stored before it became one does.
+   */
+  private links(
+    threadId: string,
+    excluded: readonly string[] | undefined,
+    environmentId: string | undefined,
+  ) {
+    if (environmentId === undefined) return null;
+    const { links } = shownSource(
+      { app: "t3", environmentId, threadId },
+      this.options.t3WebUrl(),
+    );
+    return intact(
+      [threadId, links.app, links.web].filter((link) => link !== null),
+      excluded,
+    )
+      ? links
+      : null;
   }
 }
 
