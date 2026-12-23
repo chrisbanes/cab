@@ -282,9 +282,10 @@ fixed application dimensions.
   bar at the question's end: one growing field ("Write your answer", or "Your own words"
   labelled for the custom text) with a round arrow icon button named "Send", kept at the bottom of what
   scrolls and, on a phone in Today, fixed above the keyboard and home indicator. On desktop
-  Enter in the bar sends and Shift+Enter starts a line; Escape leaves the bar for the card.
+  Enter in the bar sends and Shift+Enter starts a line; Enter in an empty bar does nothing;
+  Escape leaves the bar for the card.
   Words shorter or longer than the question allows are refused at once and stay to fix. An
-  optional question may be answered blank: Send works with an empty bar, and a lone optional
+  optional question may be answered blank: the Send button works with an empty bar, and a lone optional
   single choice without one has an "Answer without choosing" button in the bottom bar.
   Several questions, or a multiple choice, keep their radio buttons and checkboxes with one
   Answer button in the same bottom bar; an incomplete answer is refused at once.

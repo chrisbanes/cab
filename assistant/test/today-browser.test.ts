@@ -1584,6 +1584,48 @@ test("own words in the message bar are never replaced by a key, and Enter in the
   });
 });
 
+test("Enter in an empty message bar does nothing, and Send answers an optional question blank", async (t, browser) => {
+  const { f, page } = await signedInPage(t, browser);
+  const [id] = await askedThree(f, page, [
+    {
+      form: {
+        version: 1,
+        questions: [
+          {
+            id: "note",
+            kind: "free-text",
+            label: "Anything else I should know?",
+            required: false,
+          },
+        ],
+      },
+    },
+  ]);
+  assert.ok(id);
+  const sent = answersSent(page);
+  await page.getByRole("link", { name: "Today" }).click();
+  const card = page.locator(`#decision-${id}`);
+  await openCard(card);
+  const field = card.getByRole("textbox", {
+    name: "Anything else I should know?",
+  });
+  await card.focus();
+  await page.keyboard.press("Enter");
+  await field.waitFor();
+  assert.equal(await focusedId(page), await field.getAttribute("id"));
+  for (const text of ["", "   "]) {
+    await field.fill(text);
+    await field.press("Enter");
+    assert.equal(await undoBar(page).count(), 0);
+    assert.equal(await focusedId(page), await field.getAttribute("id"));
+  }
+  await page.waitForTimeout(5500);
+  assert.deepEqual(sent, []);
+  await field.fill("");
+  await card.getByRole("button", { name: "Send", exact: true }).click();
+  await undoBar(page).getByText("Answering with no answer").waitFor();
+});
+
 test("a decision shows what the agent checked above its options, as text, with links only for http and https", async (t, browser) => {
   const { f, page } = await signedInPage(t, browser);
   const hotel = {
