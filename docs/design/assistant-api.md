@@ -42,7 +42,7 @@ and `/api/logout`.
 | `GET /inbox` | no query, `view=archived` or `view=snoozed` | `200` with one row per Inbox thread, or per archived or snoozed thread |
 | `GET /search` | `q` only | `200` with the threads whose shown title or text holds `q`, newest activity first |
 | `POST /threads/{threadId}/pin` | `{pinned}` | `200` with `{apiVersion: 1, threadId, pinnedAt}` |
-| `GET /today` | no query | `200` with the open decisions, the undelivered replies and the reading list |
+| `GET /today` | no query | `200` with the open decisions, the undelivered replies, the recent answers and the reading list |
 | `GET /events` | no query | `200` with a `text/event-stream` of content-free `changed` events; see [Events](#events) |
 | `POST /decisions/{decisionId}/answer` | `{commandId, expectedRevision, answers}` | `200` with the decision |
 | `POST /decisions/{decisionId}/dismiss` | `{commandId, expectedRevision}` | `200` with the decision |
@@ -203,12 +203,16 @@ and brought back by a watch gap, see [Watches](#watches), or by a finding's deci
 [Findings](#findings)), newest activity first,
 counting its open decisions, never its Notices; `view=archived` lists the archived threads and `view=snoozed` the
 threads whose snooze is in force instead. `GET /today`
-returns `{apiVersion: 1, decisions, snoozed, undelivered, reading, nextCheckInAt, threadTitles}`: every open decision across threads,
+returns `{apiVersion: 1, decisions, snoozed, undelivered, sent, reading, nextCheckInAt, threadTitles}`: every open decision across threads,
 archived ones included, oldest first (by when it was asked, and questions asked in the same
 millisecond in the order they were recorded), that no snooze hides or that is at risk despite one;
 then `snoozed: [{decision, until}]`, the open decisions a snooze hides, each with when it
 wakes; `undelivered`, the settled outside decisions whose reply failed and has not been
-acknowledged, oldest failure first, which raise no alert; and a separate reading list of each thread's latest shown agent reply that no watch
+acknowledged, oldest failure first, which raise no alert; `sent`, the decisions answered in the
+last 24 hours across threads, archived ones included, newest answer first and at most 20 (one
+whose reply failed is in `undelivered` instead and never returns to `sent`; dismissed, expired and
+withdrawn decisions are not answers), each as its thread's read shows it, which count toward
+nothing that needs the operator; and a separate reading list of each thread's latest shown agent reply that no watch
 run gave, newest first, each entry carrying that reply's live `nextSteps` when it has any (see
 [Next steps](#next-steps)); `nextCheckInAt` is the next configured check-in (see
 [Attention](#attention)), or null when none is configured; `threadTitles` maps the id of
@@ -220,8 +224,8 @@ is the decision last answered in the same thread before that one was asked; it i
 that answer is withheld, on a decision with `follows` and on a Notice. The web app's Today shows it under
 the card's title as "Earlier: you chose …" with the day, linked to that decision in the thread.
 The web app lists Today in sections: At risk, by earliest deadline, then Stopped on you
-(`stopped`), Holding up work (`holdsUp`), Waiting on you, Not delivered, Notices, Snoozed and
-Reading. A decision shows once, in the first section it fits, and each section but At risk keeps
+(`stopped`), Holding up work (`holdsUp`), Waiting on you, Not delivered, Notices, Snoozed, Sent
+and Reading. A decision shows once, in the first section it fits, and each section but At risk keeps
 the service's order. Sections are presentation only: `decisions` keeps its own order, and each
 decision is still answered, dismissed or snoozed on its own.
 
@@ -391,10 +395,11 @@ to it.
 Answering or dismissing an outside decision whose `source` is `t3`, or `web` with a
 `replyWebhook`, records the reply its asker is owed in the same transaction; one that expires
 unsettled is recorded within 30 seconds. A snooze, an update, a withdrawal, a `github` source or no
-webhook records none. Reads show it as `reply: {status, failure, text}`: `status` is
-`pending` while cab retries it, `delivered`, or `failed`, with `failure` cab's short reason
-(never the provider's text) and `text` the reply as cab would send it, redacted at read time
-(null unless failed, or when it cannot be shown safely). The service delivers one reply at a
+webhook records none. Reads show it as `reply: {status, failure, deliveredAt, text}`: `status`
+is `pending` while cab retries it, `delivered`, or `failed`, with `failure` cab's short reason
+(never the provider's text), `deliveredAt` when it was delivered (null until then) and `text` the
+reply as cab would send it, redacted at read time (null unless failed, or when it cannot be shown
+safely). The service delivers one reply at a
 time, every 30 seconds, retrying a transient failure after 30 seconds and then at doubling
 intervals up to an hour, for a day; a revoked or expired credential, one no longer allowed the source's
 app, another machine's T3 thread, a thread T3 does not know or a webhook's 4xx (other than 408 and 429) fails it at once. The

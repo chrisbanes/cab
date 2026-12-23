@@ -75,6 +75,7 @@ import {
   recordedAnswer,
   replyNote,
   sourceLink,
+  sentNote,
   settledElsewhereNote,
   snoozeChoices,
   snoozingLabel,
@@ -1055,9 +1056,12 @@ export function DecisionCard({
         <span className="tool-label">End snooze</span>
       </button>
     );
+  // A settled decision's deadline or snooze no longer applies; only a failed reply still asks.
   const chip = unconfirmed
     ? notConfirmedChip
-    : decisionChip(decision, Date.now(), null);
+    : open || decision.reply?.status === "failed"
+      ? decisionChip(decision, Date.now(), null)
+      : null;
   // Snooze, Dismiss and the source in one bar above the question; a phone's open Today question
   // has them in the ink header instead.
   const toolbar = (
@@ -1913,7 +1917,8 @@ type Reading = AssistantTodayResponse["reading"][number];
 type Item = TodayItem<AssistantDecision, Reading>;
 
 /** The element of Today's question pane that shows an item, which takes focus when it opens. */
-const paneId = (item: Pick<Item, "kind" | "id">) => `${item.kind}-${item.id}`;
+const paneId = (item: Pick<Item, "kind" | "id">) =>
+  `${item.kind === "sent" ? "decision" : item.kind}-${item.id}`;
 
 /** A row of Today's list: who asked, when, one state chip and the title; it opens the item. */
 function TodayRow({
@@ -1935,18 +1940,19 @@ function TodayRow({
       : item.decision,
     now,
   );
-  const chip =
-    item.kind === "reading"
-      ? null
-      : unconfirmed
-        ? notConfirmedChip
-        : decisionChip(
-            item.kind === "snoozed"
-              ? { ...item.decision, snoozedUntil: item.until }
-              : item.decision,
-            now,
-            null,
-          );
+  // Reading and Sent rows ask nothing: quieter, with no chip.
+  const quiet = item.kind === "reading" || item.kind === "sent";
+  const chip = quiet
+    ? null
+    : unconfirmed
+      ? notConfirmedChip
+      : decisionChip(
+          item.kind === "snoozed"
+            ? { ...item.decision, snoozedUntil: item.until }
+            : item.decision,
+          now,
+          null,
+        );
   return (
     <li>
       <a
@@ -1954,7 +1960,7 @@ function TodayRow({
         className="today-row"
         href={`/today/${item.id}`}
         aria-current={current || undefined}
-        data-quiet={item.kind === "reading" || undefined}
+        data-quiet={quiet || undefined}
         onClick={onFollow}
       >
         <span className="today-row-frame metadata">
@@ -1979,8 +1985,33 @@ function TodayRow({
             {item.reading.text}
           </span>
         )}
+        {item.kind === "sent" && (
+          <span className="today-row-excerpt metadata muted">
+            <SentLine decision={item.decision} />
+          </span>
+        )}
       </a>
     </li>
+  );
+}
+
+/** A Sent answer's row and pane line: where it stands, when, then what was answered. */
+function SentLine({ decision }: { decision: AssistantDecision }) {
+  const { words, at, answered } = sentNote(
+    decision,
+    refusedHere.has(decision.id),
+  );
+  return (
+    <>
+      {words}
+      {at !== null && (
+        <>
+          {" "}
+          <When at={at} />
+        </>
+      )}
+      {answered && ` · ${answered}`}
+    </>
   );
 }
 
@@ -2092,6 +2123,9 @@ export function TodayReadProvider({
 
 // Where the phone's list was scrolled when a row opened, so Back returns there.
 let listScroll = 0;
+// Answered decisions this tab's own answer or dismissal lost to, which their Sent rows say.
+// shortcut: in-tab only; persist alongside pending actions if the operator asks.
+const refusedHere = new Set<string>();
 
 /** The waiting count, where a decision whose action's window runs is gone until Undo or a failure. */
 const waitingLeft = (
@@ -2145,7 +2179,7 @@ function useKeyboardInset() {
 
 /**
  * Today: a list of every open decision no snooze hides (and any at risk despite one), the
- * replies not delivered, the Notices, the snoozed and each thread's latest reply, in sections,
+ * replies not delivered, the Notices, the snoozed, the recent answers and each thread's latest reply, in sections,
  * beside the one item open at `/today/<id>` (design/DESIGN.md "Today"). Plain `/today` opens the
  * first decision beside the list, and on a phone shows the list alone. J and K move between
  * items from anywhere on the page. When the open decision leaves, the next one opens, else the
@@ -2215,6 +2249,7 @@ export function Today({
                 !closed.has(decision.id) && !hidden.has(decision.id),
             ),
             undelivered: today.undelivered,
+            sent: today.sent,
             reading: today.reading,
           })
         : [],
@@ -2285,6 +2320,7 @@ export function Today({
             await client.readThread(action.threadId).catch(() => null)
           )?.thread.decisions.find((d) => d.id === action.decisionId);
           if (current && current.status !== "open") {
+            if (current.status === "answered") refusedHere.add(current.id);
             leftNote.current = {
               id: current.id,
               text: settledElsewhereNote(current),
@@ -2356,7 +2392,15 @@ export function Today({
     const now = items.find((i) => i.id === gone.id);
     // An item stays open as it changes, except a decision that leaves the open ones.
     if (now && (gone.kind !== "decision" || now.kind === "decision")) return;
-    if (gone.kind === "reading") return;
+    // A reply or answer that left stays where it was, without opening a neighbour.
+    if (gone.kind === "reading" || gone.kind === "sent") {
+      if (addressed === gone.id) {
+        setAnnouncement("That question is no longer in Today.");
+        setAuto("");
+        onSelect(null, true);
+      }
+      return;
+    }
     const peers = (list: Item[]) =>
       list.filter((i) => i.kind === gone.kind).map((i) => i.id);
     const next = focusAfterLeaving(
@@ -2416,6 +2460,24 @@ export function Today({
           leftNote.current = { id: item.id, text: "Reply marked done." };
         }}
       />
+    ) : item.kind === "sent" ? (
+      // Settled, the card is read-only: no answer, snooze or dismiss.
+      <div key={item.id} className="decision-sent">
+        <p className="body">
+          <SentLine decision={item.decision} />
+        </p>
+        <DecisionCard
+          key={`${item.id}:${item.decision.revision}`}
+          decision={item.decision}
+          client={client}
+          session={session}
+          threadLink
+          today
+          active
+          headerSlot={headerSlot}
+          onSnoozed={() => void refresh()}
+        />
+      </div>
     ) : null;
 
   return (
@@ -2517,7 +2579,8 @@ export function Today({
             </a>,
             headerSlot,
           )}
-        {elsewhere && (
+        {/* Its Sent row, when open, shows it already. */}
+        {elsewhere && selected?.id !== elsewhere.id && (
           <div className="decision-elsewhere">
             <p className="body">{settledElsewhereNote(elsewhere)}</p>
             <DecisionCard

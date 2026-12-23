@@ -1165,6 +1165,13 @@ html,
   background: none;
 }
 
+/* A Sent answer's pane: where it stands, above its read-only card. */
+.decision-sent {
+  display: grid;
+  max-width: 640px;
+  gap: var(--space-12);
+}
+
 .today-detail > .decision:focus-visible {
   outline-offset: var(--space-8);
 }

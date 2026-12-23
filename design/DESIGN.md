@@ -325,11 +325,17 @@ fixed application dimensions.
   The list has sections in this order, each titled in plain 15/600 text with a regular-weight
   muted count, and an empty section is left out: At risk (any card at risk, Notices included,
   by deadline), Stopped on you (the agent says it cannot continue), Holding up work (it says what
-  waits on the answer), Waiting on you, Not delivered, Notices, Snoozed, Reading. An item shows
+  waits on the answer), Waiting on you, Not delivered, Notices, Snoozed, Sent, Reading. An item shows
   once, in the first section it fits. There are no thread groups. A row is one link: the frame
   (avatar, asker, state chip and time asked) over the
   title, 15/600, which wraps to two lines before an ellipsis; a Reading row adds a one-line
-  excerpt and quieter text. The open row is marked with `aria-current` and a
+  excerpt and quieter text. A Sent row is as quiet, with no chip, and its excerpt says where the
+  answer stands, then what was answered: "Queued to T3 Code" while its reply waits, "Delivered
+  2:05 PM", or "Recorded 2:02 PM" when no reply is owed (cab's own question, or an asker that
+  collects the answer itself), the time written as the row's own with the full date as its title;
+  "Already answered elsewhere: ‹answer›. Yours was not sent." when this tab's own answer was
+  refused for it, until a reload. Sent lists the last 24 hours' answers, at most 20, newest
+  first. The open row is marked with `aria-current` and a
   change of ground (`--overlay`), with no side stripe; on a phone, where the list stands
   alone, no row is marked.
 
@@ -340,7 +346,7 @@ fixed application dimensions.
   cue. The count and Today's list come from one read, made on sign-in, on each change, when
   the tab is shown, and every 5 seconds while Today is open. Only an open Today reads it on a
   timer, but a read after a change, after the change stream reconnects or when the tab is
-  shown still renews the sign-in, on any page. Notices and Reading never count, and a snoozed
+  shown still renews the sign-in, on any page. Notices, Sent and Reading never count, and a snoozed
   decision counts only while it is at risk and listed under At risk.
   When the count is unknown, before the first read or after a failed one, the sign and count keep their last
   state; before any read the sign is unlit with no count. With nothing waiting, and the count
@@ -413,6 +419,7 @@ fixed application dimensions.
   | Not confirmed | `CircleAlert` "Not confirmed", solid amber, while an answer or dismissal's outcome is unknown | Agent's, with the warning and Retry | Retry and Discard |
   | Snoozed | `AlarmClock` "Snoozed · until 13:00"; an at-risk snoozed card shows At risk instead and stays under At risk | Title, context and Open in thread | End snooze; "Snoozed with its thread" instead when its thread's snooze hides it |
   | Reply not delivered | `CircleX` "Reply not delivered" (`--risk` text) | The recorded answer; the failure as the context line, shown whole; Open in ‹source› and Open in thread | Copy reply, Done |
+  | Sent | None; its row's excerpt line shows above the card | The question with its recorded answer, read-only; Open in ‹source› and Open in thread | None |
   | Asks nothing (a Notice) | "Expires 18:00" | Agent's | Dismiss |
 
   On a narrow frame the asker's name shows whole. Today counts Notices apart from decisions ("2 decisions, 1 Notice"), and a Notice's copy never

@@ -25,6 +25,7 @@ import {
   settledAnnouncement,
   settledNote,
   sourceLink,
+  sentNote,
   settledElsewhereNote,
   signOutBlockedNote,
   snoozeChoices,
@@ -84,15 +85,15 @@ test("a decision settled elsewhere names what happened and the answer recorded",
     settledElsewhereNote(
       decision({ answers: { choice: { optionIds: ["owners"], text: "" } } }),
     ),
-    "Already answered elsewhere: Team owners.",
+    "Already answered elsewhere: Team owners. Yours was not sent.",
   );
   assert.equal(
     settledElsewhereNote(decision({ answers: null })),
-    "Already answered elsewhere.",
+    "Already answered elsewhere. Yours was not sent.",
   );
   assert.equal(
     settledElsewhereNote(decision({ status: "dismissed" })),
-    "Already dismissed elsewhere.",
+    "Already dismissed elsewhere. Yours was not sent.",
   );
   // A redacted decision has no form, so nothing it recorded is shown.
   assert.equal(
@@ -102,7 +103,7 @@ test("a decision settled elsewhere names what happened and the answer recorded",
         answers: { choice: { optionIds: ["owners"], text: "" } },
       }),
     ),
-    "Already answered elsewhere.",
+    "Already answered elsewhere. Yours was not sent.",
   );
 });
 
@@ -299,7 +300,12 @@ test("a decision's chip shows its most pressing state, with local times", () => 
       next,
       "en-GB",
     );
-  const failed = { status: "failed", failure: "offline", text: null } as const;
+  const failed = {
+    status: "failed",
+    failure: "offline",
+    deliveredAt: null,
+    text: null,
+  } as const;
   assert.deepEqual(
     chip({ reply: failed, atRisk: true, deadline: at(19, 12) }),
     {
@@ -383,7 +389,7 @@ test("a decision's reply says where delivery to its source stands, with why it f
   const reply = (
     status: "pending" | "delivered" | "failed",
     failure: string | null = null,
-  ) => ({ status, failure, text: null });
+  ) => ({ status, failure, deliveredAt: null, text: null });
   assert.equal(
     replyNote({ source: t3, reply: reply("pending") }),
     "Sending reply to T3 Code",
@@ -694,7 +700,57 @@ test("a withdrawn decision says why: its reason, that it expired, or plainly wit
   assert.equal(withdrawn({ expiresAt: null, disposedAt: null }), "Withdrawn");
 });
 
-test("Today lists At risk by urgency, then Stopped on you, Holding up work, Waiting on you, Not delivered, Notices, Snoozed and Reading, leaving out empty sections", () => {
+test("a Sent answer says it is queued, delivered or recorded with when and what, or that this tab's answer lost to it", () => {
+  const t3 = { app: "t3" as const, links: { app: null, web: null } };
+  const reply = (
+    status: "pending" | "delivered",
+    deliveredAt: number | null,
+  ) => ({ status, failure: null, deliveredAt, text: null });
+  const answered = decision({
+    disposedAt: 2_000,
+    answers: { choice: { optionIds: ["owners"], text: "" } },
+  });
+  assert.deepEqual(
+    sentNote({ ...answered, source: t3, reply: reply("pending", null) }, false),
+    { words: "Queued to T3 Code", at: null, answered: "Team owners" },
+  );
+  assert.deepEqual(
+    sentNote({ ...answered, reply: reply("pending", null) }, false),
+    { words: "Queued", at: null, answered: "Team owners" },
+  );
+  assert.deepEqual(
+    sentNote(
+      { ...answered, source: t3, reply: reply("delivered", 3_000) },
+      false,
+    ),
+    { words: "Delivered", at: 3_000, answered: "Team owners" },
+  );
+  // No reply route, or cab's own question: recorded, never delivered.
+  assert.deepEqual(sentNote({ ...answered, source: t3 }, false), {
+    words: "Recorded",
+    at: 2_000,
+    answered: "Team owners",
+  });
+  // A withheld answer shows none.
+  assert.deepEqual(sentNote(decision({ answers: null }), false), {
+    words: "Recorded",
+    at: 2_000,
+    answered: "",
+  });
+  assert.deepEqual(
+    sentNote(
+      { ...answered, source: t3, reply: reply("delivered", 3_000) },
+      true,
+    ),
+    {
+      words: "Already answered elsewhere: Team owners. Yours was not sent.",
+      at: null,
+      answered: "",
+    },
+  );
+});
+
+test("Today lists At risk by urgency, then Stopped on you, Holding up work, Waiting on you, Not delivered, Notices, Snoozed, Sent and Reading, leaving out empty sections", () => {
   const d = (
     id: string,
     {
@@ -734,6 +790,7 @@ test("Today lists At risk by urgency, then Stopped on you, Holding up work, Wait
       decisions,
       snoozed: [{ decision: d("s"), until: 1 }],
       undelivered: [d("u")],
+      sent: [d("t")],
       reading: [{ messageId: "m" }],
     }),
     [
@@ -746,6 +803,7 @@ test("Today lists At risk by urgency, then Stopped on you, Holding up work, Wait
       ["Not delivered", ["u"]],
       ["Notices", ["n"]],
       ["Snoozed", ["s"]],
+      ["Sent", ["t"]],
       ["Reading", ["m"]],
     ],
   );
@@ -755,12 +813,19 @@ test("Today lists At risk by urgency, then Stopped on you, Holding up work, Wait
       decisions: [d("x", { deadline: 100 }), d("y", { deadline: 100 })],
       snoozed: [],
       undelivered: [],
+      sent: [],
       reading: [],
     }),
     [["At risk", ["x", "y"]]],
   );
   assert.deepEqual(
-    sections({ decisions: [], snoozed: [], undelivered: [], reading: [] }),
+    sections({
+      decisions: [],
+      snoozed: [],
+      undelivered: [],
+      sent: [],
+      reading: [],
+    }),
     [],
   );
 });

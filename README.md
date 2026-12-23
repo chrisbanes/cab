@@ -100,7 +100,9 @@ other developers, after a two-week own-use pilot
 - **Today and quick actions.** Today is a list of rows with one question open, each at its
   own address (`/today/‹id›`): beside the list on desktop and tablet widths, in place of it on
   a phone, where Back returns to the list where you left it. Rows sit in sections: At risk,
-  Stopped on you, Holding up work, Waiting on you, Not delivered, Notices, Snoozed and Reading.
+  Stopped on you, Holding up work, Waiting on you, Not delivered, Notices, Snoozed, Sent and
+  Reading. Sent keeps each answer from the last day (at most 20), saying whether its reply is
+  queued or delivered, or that cab only recorded it, and opens it read-only.
   Each decision is answered, dismissed, or snoozed on its own; the open question shows who asked, its deadline, what the
   agent says it blocks, up to four facts with the rest of the evidence behind a disclosure, and its options, with its
   actions kept in reach while you scroll. A single-choice question is answered by tapping an

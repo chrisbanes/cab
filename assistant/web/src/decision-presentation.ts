@@ -156,26 +156,54 @@ function shortTime(
   })} ${time}`;
 }
 
-/** What another client did with a decision first, with the answer it recorded. */
+/** The answer a decision recorded, its lines joined; empty when none is shown. */
+function answeredText(decision: Pick<AssistantDecision, "form" | "answers">) {
+  return decision.form && decision.answers
+    ? answerSummary(decision.form, decision.answers).lines.join("; ")
+    : "";
+}
+
+/**
+ * What another client did with a decision first, with the answer it recorded, when the
+ * operator's own answer or dismissal was refused for it: theirs was not sent.
+ */
 export function settledElsewhereNote(decision: AssistantDecision): string {
-  const recorded =
-    decision.form && decision.answers
-      ? answerSummary(decision.form, decision.answers).lines.join("; ")
-      : "";
+  const recorded = answeredText(decision);
   return `Already ${statusLabels[decision.status].label.toLowerCase()} elsewhere${
     recorded ? `: ${recorded}` : ""
-  }.`;
+  }. Yours was not sent.`;
+}
+
+/**
+ * A Sent answer's line, as its row and pane say it: where it stands, the time that applies (shown
+ * as the list shows times), then what was answered. "Queued to T3 Code" while its reply waits,
+ * "Delivered" when it was delivered, "Recorded" when no reply is owed (cab's own question, or an
+ * asker that collects the answer itself); when `refused` (this tab's own answer lost to it), the
+ * `settledElsewhereNote`, which names the answer itself.
+ */
+export function sentNote(
+  decision: AssistantDecision,
+  refused: boolean,
+): { words: string; at: number | null; answered: string } {
+  if (refused)
+    return { words: settledElsewhereNote(decision), at: null, answered: "" };
+  const answered = answeredText(decision);
+  const reply = decision.reply;
+  if (reply?.status === "pending")
+    return {
+      words: `Queued${decision.source ? ` to ${sourceAppLabels[decision.source.app]}` : ""}`,
+      at: null,
+      answered,
+    };
+  if (reply?.status === "delivered" && reply.deliveredAt !== null)
+    return { words: "Delivered", at: reply.deliveredAt, answered };
+  return { words: "Recorded", at: decision.disposedAt, answered };
 }
 
 /** A settled decision's recorded answer, as its "Reply not delivered" card shows it; else how it ended. */
 export function recordedAnswer(decision: AssistantDecision): string {
-  const lines =
-    decision.form && decision.answers
-      ? answerSummary(decision.form, decision.answers).lines
-      : [];
-  return lines.length
-    ? `Recorded answer: ${lines.join("; ")}`
-    : statusLabel(decision);
+  const answered = answeredText(decision);
+  return answered ? `Recorded answer: ${answered}` : statusLabel(decision);
 }
 
 /**
@@ -547,6 +575,7 @@ export type TodayItem<D, R> =
   | { kind: "decision"; id: string; decision: D }
   | { kind: "snoozed"; id: string; decision: D; until: number }
   | { kind: "undelivered"; id: string; decision: D }
+  | { kind: "sent"; id: string; decision: D }
   | { kind: "reading"; id: string; reading: R };
 
 export type TodaySectionKey =
@@ -557,6 +586,7 @@ export type TodaySectionKey =
   | "undelivered"
   | "notices"
   | "snoozed"
+  | "sent"
   | "reading";
 
 const sectionTitles: Record<TodaySectionKey, string> = {
@@ -567,13 +597,14 @@ const sectionTitles: Record<TodaySectionKey, string> = {
   undelivered: "Not delivered",
   notices: "Notices",
   snoozed: "Snoozed",
+  sent: "Sent",
   reading: "Reading",
 };
 
 /**
  * Today's list in the order it shows: At risk (most urgent first: earliest deadline, then the
  * service's order), Stopped on you, Holding up work, Waiting on you, Not delivered, Notices,
- * Snoozed, then Reading. A question is in the first section it fits, by what its asker says it
+ * Snoozed, Sent, then Reading. A question is in the first section it fits, by what its asker says it
  * blocks. Every other section keeps the service's order, and an empty section is left out.
  */
 export function todaySections<
@@ -586,6 +617,7 @@ export function todaySections<
   decisions: readonly D[];
   snoozed: readonly { decision: D; until: number }[];
   undelivered: readonly D[];
+  sent: readonly D[];
   reading: readonly R[];
 }): { key: TodaySectionKey; title: string; items: TodayItem<D, R>[] }[] {
   const position = new Map(today.decisions.map((d, i) => [d, i]));
@@ -628,6 +660,10 @@ export function todaySections<
         decision,
         until,
       })),
+    ],
+    [
+      "sent",
+      today.sent.map((d) => ({ kind: "sent" as const, id: d.id, decision: d })),
     ],
     [
       "reading",

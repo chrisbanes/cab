@@ -402,6 +402,44 @@ test("Today names the thread of every snoozed decision too, and no thread withou
   assert.deepEqual(today.threadTitles, { [threadId]: "Plan the trip" });
 });
 
+test("an answered cab decision is in Today's Sent with no reply, redacted as its thread read shows it", async (t) => {
+  const setup = await started(t);
+  const { fixture, client } = setup;
+  const { threadId } = await askedTwice(setup);
+  const [hotelDecision, train] = (await read.today(client)).decisions;
+  await decided(
+    await client.post(`${api}/decisions/${hotelDecision!.id}/answer`, {
+      commandId: randomUUID(),
+      expectedRevision: hotelDecision!.revision,
+      answers: station,
+    }),
+  );
+  const secret = "gate code 4417-delta";
+  await decided(
+    await client.post(`${api}/decisions/${train!.id}/answer`, {
+      commandId: randomUUID(),
+      expectedRevision: train!.revision,
+      answers: { answer: { optionIds: [], text: `Take the 9:10, ${secret}` } },
+    }),
+  );
+  await fixture.secret(secret);
+  const today = await read.today(client);
+  assert.deepEqual(today.decisions, []);
+  const shown = (await read.thread(client, threadId)).decisions;
+  // Newest answer first, each exactly as the thread read shows it.
+  assert.deepEqual(
+    today.sent,
+    [train!.id, hotelDecision!.id].map((id) => shown.find((d) => d.id === id)),
+  );
+  assert.deepEqual(
+    today.sent.map((d) => [d.reply, d.answers === null]),
+    [
+      [undefined, true],
+      [undefined, false],
+    ],
+  );
+});
+
 test("decision writes refuse unauthenticated, cross-site, read-only and invalid requests, and record nothing", async (t) => {
   const setup = await started(t);
   const { fixture, web, client } = setup;
