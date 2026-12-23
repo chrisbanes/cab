@@ -240,6 +240,44 @@ test("signing out during an Undo window sends the action first, and one not conf
     .waitFor();
 });
 
+test("a tap while sign-out waits on a send starts nothing that sign-out could clear", async (t, browser) => {
+  const { f, web, page } = await signedInPage(t, browser);
+  const [first, second] = await asked(f, ["Ship it?", "Tag it?"]);
+  assert.ok(first && second);
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(`**/decisions/${first}/answer`, async (route) => {
+    await held;
+    return route.continue();
+  });
+  let secondSends = 0;
+  await page.route(`**/decisions/${second}/answer`, (route) => {
+    secondSends += 1;
+    return route.continue();
+  });
+  await page.goto(`${web.origin}/today/${first}`);
+  await page
+    .locator(`#decision-${first}`)
+    .getByRole("button", { name: "Yes" })
+    .click();
+  await undoBar(page).waitFor();
+  await page.getByRole("button", { name: "Sign out" }).click();
+  // Past the double-tap guard, while sign-out still waits on the first send.
+  await page.waitForTimeout(600);
+  await page
+    .locator(`#decision-${second}`)
+    .getByRole("button", { name: "Yes" })
+    .click();
+  assert.equal((await storedActions(page)).length, 1);
+  release();
+  await page.getByLabel("Password").waitFor();
+  assert.equal(stored(f, first).status, "answered");
+  assert.equal(stored(f, second).status, "open");
+  assert.equal(secondSends, 0);
+});
+
 test("an action recorded though its answer was lost is resent under its own command before signing out, and on showing the page again", async (t, browser) => {
   const { f, web, page } = await signedInPage(t, browser);
   const [first, second] = await asked(f, ["Ship it?", "Tag it?"]);

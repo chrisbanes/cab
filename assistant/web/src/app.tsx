@@ -258,14 +258,16 @@ function SignOut({
           setUnconfirmed(0);
           try {
             const left = await pending.flush();
+            setSending(false);
             if (left > 0) {
               setUnconfirmed(left);
               return;
             }
+            await onSignOut();
           } finally {
             setSending(false);
+            pending.reopen();
           }
-          await onSignOut();
         }}
       >
         Sign out

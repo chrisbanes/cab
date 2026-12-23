@@ -105,7 +105,7 @@ interface Listener {
 interface PendingActions {
   /**
    * Starts an action's window, recording it first. False when ignored: a second tap within half
-   * a second, or the decision already has an action. `defer` runs the re-render that shows it,
+   * a second, the decision already has an action, or sign-out is running. `defer` runs the re-render that shows it,
    * such as inside a view transition.
    */
   start: (start: PendingStart, defer?: (commit: () => void) => void) => boolean;
@@ -125,8 +125,12 @@ interface PendingActions {
   undo: () => boolean;
   /** The decision was updated or settled during its window: nothing is sent, and it says why. */
   cancel: (decision: Pick<AssistantDecision, "id" | "status" | "kind">) => void;
-  /** Sends every action now and waits for each outcome; resolves to how many stay unconfirmed. */
+  /**
+   * For sign-out: refuses new actions, sends every action now and waits for each outcome;
+   * resolves to how many stay unconfirmed. `reopen` accepts actions again.
+   */
   flush: () => Promise<number>;
+  reopen: () => void;
   subscribe: (listener: Listener) => () => void;
 }
 
@@ -205,6 +209,7 @@ export function PendingActionsProvider({
     const inFlight = new Map<string, Promise<void>>();
     const listeners = new Set<Listener>();
     let lastStart = -Infinity;
+    let closed = false;
     const ofDecision = (decisionId: string) =>
       [...actions.values()].find((a) => a.decisionId === decisionId);
     const setNote = (decisionId: string, note: PendingNote | null) =>
@@ -352,7 +357,11 @@ export function PendingActionsProvider({
         defer: (commit: () => void) => void = (commit) => commit(),
       ) => {
         const now = performance.now();
-        if (now - lastStart < doubleTapMs || ofDecision(start.decisionId))
+        if (
+          closed ||
+          now - lastStart < doubleTapMs ||
+          ofDecision(start.decisionId)
+        )
           return false;
         lastStart = now;
         const action: PendingAction = {
@@ -403,9 +412,14 @@ export function PendingActionsProvider({
       sendAll,
       resend,
       flush: async () => {
+        // Sign-out clears storage, so nothing may start between here and its end.
+        closed = true;
         sendAll();
         while (inFlight.size) await Promise.allSettled(inFlight.values());
         return inPhase("unconfirmed").length;
+      },
+      reopen: () => {
+        closed = false;
       },
       replay: () => {
         for (const record of storedActions()) {
@@ -495,6 +509,7 @@ export function PendingActionsProvider({
       undo: api.undo,
       cancel: api.cancel,
       flush: api.flush,
+      reopen: api.reopen,
       subscribe: api.subscribe,
     };
   }, [api, notes, version]);
