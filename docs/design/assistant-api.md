@@ -411,11 +411,12 @@ An outside question may say what it blocks, in two optional fields:
   characters.
 - `holdsUp`: what waits on the answer. 1 to 5 items, each one line of 1 to 120 characters.
 
-Both are trimmed. One outside its limits is `400 invalid-input` naming the field, and stores
-nothing. A Notice carrying either is `400 invalid-input` with a message naming it. Both are
-redacted as the question is: a configured secret value in either refuses the ask or update, and one
-excluded since, or a stored value that no longer parses, withholds the decision whole on read, with
-both absent. An update changes them, or clears one it leaves out.
+Neither may be blank, and both are kept as sent. One outside its limits is `400 invalid-input`
+naming the field, and stores nothing. A Notice carrying either is `400 invalid-input` with a
+message naming it. Both are redacted as the question is: a configured secret value in either
+refuses the ask or update, and one excluded since, or a stored value that no longer parses,
+withholds the decision whole on read, with both absent. An update changes them, or clears one it
+leaves out.
 
 They are the agent's claim, which cab cannot check, and the web app shows them on the question as
 its own words, labelled "Stopped" and "Holds up". They set the decision's section in Today and

@@ -176,20 +176,18 @@ export type OutsideSource = z.infer<typeof outsideSourceSchema>;
  */
 export const outsideSourceAsSentSchema = sourceSchema(acceptedUrl);
 
-/** One line an agent wrote, trimmed and not blank, of at most `max` characters as sent. */
+/** One line an agent wrote, not blank, of at most `max` characters. */
 const oneLine = (max: number) =>
   wellFormed
     .max(max)
     .refine((s) => !/[\r\n\u2028\u2029]/u.test(s), "Keep it to one line")
-    .transform((s) => s.trim())
-    .refine((s) => s.length > 0, "must not be blank");
+    .refine((s) => s.trim().length > 0, "must not be blank");
 /**
- * What an outside asker says its question blocks, as stored and read: why it cannot continue, and
- * what waits on the answer. `blockFields` takes them; reads carry no transform, which the web
- * client's lenient parse refuses.
+ * What an outside asker says its question blocks: why it cannot continue, and what waits on the
+ * answer. Kept as sent: trimming could cut a configured secret short of the secret check.
  */
-export const stoppedSchema = z.string().min(1).max(200);
-export const holdsUpSchema = z.array(z.string().min(1).max(120)).min(1).max(5);
+export const stoppedSchema = oneLine(200);
+export const holdsUpSchema = z.array(oneLine(120)).min(1).max(5);
 
 /** Where a decision stands: open in Today, or disposed and kept as history. */
 export const assistantDecisionStatusSchema = z.enum([
@@ -349,8 +347,8 @@ const outsideFields = {
 const [askedQuestion, askedForm] = questionToolArgumentsSchema.options;
 /** What a question blocks, in the asker's words; it orders Today only. A Notice takes neither. */
 const blockFields = {
-  stopped: oneLine(200).optional(),
-  holdsUp: z.array(oneLine(120)).min(1).max(5).optional(),
+  stopped: stoppedSchema.optional(),
+  holdsUp: holdsUpSchema.optional(),
 };
 /** A Notice's content: its headline in `notice`, and none of a question's own fields. */
 const postedNotice = askedQuestion
@@ -427,7 +425,9 @@ export type AssistantDecisionListResponse = z.infer<
 export const assistantOutsideDecisionWithdrawSchema = z
   .object({
     commandId: uuid,
-    reason: oneLine(200).optional(),
+    reason: oneLine(200)
+      .transform((s) => s.trim())
+      .optional(),
   })
   .strict();
 export type AssistantOutsideDecisionWithdraw = z.infer<

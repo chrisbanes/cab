@@ -671,7 +671,8 @@ test("a secret in outside evidence is a 400 and stores nothing, and one excluded
 });
 
 const blocks = {
-  stopped: "The release job is paused.",
+  // Kept as sent, spaces included.
+  stopped: " The release job is paused. ",
   holdsUp: ["The 4.3 release", "Docs"],
 };
 const blocksOf = ({ stopped, holdsUp }: AssistantDecision) => ({
@@ -692,11 +693,7 @@ test("a question or form says what it blocks, read back everywhere, and an updat
     { question: "Ship it?", context: "Staging is clean." },
     { form },
   ]) {
-    const decision = await asked(outside, {
-      ...content,
-      ...blocks,
-      stopped: ` ${blocks.stopped} `,
-    });
+    const decision = await asked(outside, { ...content, ...blocks });
     assert.deepEqual(blocksOf(decision), blocks);
     const thread = assistantThreadResponseSchema.parse(
       await (await operator.get(`${api}/threads/${decision.threadId}`)).json(),
@@ -766,6 +763,13 @@ test("what a question blocks outside its limits, holding a secret or on a Notice
   for (const secret of [
     { stopped: "hunter2-private expired" },
     { holdsUp: ["Docs", "hunter2-private rotation"] },
+  ])
+    await refusals(question.id, { question: "Ship it?", ...secret });
+  // Refused whole, never trimmed to a value the secret check no longer matches.
+  await fixture.secret("padded-private ");
+  for (const secret of [
+    { stopped: "padded-private " },
+    { holdsUp: ["Docs", "padded-private "] },
   ])
     await refusals(question.id, { question: "Ship it?", ...secret });
   for (const field of ["stopped", "holdsUp"] as const)
