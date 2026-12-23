@@ -425,9 +425,8 @@ export type AssistantDecisionListResponse = z.infer<
 export const assistantOutsideDecisionWithdrawSchema = z
   .object({
     commandId: uuid,
-    reason: oneLine(200)
-      .transform((s) => s.trim())
-      .optional(),
+    // Kept as sent, as `stoppedSchema` is, so the secret check sees all of it.
+    reason: oneLine(200).optional(),
   })
   .strict();
 export type AssistantOutsideDecisionWithdraw = z.infer<

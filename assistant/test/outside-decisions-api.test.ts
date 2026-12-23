@@ -1265,7 +1265,7 @@ test("an outside agent withdraws its open decision with a reason, keyed by its c
   const withdrawn = await decisionOf(response);
   assert.deepEqual(
     [withdrawn.status, withdrawn.disposedAt, withdrawn.withdrawReason],
-    ["withdrawn", clock.now, "The build passed on retry."],
+    ["withdrawn", clock.now, body.reason],
   );
   assert.notEqual(withdrawn.revision, decision.revision);
   assert.equal(taskState(fixture, decision.taskId), "done");
@@ -1306,6 +1306,27 @@ test("an outside agent withdraws its open decision with a reason, keyed by its c
       })
     ).status,
     409,
+  );
+});
+
+test("a withdraw reason that is an excluded value with outer space is refused as sent", async (t) => {
+  const { fixture, outside } = await clocked(t);
+  await fixture.secret("padded-private ");
+  const decision = await asked(outside, {
+    question: "Restart the build agent?",
+  });
+  const response = await outside.post(
+    `${api}/decisions/${decision.id}/withdraw`,
+    { commandId: randomUUID(), reason: "padded-private " },
+  );
+  const { status, body } = await errorOf(response);
+  assert.deepEqual(
+    [status, (body as { error: { code: string } }).error.code],
+    [400, "invalid-input"],
+  );
+  assert.deepEqual(
+    await decisionOf(await outside.get(`${api}/decisions/${decision.id}`)),
+    decision,
   );
 });
 
