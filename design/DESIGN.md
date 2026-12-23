@@ -151,14 +151,14 @@ plain-language state, never the headline.
 | --- | --- |
 | Badges | 20px high, 4px radius, soft fill + border + text in the state colour, symbol + word |
 | Buttons, inputs, selects | 32px desktop, 6px radius, 10–12px side padding; phone 44px. Selects share the text field's `--line-strong` border, height and padding |
-| Radio buttons, checkboxes | Native, checked in ink through `accent-color: var(--fg)` |
+| Radio buttons, checkboxes | Native, checked in ink through `accent-color: var(--fg)`. A question's options draw their own: 20px, a 1.5px `--line-strong` outline (at least 3:1), a radio filled with an ink ring and a checkbox with ink fill and a Lucide `Check` when chosen; the input keeps its role and state |
 | Primary button | Amber `--accent-fill` fill, `--primary-foreground` text, 1px `--accent-fill-border` border; one per view |
 | Secondary button | `--raised` fill, `--line-strong` border |
 | Destructive button | rose-tinted fill and border with `--risk` text, never solid red |
 | Panels, cards, dialogs | 8px radius, 1px `--line` border, `--surface` fill; header row separated by a hairline |
 | Evidence blocks, chips | `--raised` fill, 6px radius |
 | Keyboard keys | 18px high, 4px radius, `--bg` fill, mono 11px |
-| Selection in lists | `--overlay` fill plus a 2px `--accent-edge` left edge; tabs use a 2px underline |
+| Selection in lists | `--overlay` fill plus a 2px `--accent-edge` left edge; tabs use a 2px underline. Today's list changes ground only |
 | Menus and dialogs | `--overlay` with `--menu-shadow` |
 
 Times a person scans (list rows, moves, run origins) are short, from
@@ -304,22 +304,26 @@ fixed application dimensions.
     that returns to the list where it was left, and its action row is fixed at the
     viewport's bottom.
 
-  The list has sections in this order, each titled in plain 13px semibold text with a muted
-  count, and an empty section is left out: At risk (`--attn` title; any card at risk, Notices
-  included, by deadline), Waiting on you, Not delivered, Notices, Snoozed, Reading. There are
-  no thread groups. A row is one link: the frame (avatar, asker, time asked and state chip, as
-  on the question) over the title, which wraps to two lines before an ellipsis; a Reading row
-  adds a one-line excerpt and quieter text. The open row is marked with `aria-current` and a
+  The list has sections in this order, each titled in plain 15/600 text with a regular-weight
+  muted count, and an empty section is left out: At risk (any card at risk, Notices included,
+  by deadline), Waiting on you, Not delivered, Notices, Snoozed, Reading. There are no thread
+  groups. A row is one link: the frame (avatar, asker, state chip and time asked) over the
+  title, 15/600, which wraps to two lines before an ellipsis; a Reading row adds a one-line
+  excerpt and quieter text. The open row is marked with `aria-current` and a
   change of ground (`--overlay`), with no side stripe; on a phone, where the list stands
   alone, no row is marked.
 
-  The waiting count is where the roof sign goes, in the navigation and the phone header: the
-  number of questions waiting on the operator ("2 waiting"), marked in `--attn` while any
-  does. Notices, snoozed decisions and Reading never count. When the count is unknown, before
-  the first read or after a failed one, it keeps its last state. With nothing waiting, and the
-  count known, Today says "Nothing needs you." (or "Nothing needs you until ‹next check-in›.")
-  and "The light comes on when an agent asks."; after a failed refresh it says neither.
-  #2306 draws the sign itself and brings the new look's tokens and typeface.
+  The roof sign in the navigation and the phone header is a signal: lit (amber) while a
+  question waits on the operator, and unlit grey (`#6A7386`, `cab-sign-unlit.svg`) when none
+  does. Going out it fades over 0.9s, with no fade under reduced motion; it lights at once.
+  Beside it the count is always written ("2 waiting", `--fg-3`), so the sign is never the only
+  cue. The count is read from the server on its own, so a question that arrived but is not
+  listed yet counts. Notices, snoozed decisions and Reading never count. When the count is
+  unknown, before the first read or after a failed one, the sign and count keep their last
+  state; before any read the sign is unlit with no count. With nothing waiting, and the count
+  known, Today says "Nothing needs you." (22/700, or "Nothing needs you until ‹next
+  check-in›.") and "The light comes on when an agent asks.", with no picture; after a failed
+  refresh it says neither.
 
   When the open question leaves (answered, snoozed, dismissed, or settled elsewhere) the next
   item of the same kind opens in its place, else the previous, and its address replaces the
@@ -328,9 +332,10 @@ fixed application dimensions.
   was in the pane, and otherwise stays where it was. Every open card stays mounted while
   hidden, so a draft, an Undo window or a Retry is kept when another question is opened.
 
-  The question pane is at most 640px wide, with no card border. A decision on its thread page
-  uses the same question view, as a bordered card under the page's Decisions heading, so a
-  decision looks the same in both places; its keys work while it has focus. There a settled
+  The question pane is at most 640px wide, with no card border; its title is 28/700, and
+  25/700 below 720px. A decision on its thread page uses the same question view, as a bordered
+  card under the page's Decisions heading with a 20/600 title, so a decision looks the same in
+  both places; its keys work while it has focus. There a settled
   decision is one line, 'You chose “Retry same key”, 12 Dec' (or its status, such as
   "Dismissed", and the day), that opens to show its options, evidence and recorded answer; a
   link to a settled decision opens it. Every question has these parts in every state:
@@ -338,7 +343,8 @@ fixed application dimensions.
     credential name), the credential name, which links to the source with a trailing ↗ or
     reads "no link here" when nothing opens on this device, the time asked (or "Updated" and
     the time of its latest update) in Geist Mono 11 `--fg-3`, and one state chip at the
-    row's end.
+    row's end. At risk and Not confirmed leave the frame and are a solid amber line of their
+    own under the title instead (15px, 4px radius); no other state gets a box.
   - **Earlier line (cab's):** under the title, 12px metadata linking to the last answer given in
     the card's thread before it was asked: 'Earlier: you chose “Retry same key”, 12 Dec', in
     `--fg-3` so it stays quieter than the question. The answer is cut at 60 characters. On touch
@@ -349,12 +355,16 @@ fixed application dimensions.
     checks"). The main element is a figure with its change, a countdown, one image, or a
     table of at most four rows. Until agents can name one, it is the decision's first four
     `fact` evidence items as a label and value table on `--raised` (6px radius, hairline
-    rows). A decision with no facts has no main element. cab draws nothing in the body that
-    the agent did not send. Then the thread link, the outside asker's line and lineage, the
+    rows). A decision with no facts has no main element. The evidence disclosure leads with a
+    Lucide `ChevronRight` that turns down when open. cab draws nothing in the body that the
+    agent did not send. Then the thread link, the outside asker's line and lineage, the
     options as a ruled list of full-width rows split by hairlines (the chosen one on
-    `--raised`), each a real radio button or checkbox with its key badge, "Answer in your own
-    words" as a dashed full-width button, and "Continue in ‹source› ↗" when the
-    source can be opened.
+    `--raised`, its label 15/600; otherwise 15/500), "Recommended" in muted `--fg-3` text,
+    "Answer in your own words" as a dashed full-width button, and "Continue in ‹source› ↗"
+    when the source can be opened. Each option is a real radio button or checkbox. From 761px
+    an option a key chooses shows that key as its marker, a 20px box with a `--line-strong`
+    outline that fills ink when chosen, drawn over the input; below 761px, and for options no
+    key chooses, the drawn radio button or checkbox is the marker.
   - **Action row (cab's):** after a hairline. The primary button reads the recommended
     option's label, or "Answer"; then Snooze and Dismiss. Each starts the 5-second Undo window
     ("Answering Team set…", "Snoozing until 13:00…", "Dismissing…" with Undo), which replaces
@@ -371,15 +381,19 @@ fixed application dimensions.
   - **Failed refresh:** Today shows "Refresh failed. Showing the last fetched data." with the
     time and Try again above the list until a read succeeds.
 
-  State chips are badges (symbol and word, the state's soft fill and border):
+  State chips are plain 13/600 text in `--fg-2` with no box, except At risk and Not confirmed,
+  which are solid amber (`--accent-fill`, ink 700 text, 3px radius). At risk, Not confirmed,
+  Reply not delivered and Snoozed each have a Lucide icon beside their words, in the list and
+  the question, hidden from assistive technology:
 
   | State | Chip | Body | Action row |
   | --- | --- | --- | --- |
-  | Open | "Due Sat 11:00", or "Next check-in 12:30" without a deadline (`--idle`); none when neither is set | Agent's | Recommended option or Answer, Snooze, Dismiss |
-  | At risk | "▲ At risk · 26h left" (`--attn`) | Agent's | As open |
-  | Snoozed | "◷ Snoozed · until 13:00" (`--idle`); an at-risk snoozed card shows At risk instead and stays under At risk | Title, context and Open in thread | End snooze; "Snoozed with its thread" instead when its thread's snooze hides it |
-  | Reply not delivered | "✕ Reply not delivered" (`--risk`) | The recorded answer; the failure as the context line, shown whole | Copy reply, Done |
-  | Asks nothing (a Notice) | "Expires 18:00" (`--idle`) | Agent's | Dismiss |
+  | Open | "Due Sat 11:00", or "Next check-in 12:30" without a deadline; none when neither is set | Agent's | Recommended option or Answer, Snooze, Dismiss |
+  | At risk | `TriangleAlert` "At risk · 26h left", solid amber | Agent's | As open |
+  | Not confirmed | `CircleAlert` "Not confirmed", solid amber, while an answer or dismissal's outcome is unknown | Agent's, with the warning and Retry | Retry and Discard |
+  | Snoozed | `AlarmClock` "Snoozed · until 13:00"; an at-risk snoozed card shows At risk instead and stays under At risk | Title, context and Open in thread | End snooze; "Snoozed with its thread" instead when its thread's snooze hides it |
+  | Reply not delivered | `CircleX` "Reply not delivered" (`--risk` text) | The recorded answer; the failure as the context line, shown whole | Copy reply, Done |
+  | Asks nothing (a Notice) | "Expires 18:00" | Agent's | Dismiss |
 
   On a narrow frame the "no link here" note is cut first, so the asker's name shows whole. Today counts Notices apart from decisions ("2 decisions, 1 Notice"), and a Notice's copy never
   calls it a decision. At risk is attention, not failure: rose is kept for a reply that failed. A source with no

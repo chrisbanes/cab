@@ -192,7 +192,7 @@ p {
   color: var(--fg);
 }
 
-.shell-nav > .brand-sign {
+.shell-nav > .shell-sign {
   margin: 0 0 var(--space-4) var(--space-8);
 }
 
@@ -288,9 +288,12 @@ select {
       var(--space-8) var(--space-20);
   }
 
-  .shell-nav > .brand-sign {
-    width: 62px;
+  .shell-nav > .shell-sign {
     margin: 0;
+  }
+
+  .shell-sign .brand-sign {
+    width: 62px;
   }
 
   .shell-menu-button {

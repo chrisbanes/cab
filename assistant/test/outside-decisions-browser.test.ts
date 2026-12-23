@@ -129,19 +129,21 @@ test("an outside decision's Today card names its asker, linked to the source it 
   const frame = other.locator(".decision-frame");
   await frame.getByText(name, { exact: true }).waitFor();
   await frame.getByText("no link here").waitFor();
-  await frame.getByText(/^▲ At risk · /).waitFor();
+  // At risk is the question's solid amber line, under the frame.
+  await other
+    .locator(".decision-why")
+    .getByText(/^At risk · /)
+    .waitFor();
   assert.equal(await frame.getByRole("link").count(), 0);
 
-  // On a phone the whole frame stays inside its card: the name is cut, the page never scrolls sideways.
+  // On a phone the whole frame stays inside its card, and the page never scrolls sideways.
   for (const width of [390, 320]) {
     await page.setViewportSize({ width, height: 800 });
     const fit = await other.evaluate((card) => {
       const row = card.querySelector(".decision-frame")!;
-      const asker = row.querySelector<HTMLElement>(".decision-asker")!;
       return {
         lastEnd: row.lastElementChild!.getBoundingClientRect().right,
         cardEnd: card.getBoundingClientRect().right,
-        cut: asker.scrollWidth > asker.clientWidth,
         pageFits:
           document.documentElement.scrollWidth <=
           document.documentElement.clientWidth,
@@ -149,9 +151,8 @@ test("an outside decision's Today card names its asker, linked to the source it 
     });
     assert.ok(
       fit.lastEnd <= fit.cardEnd,
-      `chip ends at ${fit.lastEnd} at ${width}`,
+      `frame ends at ${fit.lastEnd} at ${width}`,
     );
-    assert.equal(fit.cut, true);
     assert.equal(fit.pageFits, true);
   }
   assert.equal(

@@ -1321,6 +1321,8 @@ test("keys 1 to 9 answer a lone single-choice decision with that option after th
   assert.equal(await one.locator("label[data-key]").count(), 2);
   // The key is never part of the option's name; the first question is open on load.
   await one.getByRole("radio", { name: "Hold off", exact: true }).waitFor();
+  // On desktop the key is the option's marker, drawn over its radio button.
+  assert.equal(await one.locator(".decision-key").first().isVisible(), true);
 
   // From page load, with nothing focused: a digit past the last option does nothing; 2 answers
   // with Hold off after the window.
@@ -1376,6 +1378,15 @@ test("keys 1 to 9 answer a lone single-choice decision with that option after th
     await openCard(card);
     assert.equal(await card.getAttribute("aria-keyshortcuts"), "J K Enter");
     assert.equal(await card.locator("label[data-key]").count(), 0);
+    if (id === multiple) {
+      // A chosen checkbox shows a Check, and keeps its role and state.
+      const mac = card.getByRole("checkbox", { name: "macOS" });
+      const check = card.locator(".decision-check").first();
+      assert.equal(await check.isVisible(), false);
+      await mac.check();
+      assert.equal(await check.isVisible(), true);
+      await mac.uncheck();
+    }
     await card.focus();
     await page.keyboard.press("1");
   }
@@ -1384,6 +1395,16 @@ test("keys 1 to 9 answer a lone single-choice decision with that option after th
   assert.equal(recorded(f, cancelled).status, "open");
   assert.equal(recorded(f, multiple).status, "open");
   assert.equal(recorded(f, several).status, "open");
+
+  // Phones have no keys: the radio button is the marker.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(new URL(`/today/${cancelled}`, page.url()).href);
+  await two.getByRole("heading").waitFor();
+  assert.equal(await two.locator(".decision-key").first().isVisible(), false);
+  assert.equal(
+    await two.getByRole("radio", { name: "Hold off", exact: true }).isVisible(),
+    true,
+  );
 });
 
 test("a digit never answers with an option that is not on screen", async (t, browser) => {
@@ -1890,7 +1911,7 @@ test("on its thread page a decision has Today's question view: its text once, At
 
   await page.goto(`${web.origin}/threads/${threadId}`);
   const open = page.locator(`#decision-${risky}`);
-  await open.getByText(/^▲ At risk · /).waitFor();
+  await open.getByText(/^At risk · /).waitFor();
   assert.equal(
     await open
       .getByText("Which engineer should come?", { exact: true })
@@ -1925,8 +1946,14 @@ test("the waiting count lights while a question waits and goes out with the last
   } = await askedIn(f, "Plan the trip", [{ question: "Which train?" }]);
   await page.reload();
   const sign = page.locator(".shell-sign");
+  const lit = sign.locator(".shell-sign-lit");
+  const litOpacity = () =>
+    lit.evaluate((image) => getComputedStyle(image).opacity);
   await sign.filter({ hasText: "1 waiting" }).waitFor();
   assert.notEqual(await sign.getAttribute("data-lit"), null);
+  // The sign is the one image named "cab"; lit, the amber sign covers the grey one.
+  await sign.getByRole("img", { name: "cab" }).waitFor();
+  assert.equal(await litOpacity(), "1");
 
   // Nothing is sent during Undo, so the question still waits; then it goes out.
   const card = page.locator(`#decision-${train}`);
@@ -1936,6 +1963,12 @@ test("the waiting count lights while a question waits and goes out with the last
   await card.getByRole("button", { name: "Dismiss" }).click();
   await sign.filter({ hasText: "0 waiting" }).waitFor({ timeout: 10_000 });
   assert.equal(await sign.getAttribute("data-lit"), null);
+  // It fades out, and stays out.
+  assert.equal(
+    await lit.evaluate((image) => getComputedStyle(image).transitionDuration),
+    "0.9s",
+  );
+  await until(async () => (await litOpacity()) === "0");
   await page.getByText("Nothing needs you.").waitFor();
   await page.getByText("The light comes on when an agent asks.").waitFor();
 
@@ -1962,6 +1995,13 @@ test("the waiting count lights while a question waits and goes out with the last
   assert.equal(await sign.innerText(), "0 waiting");
   await page.unroute(/\/api\/assistant\/v1\/today$/);
   await sign.filter({ hasText: "1 waiting" }).waitFor({ timeout: 10_000 });
+
+  // Under reduced motion it goes out without a fade.
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  assert.equal(
+    await lit.evaluate((image) => getComputedStyle(image).transitionDuration),
+    "0s",
+  );
 });
 
 /** The ids of the decisions Today lists under At risk and Waiting on you, in order. */
@@ -1996,16 +2036,21 @@ test("Today lists At risk first and no thread groups, settles each decision on i
   const risk = page.getByRole("region", { name: "At risk" });
   await risk
     .locator(`#today-row-${boiler}`)
-    .getByText(/^▲ At risk · /)
+    .getByText(/^At risk · /)
     .waitFor();
+  assert.equal(
+    await risk
+      .locator(`#today-row-${boiler} .decision-chip svg[aria-hidden="true"]`)
+      .count(),
+    1,
+  );
   const waiting = page.getByRole("region", { name: "Waiting on you" });
   await waiting.getByRole("heading", { name: "Waiting on you 4" }).waitFor();
   assert.deepEqual(await shownOrder(page), [boiler, train, day, seat, dinner]);
-  // Plain Today opens the first, the one at risk.
-  await page
-    .locator(`#decision-${boiler}`)
-    .getByText(/^▲ At risk · /)
-    .waitFor();
+  // Plain Today opens the first, the one at risk, which says so in a solid amber line.
+  const why = page.locator(`#decision-${boiler} .decision-why`);
+  await why.getByText(/^At risk · /).waitFor();
+  assert.equal(await why.locator('svg[aria-hidden="true"]').count(), 1);
 
   // J and K open each row in the order shown, from page load.
   for (const id of [train, day, seat, dinner]) {
@@ -2570,8 +2615,18 @@ test("Discard lets an unconfirmed answer go, with nothing resent and the answer 
   const sent = answersSent(page);
   await page.route(`**/decisions/${train}/answer`, (route) => route.abort());
   await answerPastUndo(card);
+  // Not confirmed, in the question and on its row, each with its icon hidden from assistive technology.
+  const row = page.locator(`#today-row-${train}`);
+  for (const chip of [
+    card.locator(".decision-why"),
+    row.locator(".decision-chip"),
+  ]) {
+    await chip.getByText("Not confirmed").waitFor();
+    assert.equal(await chip.locator('svg[aria-hidden="true"]').count(), 1);
+  }
   await card.getByRole("button", { name: "Discard" }).click();
   await card.locator('summary[aria-label="Snooze decision"]').waitFor();
+  await row.getByText("Not confirmed").waitFor({ state: "detached" });
   assert.equal(
     await card.getByRole("button", { name: "Retry answer" }).count(),
     0,
@@ -2682,7 +2737,11 @@ test("a snoozed decision is a row under Snoozed that opens with its wake time an
   await page.reload();
   const snoozed = page.getByRole("region", { name: "Snoozed" });
   const row = snoozed.locator(`#today-row-${train}`);
-  await row.getByText(/^◷ Snoozed · until /).waitFor();
+  await row.getByText(/^Snoozed · until /).waitFor();
+  assert.equal(
+    await row.locator('.decision-chip svg[aria-hidden="true"]').count(),
+    1,
+  );
   await row.click();
   assert.equal(new URL(page.url()).pathname, `/today/${train}`);
   const card = page.getByRole("article", {
@@ -2691,7 +2750,7 @@ test("a snoozed decision is a row under Snoozed that opens with its wake time an
   // cab's frame with the Snoozed chip, the title, and End snooze as the only action.
   const frame = card.locator(".decision-frame");
   await frame.getByText("cab", { exact: true }).waitFor();
-  await frame.getByText(/^◷ Snoozed · until /).waitFor();
+  await frame.getByText(/^Snoozed · until /).waitFor();
   assert.equal(await card.locator(".decision-context").count(), 0);
   assert.deepEqual(
     await card.locator(".decision-actions").getByRole("button").allInnerTexts(),
@@ -2702,7 +2761,7 @@ test("a snoozed decision is a row under Snoozed that opens with its wake time an
   await page
     .getByRole("region", { name: "At risk" })
     .locator(`#today-row-${boiler}`)
-    .getByText(/^▲ At risk · /)
+    .getByText(/^At risk · /)
     .waitFor();
   assert.equal(await snoozed.getByText("Which engineer").count(), 0);
 
@@ -2763,7 +2822,11 @@ test("a reply not delivered is a row that opens with its recorded answer, the fa
   const card = page.getByRole("article", { name: "First?" });
   const frame = card.locator(".decision-frame");
   await frame.getByRole("link", { name: "Fantasy bot", exact: true }).waitFor();
-  await frame.getByText("✕ Reply not delivered").waitFor();
+  await frame.getByText("Reply not delivered").waitFor();
+  assert.equal(
+    await frame.locator('.decision-chip svg[aria-hidden="true"]').count(),
+    1,
+  );
   await card.locator(".decision-recorded").getByText("Dismissed").waitFor();
   await card
     .locator(".decision-context")

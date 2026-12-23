@@ -108,8 +108,9 @@ other developers, after a two-week own-use pilot
   a line says what was answered. A question says what you last answered in its thread.
 - **Check-in windows.** With named check-in times (`attention.checkIns` in
   `config.json`), a decision is measured against your next check-in, and an empty Today
-  says nothing needs you until your next check-in. The navigation always shows how many
-  questions wait on you.
+  says nothing needs you until your next check-in. The roof sign in the navigation is lit
+  while a question waits on you and goes grey when none does, beside a count of how many
+  wait.
 - **Time-sensitive alerts.** Opt-in RFC 8291/8292 Web Push sends one content-free alert
   per newly at-risk decision, deep-linking straight to that decision, once
   `attention.vapidSubject` in `config.json` names a `mailto:` or `https:` contact for push

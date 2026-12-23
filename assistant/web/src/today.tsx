@@ -8,7 +8,18 @@ import {
   useState,
 } from "react";
 import { flushSync } from "react-dom";
-import { ChevronLeft, GitBranch, Globe, MessagesSquare } from "lucide-react";
+import {
+  AlarmClock,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  CircleAlert,
+  CircleX,
+  GitBranch,
+  Globe,
+  MessagesSquare,
+  TriangleAlert,
+} from "lucide-react";
 import {
   canSupplyCustomText,
   type Evidence,
@@ -24,7 +35,8 @@ import type { Session } from "../../server/contracts.js";
 import { ClientError } from "./api.js";
 import type { AssistantClient } from "./assistant-api.js";
 import { randomUUID } from "./browser-crypto.js";
-import { Button, ResourceStatus } from "./components.js";
+import { Button, ResourceStatus, When } from "./components.js";
+import { shortDate } from "./date-presentation.js";
 import {
   cardCount,
   cardFrame,
@@ -34,6 +46,8 @@ import {
   closureNote,
   contextLine,
   decisionChip,
+  type DecisionChip,
+  notConfirmedChip,
   collapsedFacts,
   draftClearedNote,
   earlierNote,
@@ -65,12 +79,13 @@ import { answerSummary } from "./question-response-state.js";
 import { useResource } from "./resource.js";
 import { store, stored } from "./safe-storage.js";
 import { Alert } from "./ui/alert.js";
-import { Badge } from "./ui/badge.js";
 import { buttonVariants } from "./ui/button.js";
 import { Textarea } from "./ui/textarea.js";
 import { UndoNotice, useUndoWindow } from "./undo-window.js";
 import { cn } from "./lib/utils.js";
 import { useChanges } from "./changes.js";
+import cabSign from "./assets/cab-sign.svg";
+import cabSignUnlit from "./assets/cab-sign-unlit.svg";
 import "./assistant.css";
 
 const pollMs = 5000;
@@ -140,19 +155,32 @@ const questionDomId = (decisionId: string, index: number) =>
   `decision-${decisionId}-q${index}`;
 const ownWordsId = (questionId: string) => `${questionId}-other-text`;
 
-// The Badge variant for each state chip tone (design/DESIGN.md "Today cards").
-const chipVariants = {
-  attn: "attention",
-  idle: "secondary",
-  risk: "destructive",
+const chipIcons = {
+  "at-risk": TriangleAlert,
+  "not-confirmed": CircleAlert,
+  "not-delivered": CircleX,
+  snoozed: AlarmClock,
 } as const;
 
+/** A state's words with its icon beside them; at risk and not confirmed are solid amber. */
+function StateChip({
+  chip,
+  className,
+}: {
+  chip: DecisionChip;
+  className?: string;
+}) {
+  const Icon = chip.icon && chipIcons[chip.icon];
+  return (
+    <span className={cn("decision-chip", className)} data-tone={chip.tone}>
+      {Icon && <Icon aria-hidden="true" size={14} />}
+      {chip.words}
+    </span>
+  );
+}
+
 const shownTime = (at: number) => new Date(at).toLocaleString();
-const shownDay = (at: number) =>
-  new Date(at).toLocaleDateString(undefined, {
-    day: "numeric",
-    month: "short",
-  });
+const shownDay = (at: number) => shortDate(at, Date.now());
 
 /** A keyed snooze, archive or restore request: `send` puts its fixed body under `commandId`. */
 interface Command {
@@ -438,6 +466,7 @@ export function DecisionCard({
   highlighted,
   today = false,
   active = false,
+  onUnconfirmed,
 }: {
   decision: AssistantDecision;
   client: AssistantClient;
@@ -463,6 +492,8 @@ export function DecisionCard({
    * on while another is open.
    */
   active?: boolean;
+  /** Whether an answer or dismissal's outcome is unknown, awaiting Retry or Discard. */
+  onUnconfirmed?: (unconfirmed: boolean) => void;
 }) {
   const own = useCommand(onSnoozed);
   const undo = useUndoWindow();
@@ -478,7 +509,6 @@ export function DecisionCard({
         ),
       until === null ? "Couldn't end the snooze." : "Couldn't snooze.",
     );
-  const chip = decisionChip(decision, Date.now(), null);
   const preparation = preparationNote(decision);
   const [kept] = useState(() => keptDraft(decision));
   // What the form starts on; kept across an update until the new revision's own.
@@ -546,6 +576,13 @@ export function DecisionCard({
     expectedRevision: number;
     answers: QuestionAnswers;
   } | null>(null);
+  // Kept across an update, so an open card stays open; a new revision starts from its own form.
+  const chip = unconfirmed
+    ? notConfirmedChip
+    : decisionChip(decision, Date.now(), null);
+  // Today's list marks the row too.
+  const unsettled = unconfirmed !== null;
+  useEffect(() => onUnconfirmed?.(unsettled), [onUnconfirmed, unsettled]);
   // Kept across an update, so an open card stays open; a new revision starts from its own form.
   const [revision, setRevision] = useState(decision.revision);
   if (revision !== decision.revision) {
@@ -1061,7 +1098,10 @@ export function DecisionCard({
   const Heading = today ? "h2" : "h3";
   const questionView = (
     <>
-      <CardFrame decision={decision} chip={chip} />
+      <CardFrame
+        decision={decision}
+        chip={chip?.tone === "attn" ? null : chip}
+      />
       <Heading id={headingId} className="decision-question decision-title">
         {title}
       </Heading>
@@ -1077,6 +1117,9 @@ export function DecisionCard({
           </a>
         </p>
       )}
+      {chip?.tone === "attn" && (
+        <StateChip chip={chip} className="decision-why" />
+      )}
       {notes}
       {context && (
         // Describes the lone question's field, as its description would.
@@ -1090,7 +1133,10 @@ export function DecisionCard({
       <FactsTable facts={facts} />
       {rest.length > 0 && (
         <details className="decision-more">
-          <summary>{moreEvidenceLabel(rest.length)}</summary>
+          <summary>
+            <ChevronRight aria-hidden="true" size={16} />
+            {moreEvidenceLabel(rest.length)}
+          </summary>
           <OtherEvidence rest={rest} />
         </details>
       )}
@@ -1136,7 +1182,7 @@ export function DecisionCard({
         <details className="decision-settled" open={highlighted || undefined}>
           <summary className="metadata">
             {settledNote(decision)}{" "}
-            {decision.disposedAt !== null && shownDay(decision.disposedAt)}
+            {decision.disposedAt !== null && <When at={decision.disposedAt} />}
           </summary>
           {questionView}
         </details>
@@ -1154,7 +1200,7 @@ function CardFrame({
   chip,
 }: {
   decision: AssistantDecision;
-  chip: ReturnType<typeof decisionChip>;
+  chip: DecisionChip | null;
 }) {
   const frame = cardFrame(decision, onIos(), Date.now());
   return (
@@ -1187,11 +1233,7 @@ function CardFrame({
       >
         {frame.asked}
       </time>
-      {chip && (
-        <Badge className="decision-chip" variant={chipVariants[chip.tone]}>
-          {chip.words}
-        </Badge>
-      )}
+      {chip && <StateChip chip={chip} />}
     </p>
   );
 }
@@ -1304,15 +1346,23 @@ function Question({
                 )
               }
             />
+            {multiple && (
+              <Check className="decision-check" aria-hidden="true" size={14} />
+            )}
+            {/* On desktop the key is the marker; it is never part of the option's name. */}
+            {showKeys && index < 9 && (
+              <span className="decision-key" aria-hidden="true">
+                {index + 1}
+              </span>
+            )}
             <label
               htmlFor={optionId}
               className="body"
-              // Its key shows as a badge that is never part of the option's name.
               data-key={showKeys && index < 9 ? index + 1 : undefined}
             >
               {option.label}
               {q.recommended?.includes(option.id) && (
-                <span className="metadata muted"> · Recommended</span>
+                <span className="decision-recommended"> Recommended</span>
               )}
             </label>
             {option.description && (
@@ -1541,10 +1591,13 @@ const paneId = (item: Pick<Item, "kind" | "id">) =>
 function TodayRow({
   item,
   current,
+  unconfirmed,
   onFollow,
 }: {
   item: Item;
   current: boolean;
+  /** Its answer or dismissal awaits Retry or Discard. */
+  unconfirmed: boolean;
   onFollow: () => void;
 }) {
   const now = Date.now();
@@ -1558,13 +1611,15 @@ function TodayRow({
   const chip =
     item.kind === "reading"
       ? null
-      : decisionChip(
-          item.kind === "snoozed"
-            ? { ...item.decision, snoozedUntil: item.until }
-            : item.decision,
-          now,
-          null,
-        );
+      : unconfirmed
+        ? notConfirmedChip
+        : decisionChip(
+            item.kind === "snoozed"
+              ? { ...item.decision, snoozedUntil: item.until }
+              : item.decision,
+            now,
+            null,
+          );
   return (
     <li>
       <a
@@ -1584,11 +1639,7 @@ function TodayRow({
             {frame.initials}
           </span>
           <span className="decision-asker">{frame.name}</span>
-          {chip && (
-            <Badge className="decision-chip" variant={chipVariants[chip.tone]}>
-              {chip.words}
-            </Badge>
-          )}
+          {chip && <StateChip chip={chip} />}
           <span className="decision-asked">{frame.asked}</span>
         </span>
         <span className="today-row-title">
@@ -1699,6 +1750,26 @@ export function Today({
   const [elsewhere, setElsewhere] = useState<AssistantDecision | null>(null);
   // Decisions a conflict reread found no longer open; one never reopens (assistant-api.md, Decisions).
   const [closed, setClosed] = useState<ReadonlySet<string>>(new Set());
+  const [unconfirmedIds, setUnconfirmedIds] = useState<ReadonlySet<string>>(
+    new Set(),
+  );
+  // One stable callback per decision, so a card's effect runs only when its own state changes.
+  const unconfirmedCallbacks = useRef(new Map<string, (on: boolean) => void>());
+  const unconfirmedOf = (id: string) => {
+    let callback = unconfirmedCallbacks.current.get(id);
+    if (!callback) {
+      callback = (on) =>
+        setUnconfirmedIds((ids) => {
+          if (ids.has(id) === on) return ids;
+          const next = new Set(ids);
+          if (on) next.add(id);
+          else next.delete(id);
+          return next;
+        });
+      unconfirmedCallbacks.current.set(id, callback);
+    }
+    return callback;
+  };
   useEffect(() => {
     const timer = setInterval(() => void poll(), pollMs);
     return () => clearInterval(timer);
@@ -1928,6 +1999,7 @@ export function Today({
                   key={item.id}
                   item={item}
                   current={item === selected}
+                  unconfirmed={unconfirmedIds.has(item.id)}
                   onFollow={() => {
                     listScroll = window.scrollY;
                     cameFromList.current = addressed === null;
@@ -1978,6 +2050,7 @@ export function Today({
             threadLink
             today
             active={selected?.id === decision.id}
+            onUnconfirmed={unconfirmedOf(decision.id)}
             onSnoozed={() => void refresh()}
             snoozing={snoozes(decision.id)}
             onSettled={async (settled, action) => {
@@ -2067,10 +2140,14 @@ export function WaitingSign({
   const [last, setLast] = useState<number | null>(null);
   if (count !== null && count !== last) setLast(count);
   const shown = count ?? last;
-  if (shown === null) return null;
+  // The roof sign is lit while a question waits; the count beside it says so in words too.
   return (
-    <span className="shell-sign metadata" data-lit={shown > 0 || undefined}>
-      {shown} waiting
+    <span className="shell-sign" data-lit={(shown ?? 0) > 0 || undefined}>
+      <span className="shell-sign-art">
+        <img className="brand-sign" src={cabSignUnlit} alt="cab" />
+        <img className="brand-sign shell-sign-lit" src={cabSign} alt="" />
+      </span>
+      {shown !== null && <span className="metadata">{shown} waiting</span>}
     </span>
   );
 }

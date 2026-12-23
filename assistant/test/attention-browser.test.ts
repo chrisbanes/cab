@@ -103,7 +103,7 @@ test("an alert's link opened signed out leads through sign-in to its decision, m
       `decision-${decisionId}`,
   );
   // At risk is its one state chip: no Open badge besides it.
-  await card.getByText(/^▲ At risk · /).waitFor();
+  await card.getByText(/^At risk · /).waitFor();
   assert.equal(await card.getByText("Open", { exact: true }).count(), 0);
   assert.deepEqual(
     f.db
@@ -149,7 +149,7 @@ test("a decision is snoozed and woken in Today, and its thread's snooze hides it
   // Sent once its 5-second Undo window ends.
   await until(async () => (await decisions(page).count()) === 0, 10_000);
   const asleep = await snoozed(page);
-  await asleep.getByText(/^◷ Snoozed · until /).waitFor();
+  await asleep.getByText(/^Snoozed · until /).waitFor();
   await asleep.getByRole("button", { name: "End snooze" }).click();
   await decisions(page).first().waitFor();
 
@@ -167,7 +167,7 @@ test("a decision is snoozed and woken in Today, and its thread's snooze hides it
     .waitFor();
   await page.getByRole("link", { name: "Today" }).click();
   const withThread = await snoozed(page);
-  await withThread.getByText(/^◷ Snoozed · until /).waitFor();
+  await withThread.getByText(/^Snoozed · until /).waitFor();
   await withThread.getByText("Snoozed with its thread").waitFor();
   assert.equal(await decisions(page).count(), 0);
   // Found again through Threads, which lists it under Snoozed meanwhile.

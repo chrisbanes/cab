@@ -284,24 +284,27 @@ test("a decision's chip shows its most pressing state, with local times", () => 
     chip({ reply: failed, atRisk: true, deadline: at(19, 12) }),
     {
       tone: "risk",
-      words: "✕ Reply not delivered",
+      words: "Reply not delivered",
+      icon: "not-delivered",
     },
   );
   assert.deepEqual(chip({ atRisk: true, deadline: at(20, 11, 30) }), {
     tone: "attn",
-    words: "▲ At risk · 26h left",
+    words: "At risk · 26h left",
+    icon: "at-risk",
   });
   assert.equal(
     chip({ atRisk: true, deadline: at(19, 9, 45) })?.words,
-    "▲ At risk · 45m left",
+    "At risk · 45m left",
   );
   assert.equal(
     chip({ atRisk: true, deadline: at(19, 8) })?.words,
-    "▲ At risk · overdue",
+    "At risk · overdue",
   );
   assert.deepEqual(chip({ snoozedUntil: at(19, 13), deadline: at(20, 11) }), {
     tone: "idle",
-    words: "◷ Snoozed · until 13:00",
+    words: "Snoozed · until 13:00",
+    icon: "snoozed",
   });
   // A snoozed decision at risk shows At risk.
   assert.equal(

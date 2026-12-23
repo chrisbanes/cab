@@ -399,6 +399,20 @@ export function threadEntries(
   return entries;
 }
 
+/** A state chip: its colour, its words, and the state whose icon goes beside them. */
+export interface DecisionChip {
+  tone: "attn" | "idle" | "risk";
+  words: string;
+  icon?: "at-risk" | "not-confirmed" | "not-delivered" | "snoozed";
+}
+
+/** The chip of an answer or dismissal whose outcome is unknown until Retry or Discard. */
+export const notConfirmedChip: DecisionChip = {
+  tone: "attn",
+  words: "Not confirmed",
+  icon: "not-confirmed",
+};
+
 /**
  * The one state chip a decision's card shows, first match wins: its reply failed, it is at risk
  * (with the time left), snoozed, due, expiring, or the next check-in; null for none. Times are
@@ -412,10 +426,14 @@ export function decisionChip(
   now: number,
   nextCheckInAt: number | null,
   locales?: Intl.LocalesArgument,
-): { tone: "attn" | "idle" | "risk"; words: string } | null {
+): DecisionChip | null {
   const at = (time: number) => shortTime(time, now, locales);
   if (decision.reply?.status === "failed")
-    return { tone: "risk", words: "✕ Reply not delivered" };
+    return {
+      tone: "risk",
+      words: "Reply not delivered",
+      icon: "not-delivered",
+    };
   if (decision.atRisk) {
     const left = (decision.deadline ?? now) - now;
     const words =
@@ -424,12 +442,13 @@ export function decisionChip(
         : left < 3_600_000
           ? `${Math.floor(left / 60_000)}m left`
           : `${Math.floor(left / 3_600_000)}h left`;
-    return { tone: "attn", words: `▲ At risk · ${words}` };
+    return { tone: "attn", words: `At risk · ${words}`, icon: "at-risk" };
   }
   if (decision.snoozedUntil !== null)
     return {
       tone: "idle",
-      words: `◷ Snoozed · until ${at(decision.snoozedUntil)}`,
+      words: `Snoozed · until ${at(decision.snoozedUntil)}`,
+      icon: "snoozed",
     };
   if (decision.deadline !== null)
     return { tone: "idle", words: `Due ${at(decision.deadline)}` };

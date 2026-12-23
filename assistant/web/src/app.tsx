@@ -468,7 +468,6 @@ export function App() {
                 ?.focus();
             }}
           >
-            <img className="brand-sign" src={cabSign} alt="cab" />
             <WaitingSign client={client} session={active} />
             <Button
               type="button"

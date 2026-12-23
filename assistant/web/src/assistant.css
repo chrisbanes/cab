@@ -292,21 +292,6 @@ html,
   margin-bottom: var(--space-8);
 }
 
-/* The key that chooses an option; its empty alternative text keeps it out of the option's name. */
-.decision-option label[data-key]::before {
-  content: attr(data-key) / "";
-  display: inline-block;
-  min-width: 18px;
-  height: 18px;
-  margin-right: var(--space-4);
-  padding: 0 var(--space-4);
-  border-radius: 4px;
-  background: var(--bg);
-  color: var(--muted-foreground);
-  font: 11px / 18px var(--font-mono);
-  text-align: center;
-}
-
 /* The answer's undo window: its notice and Undo; outside the window the live region stays in the tree, hidden visually only. */
 .undo-notice {
   display: flex;
@@ -888,8 +873,37 @@ html,
   white-space: nowrap;
 }
 
+/* A state chip: icon and words in plain text; at risk and not confirmed are solid amber. */
 .decision-chip {
+  display: inline-flex;
   flex: none;
+  align-items: center;
+  gap: var(--space-4);
+  color: var(--fg-2);
+  font-size: var(--type-sm);
+  font-weight: var(--weight-semibold);
+  line-height: 20px;
+}
+
+.decision-chip[data-tone="risk"] {
+  color: var(--risk);
+}
+
+.decision-chip[data-tone="attn"] {
+  padding: 0 7px;
+  border-radius: 3px;
+  background: var(--accent-fill);
+  color: var(--primary-foreground);
+  font-weight: var(--weight-bold);
+}
+
+/* In the question, at risk and not confirmed are a solid amber line of their own. */
+.decision-chip.decision-why {
+  display: flex;
+  margin-inline-start: 0;
+  padding: var(--space-8) var(--space-12);
+  border-radius: 4px;
+  font-size: 15px;
 }
 
 .decision-asker,
@@ -970,12 +984,26 @@ html,
   --avatar-hue: 350;
 }
 
-/* The open question's title: 20/600. */
+/* The question's title: 20/600 on the thread page, 28/700 in Today's pane and 25/700 on phones. */
 .decision-title {
   font-size: 20px;
   font-weight: var(--weight-semibold);
   line-height: 1.3;
   overflow-wrap: anywhere;
+}
+
+.decision[data-today] .decision-title {
+  font-size: 28px;
+  font-weight: var(--weight-bold);
+  line-height: 1.16;
+  letter-spacing: -0.01em;
+  text-wrap: balance;
+}
+
+@media (max-width: 719px) {
+  .decision[data-today] .decision-title {
+    font-size: 25px;
+  }
 }
 
 .decision-context {
@@ -1057,12 +1085,12 @@ html,
 .today-section-heading {
   margin: var(--space-12) 0 0;
   padding: 0 var(--space-8);
-  font-size: 13px;
+  font-size: 15px;
   font-weight: var(--weight-semibold);
 }
 
-.today-section[data-section="risk"] .today-section-heading {
-  color: var(--attn);
+.today-section-heading > .muted {
+  font-weight: var(--weight-regular);
 }
 
 .today-rows {
@@ -1119,8 +1147,8 @@ html,
 }
 
 .today-row-title {
-  font-size: 14px;
-  font-weight: var(--weight-medium);
+  font-size: 15px;
+  font-weight: var(--weight-semibold);
   line-height: 1.35;
   /* Wraps to two lines, then an ellipsis. */
   display: -webkit-box;
@@ -1210,9 +1238,110 @@ html,
   inset: 0;
 }
 
-.decision .decision-option input {
-  position: relative;
+/* Markers: drawn radio buttons and checkboxes, outlined in --line-strong (at least 3:1). */
+.decision .decision-option {
+  align-items: start;
+}
+
+.decision .decision-option > label {
+  font-size: 15px;
+  font-weight: var(--weight-medium);
+}
+
+.decision .decision-option:has(input:checked) > label {
+  font-weight: var(--weight-semibold);
+}
+
+.decision-recommended {
+  color: var(--fg-3);
+  font-size: var(--type-sm);
+  font-weight: var(--weight-regular);
+}
+
+.decision .decision-option input,
+.decision-check,
+.decision-key {
+  grid-area: 1 / 1;
   z-index: 1;
+}
+
+.decision .decision-option input {
+  appearance: none;
+  position: relative;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  border: 1.5px solid var(--line-strong);
+  border-radius: 50%;
+  background: var(--bg);
+}
+
+.decision .decision-option input[type="checkbox"] {
+  border-radius: 4px;
+}
+
+.decision .decision-option input[type="radio"]:checked {
+  border: 6px solid var(--fg);
+}
+
+.decision .decision-option input[type="checkbox"]:checked {
+  border-color: var(--fg);
+  background: var(--fg);
+}
+
+.decision .decision-option input:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.decision .decision-option input:disabled {
+  opacity: 0.5;
+}
+
+/* A chosen checkbox shows a Check. */
+.decision-check {
+  place-self: center;
+  color: var(--bg);
+  pointer-events: none;
+  stroke-width: 3;
+  visibility: hidden;
+}
+
+input:checked + .decision-check {
+  visibility: visible;
+}
+
+/* On desktop an option's key is its marker; the input under it keeps its role and state. */
+.decision-key {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border: 1.5px solid var(--line-strong);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--fg-2);
+  font-size: var(--type-sm);
+  font-weight: var(--weight-semibold);
+  pointer-events: none;
+}
+
+input:checked ~ .decision-key {
+  border-color: var(--fg);
+  background: var(--fg);
+  color: var(--bg);
+}
+
+input:focus-visible ~ .decision-key {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* Phones have no keys: the radio button is the marker. */
+@media (max-width: 760px) {
+  .decision-key {
+    display: none;
+  }
 }
 
 .decision .decision-option .decision-consequence {
@@ -1228,9 +1357,21 @@ html,
 }
 
 .decision-more > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
   cursor: pointer;
   color: var(--fg-2);
   padding-block: var(--space-4);
+  list-style: none;
+}
+
+.decision-more > summary::-webkit-details-marker {
+  display: none;
+}
+
+.decision-more[open] > summary > svg {
+  transform: rotate(90deg);
 }
 
 .decision-more > .decision-checks {
@@ -1356,15 +1497,37 @@ html,
   }
 }
 
-/* Where the roof sign goes (#2306 draws it): the waiting count, marked while any question waits. */
+/* The roof sign: lit while a question waits, unlit grey when none does, with the count beside it. */
 .shell-sign {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
   margin-inline-end: auto;
   color: var(--fg-3);
 }
 
-.shell-sign[data-lit] {
-  color: var(--attn);
-  font-weight: var(--weight-semibold);
+.shell-sign-art {
+  position: relative;
+  flex: none;
+}
+
+/* The lit sign lies over the unlit one: it lights at once and fades going out. */
+.shell-sign-lit {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transition: opacity 0.9s ease-out;
+}
+
+.shell-sign[data-lit] .shell-sign-lit {
+  opacity: 1;
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shell-sign-lit {
+    transition: none;
+  }
 }
 
 .today-empty {
@@ -1375,4 +1538,11 @@ html,
 
 .today-empty > p {
   margin: 0;
+}
+
+.today-empty > p:first-child {
+  color: var(--fg);
+  font-size: 22px;
+  font-weight: var(--weight-bold);
+  line-height: 1.2;
 }
