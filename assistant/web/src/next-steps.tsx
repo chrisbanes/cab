@@ -5,7 +5,8 @@ import type {
   Session,
 } from "../../server/contracts.js";
 import type { AssistantClient } from "./assistant-api.js";
-import { Button } from "./components.js";
+import { Button, InlineText } from "./components.js";
+import { plainText } from "./inline-markdown.js";
 import { useCommand } from "./today.js";
 import { UndoNotice, useUndoWindow } from "./undo-window.js";
 import "./assistant.css";
@@ -22,9 +23,13 @@ function PromptDisclosure({
 }) {
   return (
     <details className="next-step-prompt">
-      <summary aria-label={`${summary}: ${label}`}>{summary}</summary>
+      <summary aria-label={`${summary}: ${plainText(label)}`}>
+        {summary}
+      </summary>
       <p className="metadata muted">The agent wrote this prompt.</p>
-      <p className="body next-step-prompt-text">{prompt}</p>
+      <p className="body next-step-prompt-text">
+        <InlineText text={prompt} />
+      </p>
     </details>
   );
 }
@@ -114,7 +119,7 @@ export function NextSteps({
               disabled={frozen}
               onClick={() => choose(step)}
             >
-              {step.label}
+              <InlineText text={step.label} />
             </Button>
             <PromptDisclosure
               summary="Prompt"
@@ -125,7 +130,11 @@ export function NextSteps({
         ))}
       </ul>
       <UndoNotice
-        text={undo.pending && tapped ? `Sending “${tapped.label}”…` : null}
+        text={
+          undo.pending && tapped
+            ? `Sending “${plainText(tapped.label)}”…`
+            : null
+        }
         onUndo={cancel}
       />
       {command.notice}
@@ -148,7 +157,9 @@ export function ChosenStep({
           Withheld: cab can't show this message safely.
         </p>
       ) : (
-        <p className="body thread-message-text">{text}</p>
+        <p className="body thread-message-text">
+          <InlineText text={text} />
+        </p>
       )}
       {chosen.prompt === null ? (
         <p className="metadata muted">
@@ -157,7 +168,9 @@ export function ChosenStep({
       ) : (
         <details className="next-step-prompt">
           <summary>The agent wrote this prompt</summary>
-          <p className="body next-step-prompt-text">{chosen.prompt}</p>
+          <p className="body next-step-prompt-text">
+            <InlineText text={chosen.prompt} />
+          </p>
         </details>
       )}
     </>

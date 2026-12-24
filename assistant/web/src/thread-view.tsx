@@ -12,7 +12,13 @@ import type {
 } from "../../server/contracts.js";
 import type { Session } from "../../server/contracts.js";
 import type { AssistantClient } from "./assistant-api.js";
-import { Button, ResourceStatus, StatusBadge, When } from "./components.js";
+import {
+  Button,
+  InlineText,
+  ResourceStatus,
+  StatusBadge,
+  When,
+} from "./components.js";
 import { cardTitle } from "./decision-presentation.js";
 import { useResource } from "./resource.js";
 import { ThreadComposer } from "./thread-composer.js";
@@ -92,7 +98,8 @@ function MovedTo({ move }: { move: Move }) {
           id={`move-${move.id}`}
           href={`/threads/${move.threadId}?task=${move.taskId}`}
         >
-          {`Moved “${move.taskTitle ?? "a task"}” to ${move.threadTitle ?? "another thread"}`}
+          Moved “<InlineText text={move.taskTitle ?? "a task"} />” to{" "}
+          {move.threadTitle ?? "another thread"}
         </a>
         <span className="muted">
           {" · "}
@@ -129,7 +136,7 @@ export function StartedTasks({
       {created.map((c) => (
         <li key={c.taskId}>
           <a href={`/threads/${c.threadId}?task=${c.taskId}`}>
-            {`Started ${c.title ?? "a task in a new thread"}`}
+            Started <InlineText text={c.title ?? "a task in a new thread"} />
           </a>
         </li>
       ))}
@@ -593,7 +600,14 @@ export function ThreadView({
                   Withheld: cab can't show this message safely.
                 </p>
               ) : (
-                <p className="body thread-message-text">{message.text}</p>
+                <p className="body thread-message-text">
+                  {/* An operator's own words stay as typed. */}
+                  {origin || message.author !== "operator" ? (
+                    <InlineText text={message.text} />
+                  ) : (
+                    message.text
+                  )}
+                </p>
               )}
               {message.nextSteps && (
                 <NextSteps
@@ -641,11 +655,15 @@ export function ThreadView({
                   {taskName(task.id)}
                 </h3>
                 <p className="body task-request">
-                  {outside
-                    ? firstLine(cardTitle(outside))
-                    : text == null
-                      ? "Withheld: cab can't show this message safely."
-                      : firstLine(text)}
+                  {outside ? (
+                    <InlineText text={firstLine(cardTitle(outside))} />
+                  ) : text == null ? (
+                    "Withheld: cab can't show this message safely."
+                  ) : task.origin ? (
+                    <InlineText text={firstLine(text)} />
+                  ) : (
+                    firstLine(text)
+                  )}
                 </p>
                 <p className="metadata task-meta">
                   <StatusBadge tone={status.tone}>{status.label}</StatusBadge>
