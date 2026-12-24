@@ -91,12 +91,16 @@ async function started(t: TestContext, config?: Config) {
   return { fixture, web, issued, connect };
 }
 
-const resultOf = (text: string) =>
-  JSON.parse(text.split("\n")[0]!) as {
+/** A single-decision tool result, checked to leave out cab's internal task ID. */
+const resultOf = (text: string) => {
+  const result = JSON.parse(text.split("\n")[0]!) as {
     apiVersion: number;
-    decision: AssistantDecision | null;
+    decision: Omit<AssistantDecision, "taskId"> | null;
     timedOut?: boolean;
   };
+  assert.equal("taskId" in (result.decision ?? {}), false);
+  return result;
+};
 
 test("mcp lists its tools", async (t) => {
   const { connect } = await started(t);
@@ -197,6 +201,14 @@ test("the task tools keep a task from its T3 thread and give everything about it
     read.questions.map((q: AssistantDecision) => [q.question, q.status]),
     [["Use the new font?", "open"]],
   );
+  // The only task ID an agent sees is the repository task's.
+  const [question] = read.questions;
+  assert.equal("taskId" in question, false);
+  const byQuestion = await lead.call("cab_update_task", {
+    id: question.repositoryTask.id,
+    note: "Asked about the font",
+  });
+  assert.equal(byQuestion.isError, false, byQuestion.text);
 
   // Without T3 Code's variable the agent names its thread; where it is set, it wins.
   const elsewhere = await connect();
@@ -475,7 +487,9 @@ test("a cancelled cab_wait stops reading the decision", async (t) => {
   const stub = createServer((_request, response) => {
     reads++;
     response.writeHead(200, { "content-type": "application/json" });
-    response.end(JSON.stringify({ apiVersion: 1, decision: open }));
+    // The API's decision has the `taskId` the tool result left out.
+    const decision = { ...open, taskId: randomUUID() };
+    response.end(JSON.stringify({ apiVersion: 1, decision }));
   });
   stub.listen(0, "127.0.0.1");
   await once(stub, "listening");
@@ -530,7 +544,7 @@ test("cab_ask takes an expiry and cab_withdraw takes the decision back, which ca
     [waited.decision?.status, waited.timedOut],
     ["withdrawn", false],
   );
-  const unknown = await call("cab_withdraw", { decisionId: decision.taskId });
+  const unknown = await call("cab_withdraw", { decisionId: randomUUID() });
   assert.equal(unknown.isError, true);
   assert.match(unknown.text, /not-found/);
 });
@@ -555,6 +569,7 @@ test("cab_update replaces an open decision in place, and is refused once it is s
     decisions: AssistantDecision[];
   };
   assert.deepEqual(listed.decisions, [resultOf(updated.text).decision]);
+  assert.equal("taskId" in listed.decisions[0]!, false);
   assert.deepEqual(
     [listed.decisions[0]?.id, listed.decisions[0]?.question],
     [decision.id, "Ship 4.3?"],

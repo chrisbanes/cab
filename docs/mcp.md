@@ -270,7 +270,9 @@ its turn after asking.
 | `stopped`            | Why the agent cannot continue at all without the answer: one line of at most 200 characters. Shown as its own words, labelled "Stopped"; lists the question under Stopped on you. |
 | `holdsUp`            | What waits on the answer: 1 to 5 items, each one line of at most 120 characters. Shown as its own words, labelled "Holds up"; lists the question under Holding up work. Neither field changes whether or when an alert is sent; see [what a question blocks](design/assistant-api.md#what-a-question-blocks). |
 
-The result is the decision as the API returns it, as JSON text:
+The result is the decision as JSON text: what the API returns, without `taskId`, the ID of
+cab's own internal task. No tool here returns it. A decision about a repository task has that
+task's ID as `repositoryTask.id`, when cab can show the repository task.
 
 ```json
 {"apiVersion":1,"decision":{"id":"…","threadId":"…","status":"open","form":{…},"answers":null,"outside":{"credentialId":"…","name":"Claude Code"},…}}
