@@ -353,7 +353,18 @@ fixed application dimensions.
   muted count, and an empty section is left out: At risk (any card at risk, Notices included,
   by deadline), Stopped on you (the agent says it cannot continue), Holding up work (it says what
   waits on the answer), Waiting on you, Not delivered, Notices, Snoozed, Answered, Reading. An item shows
-  once, in the first section it fits. There are no thread groups. A row is one link: the frame
+  once, in the first section it fits. There are no thread groups.
+
+  Every section, the Tasks panel included, folds to its heading. The heading is a button with
+  `aria-expanded` that looks like plain heading text: title, count, then a trailing 16px Lucide
+  `ChevronDown` when open or `ChevronRight` when folded, in `--fg-2`, with the 2px `--focus`
+  outline on keyboard focus and at least 44px high with a touch pointer or on a phone. The count
+  stays while folded. Answered starts folded and the rest open; the browser remembers each
+  choice. J and K, the question plain `/today` opens, and the one that opens when another leaves
+  skip folded items. An address to an item in a folded section unfolds it, as does the "N new" button
+  for the sections its questions are in. Folding the section around the open item leaves that item open.
+
+  A row is one link: the frame
   (glyph or avatar, asker, state chip and time asked) over the
   title, 15/600, which wraps to two lines before an ellipsis; a Reading row adds a one-line
   excerpt and quieter text. An Answered row is as quiet, with no chip, and adds the answer in 13px
@@ -409,9 +420,10 @@ fixed application dimensions.
   refresh it says neither.
 
   When the open question leaves (answered, snoozed, dismissed, or settled elsewhere) the next
-  item of the same kind opens in its place, else the previous, and its address replaces the
+  item of the same kind outside a folded section opens in its place, else the previous, and its address replaces the
   old one (on plain `/today` it opens without an address). A status line, announced but not shown so the list never shifts, says what happened: 'That decision is no longer
-  open. Moved to the next decision.' or '… No decisions left.', or only where focus went when
+  open. Moved to the next decision.' or '… No decisions left.', or '… The other
+  decisions are in folded sections.', or only where focus went when
   the operator's own action took it (the Undo bar says what). Focus follows to the new question when it
   was in the pane, and otherwise stays where it was. Every open card and every Reading item
   stays mounted while hidden, so a draft, an Undo window or a Retry, including a Next step's,

@@ -1127,8 +1127,35 @@ html,
   font-weight: var(--weight-semibold);
 }
 
-.today-section-heading > .muted {
+/* The heading is the button that folds its section. */
+.today-fold {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.today-fold:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.today-fold .muted {
   font-weight: var(--weight-regular);
+}
+
+.today-fold > svg {
+  flex: none;
+  color: var(--fg-2);
 }
 
 .today-rows {
@@ -1137,6 +1164,10 @@ html,
   margin: 0;
   padding: 0;
   list-style: none;
+}
+
+.today-rows[hidden] {
+  display: none;
 }
 
 /* A row: who asked, the chip and when on one line, then the title. */
@@ -2548,6 +2579,13 @@ kbd {
   .tool,
   .decision-tools .tool {
     min-width: 44px;
+    min-height: 44px;
+  }
+}
+
+/* Today folds to one pane at 719px. */
+@media (pointer: coarse), (max-width: 719px) {
+  .today-fold {
     min-height: 44px;
   }
 }

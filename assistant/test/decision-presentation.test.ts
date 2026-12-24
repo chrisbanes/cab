@@ -42,6 +42,8 @@ import {
   evidenceStatusLabels,
   keyedOptions,
   threadEntries,
+  foldedSections,
+  leftAnnouncement,
   todaySections,
   watchNote,
   webLink,
@@ -1097,4 +1099,26 @@ test("Today's list admits everything as it opens or once empty, and otherwise ho
     }),
     same,
   );
+});
+
+test("Answered alone starts folded, and what a browser remembers is kept only where it names a section", () => {
+  for (const unreadable of [null, "{", "7", "null", '{"sent":true}'])
+    assert.deepEqual([...foldedSections(unreadable)], ["sent"]);
+  assert.deepEqual([...foldedSections("[]")], []);
+  assert.deepEqual(
+    [...foldedSections('["tasks","gone",3,"needs"]')],
+    ["needs", "tasks"],
+  );
+});
+
+test("when the open item leaves, the line says whether another opened, the rest are folded, or none is left", () => {
+  assert.equal(
+    leftAnnouncement("decision", "next"),
+    "Moved to the next decision.",
+  );
+  assert.equal(
+    leftAnnouncement("reply", "folded"),
+    "The other replies are in folded sections.",
+  );
+  assert.equal(leftAnnouncement("decision", "none"), "No decisions left.");
 });

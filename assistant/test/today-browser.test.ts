@@ -311,6 +311,7 @@ test("answering decisions another client already answered shows each accepted an
   // Focus moves as soon as the reread lands; settle the next one only once the refresh has too.
   await refreshed;
   // Its Answered row says this tab's answer was not the one sent.
+  await page.getByRole("button", { name: "Answered 1" }).click();
   await page
     .locator(`[data-section="sent"] #today-row-${train}`)
     .getByText("Already answered elsewhere: The 7:40. Yours was not sent.")
@@ -336,7 +337,13 @@ test("an answer leaves Waiting for Answered, opens read-only with its thread lin
   await openCard(card);
   await card.getByLabel("Answer").fill("The 9:15");
   await answerPastUndo(card);
+  // Answered starts folded, saying how many it holds.
+  const answered = page.getByRole("button", { name: "Answered 1" });
+  await answered.waitFor();
+  assert.equal(await answered.getAttribute("aria-expanded"), "false");
   const row = page.locator(`[data-section="sent"] #today-row-${train}`);
+  assert.equal(await row.isVisible(), false);
+  await answered.click();
   await row.locator(".today-row-answer svg").waitFor();
   assert.match(
     (await row.locator(".today-row-answer").textContent())!,
@@ -2433,7 +2440,7 @@ test("on touch every control in Today is at least 44px high, and the asker's nam
     await card.getByRole("heading").waitFor();
     const short = await page
       .locator(
-        ".today-row, #shell-question :is(button, summary, a), .today-detail :is(button, summary, a, .decision-option)",
+        ".today-row, .today-fold, #shell-question :is(button, summary, a), .today-detail :is(button, summary, a, .decision-option)",
       )
       .evaluateAll((controls) =>
         controls
@@ -3038,6 +3045,92 @@ test("away from Today the waiting count is never read on a timer", async (t, bro
   await until(() => reads.length >= 2, 8000);
 });
 
+test("a section folds by pointer and keyboard, J and K skip it, and this browser remembers it until an address opens an item inside", async (t, browser) => {
+  const { f, web, page } = await signedInPage(t, browser);
+  const { credential } = f.service.credentials.issue({
+    name: "Build bot",
+    scope: "read-write",
+  });
+  const ask = async (question: string, blocks: Record<string, unknown> = {}) =>
+    (
+      await f.service.assistant.askFromOutside(
+        credential.id,
+        { commandId: randomUUID(), question, ...blocks },
+        f.service.access(),
+        () => {},
+      )
+    ).response.decision.id;
+  const stopped = await ask("Which key?", { stopped: "No key." });
+  const held = await ask("Merge the parser?", { holdsUp: ["Docs"] });
+  const waiting = await ask("Rename the branch?");
+  await page.reload();
+  const expanded = async (name: string, value: boolean) =>
+    page
+      .locator(`.today-fold[aria-expanded="${value}"]`, { hasText: name })
+      .waitFor();
+  const holding = page.getByRole("button", { name: "Holding up work 1" });
+  const row = (id: string) => page.locator(`#today-row-${id}`);
+  await row(held).waitFor();
+  await expanded("Holding up work", true);
+
+  await holding.click();
+  await expanded("Holding up work", false);
+  assert.equal(await row(held).isVisible(), false);
+  await holding.press("Enter");
+  await expanded("Holding up work", true);
+  await row(held).waitFor();
+  await holding.press("Space");
+  await expanded("Holding up work", false);
+
+  const opened = (id: string) =>
+    page.locator(`#decision-${id}`).getByRole("heading").first().waitFor();
+  await page.keyboard.press("j");
+  await page.waitForURL(`**/today/${waiting}`);
+  await opened(waiting);
+  await page.keyboard.press("k");
+  await page.waitForURL(`**/today/${stopped}`);
+  await opened(stopped);
+
+  // Plain Today opens the first question that shows.
+  const stoppedFold = page.getByRole("button", { name: "Stopped on you 1" });
+  await stoppedFold.click();
+  await page.goto(`${web.origin}/today`);
+  await opened(waiting);
+  await expanded("Stopped on you", false);
+  await expanded("Holding up work", false);
+
+  await page.goto(`${web.origin}/today/${held}`);
+  await opened(held);
+  await expanded("Holding up work", true);
+  await expanded("Stopped on you", false);
+  // The item's section can fold again around it, and J goes on from where it was.
+  await holding.click();
+  await expanded("Holding up work", false);
+  await opened(held);
+  await page.keyboard.press("j");
+  await page.waitForURL(`**/today/${waiting}`);
+
+  // With only folded questions left, none opens and the status says where they are.
+  const last = page.locator(`#decision-${waiting}`);
+  await last.getByRole("button", { name: "Dismiss" }).click();
+  await page.getByText("The other decisions are in folded sections.").waitFor();
+  assert.equal(new URL(page.url()).pathname, "/today");
+  assert.equal(await openDecisions(page).filter({ visible: true }).count(), 0);
+});
+
+test("the button for new questions unfolds the section they are in", async (t, browser) => {
+  const { f, page } = await signedInPage(t, browser);
+  await askedIn(f, "Plan the trip", [{ question: "Which train?" }]);
+  await page.reload();
+  await page.getByRole("button", { name: "Waiting on you 1" }).click();
+  const {
+    ids: [late],
+  } = await askedIn(f, "Book dinner", [{ question: "Which restaurant?" }]);
+  await page.getByRole("button", { name: "1 new" }).click({ timeout: 10_000 });
+  await page.locator(`#today-row-${late}`).waitFor();
+  assert.equal(await focusedId(page), `today-row-${late}`);
+});
+
 test("an address whose question is no longer open shows no other question under it, and says so", async (t, browser) => {
   const { f, web, page } = await signedInPage(t, browser);
   const {
@@ -3260,7 +3353,7 @@ test("a question settled elsewhere leaves while others are held, and the open on
   await answerElsewhere(f, train, "The 7:40");
   await page
     .locator(`[data-section="sent"] #today-row-${train}`)
-    .waitFor({ timeout: 10_000 });
+    .waitFor({ state: "attached", timeout: 10_000 });
   assert.equal(new URL(page.url()).pathname, `/today/${hotel}`);
   assert.equal(await answer.inputValue(), "The Harbour");
   assert.equal(
