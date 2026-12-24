@@ -247,7 +247,8 @@ export async function serveMcp(
     {
       description:
         "Post a Notice: a status or result the operator may want to see but need not act on. It shows in " +
-        "their cab Today at once, never alerts them, and leaves when they dismiss it or it expires. It asks " +
+        'their cab Today at once, or waits behind the "N new" button while they have the list open. It ' +
+        "never alerts them and leaves when they dismiss it or it expires. It asks " +
         "nothing and nothing is sent back to you, so do not wait on it; for anything you need answered, use " +
         "cab_ask. Returns {apiVersion, decision} as JSON, decision.kind being notice. To change an open one, " +
         "call this again with its decisionId and the whole Notice, rather than posting a second; cab_withdraw " +
