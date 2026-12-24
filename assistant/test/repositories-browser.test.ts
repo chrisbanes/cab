@@ -85,7 +85,7 @@ test("Today lists every repository's tasks in one Tasks panel after the question
   assert.equal(await row.locator("[data-reached]").count(), 2);
   assert.match(
     (await row.textContent())!,
-    /^Fix the sign Working alpha · [^·]+$/,
+    /^Fix the sign Working octo\/alpha · [^·]+$/,
   );
   assert.equal(
     await page.locator(`#today-row-${queued.id} .task-bar`).count(),
@@ -376,6 +376,39 @@ test("Settings adds, changes, removes and restores a repository, and Today witho
   await page.goto(`${web.origin}/settings`);
   await addAlpha();
   await alpha.waitFor();
+});
+
+test("a repository added with a display name goes by it in Settings and on Today, and by owner/repo once it is cleared", async (t, browser) => {
+  const { page, web } = await signedInPage(t, browser, "/settings");
+  const section = page.getByRole("region", { name: "Repositories" });
+  const add = section.getByRole("form", { name: "Add a repository" });
+  await section.getByText("No repositories yet.").waitFor();
+  await add.getByLabel("GitHub repository").fill("acme/garden");
+  const name = add.getByLabel("Display name");
+  assert.equal(await name.getAttribute("placeholder"), "acme/garden");
+  await name.fill("Garden app");
+  await add.getByLabel("Lead's T3 thread").fill("lead-thread");
+  await add.getByRole("button", { name: "Add repository" }).click();
+  const garden = section.getByRole("form", { name: "Garden app" });
+  await garden.getByRole("heading", { name: "Garden app" }).waitFor();
+  await garden.getByText("acme/garden", { exact: true }).waitFor();
+
+  const filtered = async () => {
+    await page.goto(`${web.origin}/today`);
+    const filter = page.getByLabel("Repository", { exact: true });
+    await filter.waitFor();
+    return filter.locator("option").allTextContents();
+  };
+  assert.deepEqual(await filtered(), ["All", "Garden app"]);
+
+  await page.goto(`${web.origin}/settings`);
+  await garden.getByLabel("Display name").fill("");
+  await garden.getByRole("button", { name: "Save Garden app" }).click();
+  await section
+    .getByRole("form", { name: "acme/garden" })
+    .getByRole("heading", { name: "acme/garden" })
+    .waitFor();
+  assert.deepEqual(await filtered(), ["All", "acme/garden"]);
 });
 
 test("Settings lists a folder's T3 threads to choose the lead from, again once saved, and takes a pasted link when no project holds the folder", async (t, browser) => {

@@ -52,6 +52,7 @@ interface RepositoryRow {
   slots: number;
   mergeWithoutAsking: 0 | 1;
   t3Project: string | null;
+  displayName: string | null;
   removedAt: number | null;
   createdAt: number;
   updatedAt: number;
@@ -128,11 +129,11 @@ export function addRepository(
     const id = prior?.id ?? randomUUID(),
       at = now();
     db.prepare(
-      `INSERT INTO repositories (id, name, leadThread, slots, mergeWithoutAsking, t3Project, removedAt, createdAt, updatedAt)
-        VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?)
+      `INSERT INTO repositories (id, name, leadThread, slots, mergeWithoutAsking, t3Project, displayName, removedAt, createdAt, updatedAt)
+        VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)
         ON CONFLICT (id) DO UPDATE SET name = excluded.name, leadThread = excluded.leadThread,
           slots = excluded.slots, mergeWithoutAsking = excluded.mergeWithoutAsking,
-          t3Project = excluded.t3Project, removedAt = NULL, updatedAt = excluded.updatedAt`,
+          t3Project = excluded.t3Project, displayName = excluded.displayName, removedAt = NULL, updatedAt = excluded.updatedAt`,
     ).run(
       id,
       request.name,
@@ -140,6 +141,7 @@ export function addRepository(
       request.slots,
       request.mergeWithoutAsking ? 1 : 0,
       request.t3Project,
+      request.displayName,
       at,
       at,
     );
@@ -168,26 +170,27 @@ export class Repositories {
 
   add(input: unknown, authorized: () => void) {
     const request = assistantRepositoryCreateSchema.parse(input);
-    this.checkProject(request.t3Project);
+    this.checkSettings(request);
     const { db, now } = this.options;
     return this.response(addRepository(db, now, request, authorized));
   }
 
   update(id: string, input: unknown, authorized: () => void) {
     const request = assistantRepositoryUpdateSchema.parse(input);
-    this.checkProject(request.t3Project);
+    this.checkSettings(request);
     const { db, now } = this.options;
     transaction(db, () => {
       authorized();
       const { changes } = db
         .prepare(
-          "UPDATE repositories SET leadThread = ?, slots = ?, mergeWithoutAsking = ?, t3Project = ?, updatedAt = ? WHERE id = ? AND removedAt IS NULL",
+          "UPDATE repositories SET leadThread = ?, slots = ?, mergeWithoutAsking = ?, t3Project = ?, displayName = ?, updatedAt = ? WHERE id = ? AND removedAt IS NULL",
         )
         .run(
           request.leadThread,
           request.slots,
           request.mergeWithoutAsking ? 1 : 0,
           request.t3Project,
+          request.displayName,
           now(),
           id,
         );
@@ -437,17 +440,27 @@ export class Repositories {
     });
   }
 
-  /** Refuses a T3 project folder holding a secret, as a task's text is refused. */
-  private checkProject(project: string | null): void {
-    if (project === null) return;
+  /** Refuses settings text holding a secret, as a task's text is refused. */
+  private checkSettings({
+    t3Project,
+    displayName,
+  }: {
+    t3Project: string | null;
+    displayName: string | null;
+  }): void {
+    if (t3Project === null && displayName === null) return;
     const excluded = this.options.exclusions();
     if (!excluded) throw new ApiError(503, "unavailable");
-    if (!intact([project], excluded))
-      throw new ApiError(
-        400,
-        "invalid-input",
-        "A repository's T3 project folder may not hold a secret.",
-      );
+    for (const [text, what] of [
+      [t3Project, "T3 project folder"],
+      [displayName, "display name"],
+    ] as const)
+      if (text !== null && !intact([text], excluded))
+        throw new ApiError(
+          400,
+          "invalid-input",
+          `A repository's ${what} may not hold a secret.`,
+        );
   }
 
   private environmentId() {
@@ -479,10 +492,12 @@ export class Repositories {
     if (!row) throw new ApiError(404, "not-found");
     return validated(assistantRepositoryResponseSchema, {
       apiVersion: assistantApiVersion,
-      // The folder was checked as it was saved; one saved earlier is shown as every read shows it.
+      // Both texts were checked as they were saved; one saved earlier is shown as every read shows it.
       repository: shownRepository(
         row,
-        row.t3Project === null ? undefined : this.options.exclusions(),
+        row.t3Project === null && row.displayName === null
+          ? undefined
+          : this.options.exclusions(),
       ),
     });
   }
@@ -795,6 +810,8 @@ function shownRepository(
     slots: row.slots,
     mergeWithoutAsking: row.mergeWithoutAsking === 1,
     t3Project: row.t3Project === null ? null : safe(row.t3Project, excluded),
+    displayName:
+      row.displayName === null ? null : safe(row.displayName, excluded),
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };

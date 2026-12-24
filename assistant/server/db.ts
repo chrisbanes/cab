@@ -423,6 +423,8 @@ export const migrations: readonly string[] = [
   CREATE INDEX outside_tasks_repository_task ON outside_tasks(repositoryTaskId);`,
   // The folder on the cab machine whose T3 project Settings lists a repository's lead threads from.
   `ALTER TABLE repositories ADD COLUMN t3Project TEXT;`,
+  // The operator's name for a repository, shown instead of its GitHub name.
+  `ALTER TABLE repositories ADD COLUMN displayName TEXT;`,
 ];
 
 /** The newest schema this build writes. */

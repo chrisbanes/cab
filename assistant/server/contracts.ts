@@ -465,6 +465,12 @@ export const t3ProjectSchema = z
   .max(1024)
   .refine((path) => path.startsWith("/"), "must be an absolute path")
   .refine((path) => !/\p{Cc}/u.test(path), "must hold no control characters");
+/** The operator's own name for a repository; blank is none. */
+const displayNameSchema = wellFormed
+  .trim()
+  .max(60)
+  .refine((s) => !/[\r\n\u2028\u2029]/u.test(s), "Keep it to one line")
+  .transform((s) => s || null);
 const repositorySettings = {
   /** The T3 thread that leads it. */
   leadThread: t3Id,
@@ -478,6 +484,8 @@ const repositorySettings = {
   mergeWithoutAsking: z.boolean(),
   /** The folder Settings lists the lead's thread from; null for none. */
   t3Project: t3ProjectSchema.nullable().default(null),
+  /** What cab calls it to the operator instead of `owner/repo`; null for none. */
+  displayName: displayNameSchema.nullable().default(null),
 };
 /** The operator adds a repository, or brings a removed one back with its tasks. */
 export const assistantRepositoryCreateSchema = z
@@ -506,6 +514,7 @@ export const assistantRepositorySchema = z
     /** Shown values: the withheld text is not a thread id or a path. */
     leadThread: z.string(),
     t3Project: z.string().nullable(),
+    displayName: z.string().nullable(),
     createdAt: timestamp,
     updatedAt: timestamp,
   })
