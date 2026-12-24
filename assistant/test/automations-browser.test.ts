@@ -111,6 +111,17 @@ test("a watch is created from its thread, then edited, paused, resumed and remov
     await page.evaluate(() => document.activeElement?.textContent),
     "Keep watch",
   );
+  // Centred and wholly inside the window, on a desktop and on a phone.
+  const desktop = page.viewportSize()!;
+  for (const size of [desktop, { width: 390, height: 844 }]) {
+    await page.setViewportSize(size);
+    const box = (await dialog.boundingBox())!;
+    assert.ok(Math.abs(box.x + box.width / 2 - size.width / 2) <= 2);
+    assert.ok(Math.abs(box.y + box.height / 2 - size.height / 2) <= 2);
+    assert.ok(box.x >= 0 && box.x + box.width <= size.width);
+    assert.ok(box.y >= 0 && box.y + box.height <= size.height);
+  }
+  await page.setViewportSize(desktop);
   await page.keyboard.press("Escape");
   await dialog.waitFor({ state: "hidden" });
   assert.equal(

@@ -579,6 +579,8 @@ html,
 }
 
 .watch-confirm {
+  /* Tailwind's reset removes the margin that centres a modal dialog. */
+  margin: auto;
   max-width: 480px;
   padding: var(--space-16);
   border: 1px solid var(--line);
