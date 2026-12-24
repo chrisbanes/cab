@@ -112,7 +112,8 @@ other developers, after a two-week own-use pilot
   a phone, where Back returns to the list where you left it. Rows sit in sections: At risk,
   Stopped on you, Holding up work, Waiting on you, Not delivered, Notices, Snoozed, Answered and
   Reading. Answered keeps each answer from the last day (at most 20), ticked with its
-  time, or saying that its reply is still queued, and opens it read-only.
+  time, or saying that its reply is still queued or that the question was "Already answered
+  elsewhere", and opens it read-only.
   A question or Notice that arrives while the list is open waits behind an "N new" button,
   so rows don't move as you read. Every page follows the system's light or dark theme.
   Each decision is answered, dismissed, or snoozed on its own; the open question shows who asked, its deadline, what the
