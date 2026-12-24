@@ -113,6 +113,7 @@ import {
   TaskDetail,
   TaskRow,
 } from "./repository-tasks.js";
+import { repositoryLabel } from "./repository-presentation.js";
 import { useResource } from "./resource.js";
 import { store, stored } from "./safe-storage.js";
 import { Alert } from "./ui/alert.js";
@@ -2459,10 +2460,16 @@ export function Today({
   const [auto, setAuto] = useState<string | null>(null);
   // A question can link to a task no section lists any more, as one finished before today.
   const linked = useMemo<Item | null>(() => {
-    for (const { name, tasks } of repositories ?? [])
-      for (const task of tasks)
+    for (const repository of repositories ?? [])
+      for (const task of repository.tasks)
         if (task.id === addressed)
-          return { kind: "task", id: task.id, task, repository: name };
+          return {
+            kind: "task",
+            id: task.id,
+            task,
+            repository: repository.name,
+            label: repositoryLabel(repository),
+          };
     return null;
   }, [repositories, addressed]);
   // An address shows only its own item, never a stand-in the keys could answer.
@@ -2705,6 +2712,7 @@ export function Today({
         key={item.id}
         task={item.task}
         repository={item.repository}
+        label={item.label}
         questions={listed.filter((d) => d.repositoryTask?.id === item.id)}
       />
     ) : item.kind === "snoozed" ? (
@@ -2874,7 +2882,7 @@ export function Today({
                   <TaskRow
                     key={item.id}
                     task={item.task}
-                    repository={item.repository}
+                    label={item.label}
                     current={current}
                     onFollow={follow}
                   />

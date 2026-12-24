@@ -767,19 +767,29 @@ test("an answer is ticked once no reply is owed, and says in words that it is qu
 
 test("a question names its task, or the task's repository when the title isn't available", () => {
   const repositoryTask = { id: "t", repository: "octo/alpha" };
+  const alpha = { name: "octo/alpha", displayName: null };
   const repositories = [
-    { tasks: [{ id: "t", title: "Fix the sign" } as AssistantRepositoryTask] },
+    {
+      ...alpha,
+      tasks: [{ id: "t", title: "Fix the sign" } as AssistantRepositoryTask],
+    },
   ];
   assert.equal(aboutTask({}, repositories), null);
   assert.equal(
     aboutTask({ repositoryTask }, repositories),
     "About: Fix the sign",
   );
-  for (const known of [undefined, [], [{ tasks: [] }]])
+  for (const known of [undefined, [], [{ ...alpha, tasks: [] }]])
     assert.equal(
       aboutTask({ repositoryTask }, known),
       "About a task in octo/alpha",
     );
+  assert.equal(
+    aboutTask({ repositoryTask }, [
+      { ...alpha, displayName: "Garden app", tasks: [] },
+    ]),
+    "About a task in Garden app",
+  );
 });
 
 test("Today lists At risk by urgency, then Stopped on you, Holding up work, Waiting on you, Not delivered, Notices, Snoozed, Answered and Reading, leaving out empty sections", () => {
@@ -887,6 +897,7 @@ test("with a repository in cab, Today lists one Needs you section, then every ta
     repositories: [
       {
         name: "octo/alpha",
+        displayName: null,
         tasks: [
           task("merging", "merging", 2),
           task("stopped", "stopped", 3),
@@ -897,6 +908,7 @@ test("with a repository in cab, Today lists one Needs you section, then every ta
       },
       {
         name: "octo/beta",
+        displayName: null,
         tasks: [
           task("planning", "planning", 1),
           task("queued", "queued", 7),

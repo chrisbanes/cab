@@ -29,6 +29,13 @@ export const progressStages = [
   "done",
 ] as const satisfies readonly RepositoryTaskStage[];
 
+/** What cab calls a repository to the operator; its `owner/repo` stays its identity. */
+export const repositoryLabel = ({
+  name,
+  displayName,
+}: Pick<AssistantRepositoryTasks, "name" | "displayName">): string =>
+  displayName ?? name;
+
 /** What cab read about a task's pull request, never what an agent said; null without one. */
 export function pullRequestNote(
   task: Pick<AssistantRepositoryTask, "pr" | "prFact">,
@@ -74,14 +81,14 @@ export function waitingNote(
   return left ? `waits for ${left === 1 ? "1 task" : `${left} tasks`}` : null;
 }
 
-/** After a task's stage in the list: its repository without the owner, its waits and its pull request. */
+/** After a task's stage in the list: its repository, its waits and its pull request. */
 export function taskFacts(
   task: Pick<AssistantRepositoryTask, "stage" | "waitsFor" | "pr" | "prFact">,
-  repository: string,
+  label: string,
 ): string {
   const state = task.prFact?.state;
   return [
-    repository.slice(repository.indexOf("/") + 1),
+    label,
     task.stage === "queued" || task.stage === "held" ? waitingNote(task) : null,
     // Under way, an open one or one still being read needs no more than its number.
     underWayStages.has(task.stage) && (state === "open" || state === "checking")
@@ -97,20 +104,21 @@ export function taskFacts(
  * couldn't check. Null while it is active, being checked, or has nothing under way.
  */
 export function leadNote(
-  repository: Pick<AssistantRepositoryTasks, "name" | "lead">,
+  repository: Pick<AssistantRepositoryTasks, "name" | "displayName" | "lead">,
   now: number,
   locales?: Intl.LocalesArgument,
 ): { quiet: boolean; words: string } | null {
   const { status, lastActiveAt } = repository.lead;
+  const label = repositoryLabel(repository);
   if (status === "unavailable")
     return {
       quiet: false,
-      words: `Couldn't check whether the lead of ${repository.name} is active.`,
+      words: `Couldn't check whether the lead of ${label} is active.`,
     };
   if (status !== "quiet") return null;
   return {
     quiet: true,
-    words: `The lead of ${repository.name} has gone quiet with tasks under way.${
+    words: `The lead of ${label} has gone quiet with tasks under way.${
       lastActiveAt === null
         ? ""
         : ` Last heard from ${shortDate(lastActiveAt, now, locales)}.`

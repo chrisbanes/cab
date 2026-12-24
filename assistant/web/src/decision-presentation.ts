@@ -13,6 +13,7 @@ import type {
 } from "../../server/questions.js";
 import { answerSummary } from "./question-response-state.js";
 import { shortDate } from "./date-presentation.js";
+import { repositoryLabel } from "./repository-presentation.js";
 
 export const statusLabels = {
   open: { label: "Open", tone: "warning" },
@@ -217,15 +218,20 @@ export function answeredNote(
 /** The task a question is about, by its title in `repositories`, else by its repository; null for none. */
 export function aboutTask(
   { repositoryTask }: Pick<AssistantDecision, "repositoryTask">,
-  repositories: readonly Pick<AssistantRepositoryTasks, "tasks">[] = [],
+  repositories: readonly Pick<
+    AssistantRepositoryTasks,
+    "name" | "displayName" | "tasks"
+  >[] = [],
 ): string | null {
   if (!repositoryTask) return null;
   const title = repositories
     .flatMap(({ tasks }) => tasks)
     .find(({ id }) => id === repositoryTask.id)?.title;
-  return title
-    ? `About: ${title}`
-    : `About a task in ${repositoryTask.repository}`;
+  if (title) return `About: ${title}`;
+  const repository = repositories.find(
+    ({ name }) => name === repositoryTask.repository,
+  );
+  return `About a task in ${repository ? repositoryLabel(repository) : repositoryTask.repository}`;
 }
 
 /** A settled decision's recorded answer, as its "Reply not delivered" card shows it; else how it ended. */
@@ -632,6 +638,8 @@ export type TodayItem<D, R> =
       task: AssistantRepositoryTask;
       /** Its repository's name. */
       repository: string;
+      /** What the operator calls that repository. */
+      label: string;
     }
   | { kind: "reading"; id: string; reading: R };
 
@@ -715,7 +723,10 @@ export function todaySections<
   sent: readonly D[];
   reading: readonly R[];
   repositories?:
-    | readonly Pick<AssistantRepositoryTasks, "name" | "tasks">[]
+    | readonly Pick<
+        AssistantRepositoryTasks,
+        "name" | "displayName" | "tasks"
+      >[]
     | undefined;
   /** The local date, as `toDateString` writes it. */
   day?: string;
@@ -777,12 +788,13 @@ export function todaySections<
   if (today.repositories?.length) {
     const [risk, stopped, holding, waiting, undelivered, ...rest] = sections;
     const tasks = today.repositories
-      .flatMap(({ name, tasks }) =>
-        tasks.map((task) => ({
+      .flatMap((repository) =>
+        repository.tasks.map((task) => ({
           kind: "task" as const,
           id: task.id,
           task,
-          repository: name,
+          repository: repository.name,
+          label: repositoryLabel(repository),
         })),
       )
       .sort((a, b) => a.task.createdAt - b.task.createdAt);

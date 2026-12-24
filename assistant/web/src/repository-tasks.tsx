@@ -14,6 +14,7 @@ import {
   leadNote,
   progressStages,
   pullRequestNote,
+  repositoryLabel,
   repositoryUrl,
   stageLabels,
   taskFacts,
@@ -65,9 +66,9 @@ export function RepositoryFilter({
         onChange={(event) => onChange(event.target.value || null)}
       >
         <option value="">All</option>
-        {repositories.map(({ id, name }) => (
-          <option key={id} value={name}>
-            {name}
+        {repositories.map((repository) => (
+          <option key={repository.id} value={repository.name}>
+            {repositoryLabel(repository)}
           </option>
         ))}
       </select>
@@ -107,10 +108,10 @@ export function LeadNotes({
  */
 export function TaskProgressLine({
   task,
-  repository,
+  label,
 }: {
   task: AssistantRepositoryTask;
-  repository: string;
+  label: string;
 }) {
   const steps = progressStages.filter((stage) => underWayStages.has(stage));
   const at = steps.indexOf(task.stage as (typeof steps)[number]);
@@ -127,8 +128,7 @@ export function TaskProgressLine({
         </span>
       )}
       <span className="task-stage">{stageLabels[task.stage]}</span>{" "}
-      {taskFacts(task, repository)} ·{" "}
-      <When at={task.finishedAt ?? task.updatedAt} />
+      {taskFacts(task, label)} · <When at={task.finishedAt ?? task.updatedAt} />
     </span>
   );
 }
@@ -136,12 +136,12 @@ export function TaskProgressLine({
 /** A repository task's row in Today's list; it opens the task. */
 export function TaskRow({
   task,
-  repository,
+  label,
   current,
   onFollow,
 }: {
   task: AssistantRepositoryTask;
-  repository: string;
+  label: string;
   current: boolean;
   onFollow: (event: MouseEvent<HTMLAnchorElement>) => void;
 }) {
@@ -157,7 +157,7 @@ export function TaskRow({
         <span className="today-row-title">
           <InlineText text={task.title} />
         </span>{" "}
-        <TaskProgressLine task={task} repository={repository} />
+        <TaskProgressLine task={task} label={label} />
       </a>
     </li>
   );
@@ -167,10 +167,13 @@ export function TaskRow({
 export function TaskDetail({
   task,
   repository,
+  label,
   questions,
 }: {
   task: AssistantRepositoryTask;
+  /** Its repository's `owner/repo`, for GitHub links. */
   repository: string;
+  label: string;
   /** The open questions about it. */
   questions: readonly AssistantDecision[];
 }) {
@@ -273,7 +276,7 @@ export function TaskDetail({
       aria-labelledby={headingId}
     >
       <p className="metadata muted">
-        {repository} · Updated <When at={task.updatedAt} />
+        {label} · Updated <When at={task.updatedAt} />
       </p>
       <h2 id={headingId} className="decision-question decision-title">
         <InlineText text={task.title} />

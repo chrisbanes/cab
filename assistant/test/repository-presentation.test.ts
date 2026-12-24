@@ -7,6 +7,7 @@ import type {
 import {
   changesNote,
   leadNote,
+  repositoryLabel,
   pullRequestNote,
   repositoryRefusal,
   taskFacts,
@@ -53,47 +54,64 @@ test("a task's thread says whether its agent runs, or that cab couldn't check", 
   assert.equal(note("unavailable"), "Couldn't check T3 Code");
 });
 
-test("a task's row names its repository without the owner, its waits only before it starts, and its pull request, never its note", () => {
+test("a task's row names its repository, its waits only before it starts, and its pull request, never its note", () => {
   const waitsFor = [
     { id: "a", title: "A", stage: "working" as const },
     { id: "b", title: "B", stage: "done" as const },
     { id: "c", title: "C", stage: "cancelled" as const },
   ];
   const facts = (overrides: Partial<AssistantRepositoryTask>) =>
-    taskFacts(task({ note: "Small", ...overrides }), "octo/alpha");
+    taskFacts(task({ note: "Small", ...overrides }), "Garden app");
   assert.equal(
     facts({ stage: "queued", waitsFor }),
-    "alpha · waits for 1 task",
+    "Garden app · waits for 1 task",
   );
   assert.equal(
     facts({ stage: "held", waitsFor: [waitsFor[0]!, waitsFor[0]!] }),
-    "alpha · waits for 2 tasks",
+    "Garden app · waits for 2 tasks",
   );
   assert.equal(
     facts({ stage: "queued", waitsFor: waitsFor.slice(1) }),
-    "alpha",
+    "Garden app",
   );
   const pr = (
     state: NonNullable<AssistantRepositoryTask["prFact"]>["state"],
     stage: AssistantRepositoryTask["stage"] = "working",
   ) => facts({ stage, waitsFor, pr: 3, prFact: { state, mergedAt: null } });
-  assert.equal(pr("open"), "alpha · PR #3");
-  assert.equal(pr("checking"), "alpha · PR #3");
+  assert.equal(pr("open"), "Garden app · PR #3");
+  assert.equal(pr("checking"), "Garden app · PR #3");
   // No longer under way, it says the pull request isn't merged.
-  assert.equal(pr("open", "done"), "alpha · PR #3 not merged");
-  assert.equal(pr("checking", "stopped"), "alpha · PR #3: checking GitHub…");
-  assert.equal(pr("merged"), "alpha · PR #3 merged");
-  assert.equal(pr("closed"), "alpha · PR #3 closed without merging");
-  assert.equal(pr("unavailable"), "alpha · PR #3: couldn't check GitHub");
+  assert.equal(pr("open", "done"), "Garden app · PR #3 not merged");
+  assert.equal(
+    pr("checking", "stopped"),
+    "Garden app · PR #3: checking GitHub…",
+  );
+  assert.equal(pr("merged"), "Garden app · PR #3 merged");
+  assert.equal(pr("closed"), "Garden app · PR #3 closed without merging");
+  assert.equal(pr("unavailable"), "Garden app · PR #3: couldn't check GitHub");
+});
+
+test("a repository goes by its display name, else by owner/repo", () => {
+  const name = "octo/alpha";
+  assert.equal(
+    repositoryLabel({ name, displayName: "Garden app" }),
+    "Garden app",
+  );
+  assert.equal(repositoryLabel({ name, displayName: null }), name);
 });
 
 test("a quiet lead says when it was last heard from; one cab couldn't check never reads quiet", () => {
   const note = (
     status: "idle" | "active" | "checking" | "quiet" | "unavailable",
     lastActiveAt: number | null = null,
+    displayName: string | null = null,
   ) =>
     leadNote(
-      { name: "octo/alpha", lead: { status, lastActiveAt, links: null } },
+      {
+        name: "octo/alpha",
+        displayName,
+        lead: { status, lastActiveAt, links: null },
+      },
       now,
       "en-GB",
     );
@@ -107,6 +125,10 @@ test("a quiet lead says when it was last heard from; one cab couldn't check neve
     quiet: false,
     words: "Couldn't check whether the lead of octo/alpha is active.",
   });
+  assert.equal(
+    note("unavailable", null, "Garden app")?.words,
+    "Couldn't check whether the lead of Garden app is active.",
+  );
   for (const status of ["idle", "active", "checking"] as const)
     assert.equal(note(status), null);
 });

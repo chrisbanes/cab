@@ -668,7 +668,87 @@ test("upgrading a database from before T3 project folders keeps each repository,
       createdAt: 1,
       updatedAt: 1,
       t3Project: null,
+      displayName: null,
     },
+  );
+});
+
+test("a repository takes a display name the operator can change and clear, shown safely, and refuses one too long, on two lines or holding a secret", async (t) => {
+  const { f, list, operator, repository, today } = await started(t);
+  const added = await repository("octo/alpha", {
+    displayName: " Garden app ",
+  });
+  assert.equal(added.displayName, "Garden app");
+  // The CLI names none.
+  assert.equal((await repository("octo/beta")).displayName, null);
+  const listed = async () =>
+    assistantRepositoryListResponseSchema
+      .parse(await (await operator.get(`${api}/repositories`)).json())
+      .repositories.map((r) => [r.name, r.displayName]);
+  const onToday = async () =>
+    (await today()).repositories!.map((r) => r.displayName);
+  assert.deepEqual(await listed(), [
+    ["octo/alpha", "Garden app"],
+    ["octo/beta", null],
+  ]);
+  assert.deepEqual(await onToday(), ["Garden app", null]);
+  const save = (displayName?: string | null) =>
+    operator.post(`${api}/repositories/${added.id}`, {
+      leadThread: lead,
+      slots: 3,
+      mergeWithoutAsking: false,
+      displayName,
+    });
+  const saved = async (displayName?: string | null) => {
+    assert.equal((await save(displayName)).status, 200);
+    return (await list()).repository.displayName;
+  };
+  assert.equal(await saved("x".repeat(60)), "x".repeat(60));
+  // Blank, null or left out, the name is cleared.
+  for (const cleared of ["", "  ", null, undefined]) {
+    assert.equal(await saved("Allotment"), "Allotment");
+    assert.equal(await saved(cleared), null);
+  }
+  await f.secret("hush-name");
+  for (const bad of ["x".repeat(61), "Garden\napp", "My hush-name"]) {
+    const refused = await save(bad);
+    assert.equal(refused.status, 400);
+    assert.equal(
+      ((await refused.json()) as { error: { code: string } }).error.code,
+      "invalid-input",
+    );
+  }
+  assert.equal(await saved("Garden app"), "Garden app");
+  // One saved before it became a secret is redacted.
+  await f.secret("Garden");
+  assert.deepEqual(await onToday(), ["[redacted] app", null]);
+});
+
+test("upgrading a database from before display names keeps each repository, without one", async (t) => {
+  const dataDir = await mkdtemp(join(tmpdir(), "cab-assistant-"));
+  t.after(() => rm(dataDir, { recursive: true, force: true }));
+  const file = join(dataDir, "assistant.sqlite");
+  const level = migrations.findIndex((sql) => sql.includes("displayName"));
+  const old = new DatabaseSync(file);
+  for (const migration of migrations.slice(0, level)) old.exec(migration);
+  old.exec(`
+    INSERT INTO repositories (id, name, leadThread, slots, mergeWithoutAsking, t3Project, createdAt, updatedAt)
+      VALUES ('re', 'octo/alpha', 'lead-thread', 2, 1, '/work/garden', 1, 1);
+    PRAGMA user_version = ${level};`);
+  old.close();
+  const db = openDatabase(file);
+  t.after(() => db.close());
+  assert.equal(
+    db.prepare("PRAGMA user_version").get()!.user_version,
+    schemaVersion,
+  );
+  assert.deepEqual(
+    {
+      ...db
+        .prepare("SELECT name, t3Project, displayName FROM repositories")
+        .get(),
+    },
+    { name: "octo/alpha", t3Project: "/work/garden", displayName: null },
   );
 });
 

@@ -16,6 +16,7 @@ import { ClientError } from "./api.js";
 import type { AssistantClient } from "./assistant-api.js";
 import { Button, ResourceStatus } from "./components.js";
 import {
+  repositoryLabel,
   repositoryRefusal,
   type ThreadListing,
   threadIdFrom,
@@ -29,6 +30,7 @@ const defaults: AssistantRepositoryUpdate = {
   slots: repositorySlotLimits.default,
   mergeWithoutAsking: false,
   t3Project: null,
+  displayName: null,
 };
 
 /** Runs one request at a time and says why it was refused; a sign-in that ended is the app's to handle. */
@@ -67,10 +69,13 @@ const pasteOption = "(paste)";
 
 /** A repository's settings, as Add and each repository's own form take them. */
 function RepositoryFields({
+  name,
   settings,
   client,
   onChange,
 }: {
+  /** Its `owner/repo`, which it goes by with no display name. */
+  name: string;
   settings: AssistantRepositoryUpdate;
   client: AssistantClient;
   onChange: (settings: AssistantRepositoryUpdate) => void;
@@ -130,6 +135,20 @@ function RepositoryFields({
       !listed?.some(({ threadId }) => threadId === settings.leadThread));
   return (
     <>
+      <label className="field body" htmlFor={`${id}-display-name`}>
+        Display name
+        <input
+          id={`${id}-display-name`}
+          data-slot="input"
+          value={settings.displayName ?? ""}
+          placeholder={name || "owner/repo"}
+          maxLength={60}
+          autoComplete="off"
+          onChange={(event) =>
+            onChange({ ...settings, displayName: event.target.value || null })
+          }
+        />
+      </label>
       <label className="field body" htmlFor={`${id}-project`}>
         T3 project folder
         <input
@@ -247,6 +266,7 @@ const sent = (settings: AssistantRepositoryUpdate) => ({
   ...settings,
   leadThread: threadIdFrom(settings.leadThread),
   t3Project: settings.t3Project?.trim() || null,
+  displayName: settings.displayName?.trim() || null,
 });
 
 /** Settings › Repositories: the repositories whose agents keep their tasks in cab. */
@@ -332,7 +352,7 @@ export function RepositorySettings({
               client={client}
               session={session}
               refresh={refresh}
-              onRemoved={() => setRemoved(repository.name)}
+              onRemoved={() => setRemoved(repositoryLabel(repository))}
             />
           ))}
         </ul>
@@ -360,6 +380,7 @@ export function RepositorySettings({
           </label>
           <RepositoryFields
             key={addKey}
+            name={name.trim()}
             settings={settings}
             client={client}
             onChange={setSettings}
@@ -394,17 +415,19 @@ function RepositoryItem({
     slots: repository.slots,
     mergeWithoutAsking: repository.mergeWithoutAsking,
     t3Project: repository.t3Project,
+    displayName: repository.displayName,
   };
   const [settings, setSettings] = useState<AssistantRepositoryUpdate>(saved);
   const saving = useRequest("save");
   const removing = useRequest("remove");
   const busy = saving.busy || removing.busy;
+  const label = repositoryLabel(repository);
   const changed = JSON.stringify(settings) !== JSON.stringify(saved);
   return (
     <li className="settings-credential">
       <form
         className="settings-form"
-        aria-label={repository.name}
+        aria-label={label}
         onSubmit={(event) => {
           event.preventDefault();
           void saving.run(async () => {
@@ -421,9 +444,13 @@ function RepositoryItem({
           });
         }}
       >
-        <h3>{repository.name}</h3>
+        <h3>{label}</h3>
+        {repository.displayName && (
+          <p className="metadata muted">{repository.name}</p>
+        )}
         <fieldset className="settings-fields" disabled={busy}>
           <RepositoryFields
+            name={repository.name}
             settings={settings}
             client={client}
             onChange={setSettings}
@@ -433,11 +460,7 @@ function RepositoryItem({
         {removing.notice}
         <div className="decision-actions">
           {changed && (
-            <Button
-              type="submit"
-              disabled={busy}
-              aria-label={`Save ${repository.name}`}
-            >
+            <Button type="submit" disabled={busy} aria-label={`Save ${label}`}>
               Save changes
             </Button>
           )}
@@ -445,7 +468,7 @@ function RepositoryItem({
             type="button"
             variant="secondary"
             disabled={busy}
-            aria-label={`Remove ${repository.name}`}
+            aria-label={`Remove ${label}`}
             onClick={() =>
               void removing.run(async () => {
                 try {

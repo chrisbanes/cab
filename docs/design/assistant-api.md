@@ -91,9 +91,9 @@ and `/api/logout`.
 | `POST /watches/{watchId}/thread-links/{linkId}/revoke` | `{commandId}` | `200` with the watch; the home thread's kept link no longer reaches this watch's runs |
 | `POST /watches/{watchId}/thread-links/{linkId}/restore` | `{commandId}` | `200` with the watch; it reaches them again |
 | `GET /repositories` | no query | `200` with `{apiVersion: 1, repositories}`; see [Repositories](#repositories) |
-| `POST /repositories` | `{name, leadThread, slots?, mergeWithoutAsking?, t3Project?}`; browser session only | `200` with `{apiVersion: 1, repository}`, added or brought back; `409 conflict` when it is in cab already |
+| `POST /repositories` | `{name, leadThread, slots?, mergeWithoutAsking?, t3Project?, displayName?}`; browser session only | `200` with `{apiVersion: 1, repository}`, added or brought back; `409 conflict` when it is in cab already |
 | `GET /repositories/t3-threads` | `project` only: an absolute folder path; browser session only | `200` with `{apiVersion: 1, available, reason?, threads}`: the T3 threads a lead may be; see [Repositories](#repositories) |
-| `POST /repositories/{id}` | `{leadThread, slots, mergeWithoutAsking, t3Project?}`; browser session only; an omitted `t3Project` clears the folder, as `null` does | `200` with the repository |
+| `POST /repositories/{id}` | `{leadThread, slots, mergeWithoutAsking, t3Project?, displayName?}`; browser session only; an omitted `t3Project` or `displayName` clears it, as `null` does | `200` with the repository |
 | `POST /repositories/{id}/remove` | `{}`; browser session only | `200` with the repository, hidden with its tasks |
 | `GET /repository-tasks` | `repository` only: `owner/repo` | `200` with `{apiVersion: 1, repository, questions}`: its settings, its lead's state, its tasks and the questions about them |
 | `POST /repository-tasks` | `{commandId, repository, title, stage?, note?, issue?, pr?, waitsFor?, files?, thread?, caller?}`; bearer only | `201` with `{apiVersion: 1, task}`; `200` with it on a replay |
@@ -498,9 +498,17 @@ repository = {
   slots,                // how many tasks may be under way at once: 1 to 20, 3 by default
   mergeWithoutAsking,   // false by default
   t3Project,            // the folder Settings lists the lead's thread from, or null; null by default
+  displayName,          // the operator's own name for it, or null; null by default
   createdAt, updatedAt,
 }
 ```
+
+**Display name.** The operator may give a repository a `displayName`, which the web app shows
+wherever it shows the repository, in place of `owner/repo`. It is trimmed, one line of at most 60
+characters, and blank is `null`. One holding a secret is refused with `400 invalid-input`, as task
+text is; a reader that can't show it safely gets it redacted or withheld. The local
+`cab-assistant repository add` command takes none and leaves it null. `name` stays the identity:
+tasks, questions, the MCP tools and URLs use `owner/repo`.
 
 **Choosing the lead.** The operator gives a repository's `t3Project`: a folder on the cab machine
 inside the T3 project its lead works in, as an absolute path of at most 1,024 characters without control
