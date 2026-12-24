@@ -452,6 +452,65 @@ html,
   margin: 0;
 }
 
+/* The alerts bell beside the roof sign: the ink column's top row from 1100px, else beside Menu. */
+.alerts-bell {
+  position: relative;
+  flex: none;
+}
+
+.shell-nav > .alerts-bell {
+  position: absolute;
+  top: var(--space-20);
+  right: var(--space-12);
+}
+
+/* An open bubble stays above the page beside the column. */
+.shell-nav:has(.alerts-bubble) {
+  z-index: 5;
+}
+
+.alerts-bubble {
+  position: absolute;
+  top: calc(100% + var(--space-4));
+  left: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-8);
+  width: min(280px, calc(100vw - var(--space-16)));
+  padding: var(--space-8) var(--space-4) var(--space-8) var(--space-12);
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--popover);
+  box-shadow: var(--menu-shadow);
+}
+
+.alerts-bubble > p {
+  flex: 1;
+  margin: 0;
+  padding-top: var(--space-4);
+}
+
+@media (max-width: 1099px) {
+  .shell-nav > .alerts-bell {
+    position: relative;
+    top: auto;
+    right: auto;
+    margin-inline-start: auto;
+  }
+
+  .alerts-bubble {
+    right: 0;
+    left: auto;
+  }
+}
+
+/* A phone's open Today question takes the header, as it takes the Menu button's place. */
+@media (max-width: 719px) {
+  .shell:has(.today[data-open]) .shell-nav > .alerts-bell {
+    display: none;
+  }
+}
+
 .thread-views,
 .command-retry {
   display: flex;
@@ -679,7 +738,8 @@ html,
 /* Icon buttons draw small; on touch or a phone their tap target grows to 44px, still transparent. */
 @media (pointer: coarse), (max-width: 676px) {
   .thread-pin,
-  .thread-workspace-bar > [data-slot="button"] {
+  .thread-workspace-bar > [data-slot="button"],
+  .alerts-bell [data-slot="button"] {
     min-width: 44px;
     min-height: 44px;
   }

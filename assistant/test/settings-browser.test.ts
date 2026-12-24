@@ -140,15 +140,12 @@ test("a credential issued in Settings shows its token and setup once, then is li
   await page.getByRole("heading", { name: "Settings", level: 1 }).waitFor();
   const agents = page.getByRole("region", { name: "Connected agents" });
   await agents.getByText("No credentials yet.").waitFor();
-  // One alerts control on the page: Settings' own, not the nav's too.
+  // One alerts control on the page: Settings' own, not the top bar's bell too.
   await page
     .getByRole("region", { name: "Notifications" })
     .getByRole("button", { name: "Turn on alerts" })
     .waitFor();
-  assert.equal(
-    await page.getByRole("button", { name: "Turn on alerts" }).count(),
-    1,
-  );
+  assert.equal(await page.getByRole("button", { name: /alerts/i }).count(), 1);
 
   await agents.getByLabel("Name").fill("Claude Code on laptop");
   await agents.getByLabel("Access").selectOption("read-write");
@@ -258,14 +255,17 @@ test("without attention.vapidSubject only Settings explains how to enable alerts
       return ask();
     };
   });
+  const keyRead = page.waitForResponse("**/api/assistant/v1/push/key");
   await page.reload();
   const notice =
     "Alerts need a contact address: set attention.vapidSubject in config.json to a mailto: or https: URI.";
-  // On Today, once the shell's alerts check has settled, the shell leaves the setup to Settings.
-  const nav = page.getByRole("navigation", { name: "Main" });
-  await nav.locator(".notifications").waitFor({ state: "attached" });
+  // On Today, once the shell has read that cab can't push, it offers no bell and leaves the
+  // setup to Settings.
+  await keyRead;
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 100)));
+  assert.equal(await page.getByText(notice).count(), 0);
   assert.equal(
-    await nav.getByRole("status").filter({ hasText: notice }).count(),
+    await page.getByRole("button", { name: "Alerts", exact: true }).count(),
     0,
   );
   await page.getByRole("link", { name: "Settings" }).click();

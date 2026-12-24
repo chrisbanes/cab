@@ -410,7 +410,7 @@ async function placeKept(
   const before = await saved(a);
   await endSession(page);
   await page.getByText("Your session ended.").waitFor({ timeout: 15_000 });
-  // The nav's alerts row fills in above the thread only after the place is restored.
+  // The header's alerts bell fills in above the thread only after the place is restored.
   let showAlerts = () => {};
   const alertsHeld = new Promise<void>((resolve) => {
     showAlerts = resolve;
@@ -427,9 +427,9 @@ async function placeKept(
   await until(() => focused(composer(page)));
   assert.deepEqual(await caret(), [4, 7]);
   await near(before);
+  const keyRead = page.waitForResponse("**/api/assistant/v1/push/key");
   showAlerts();
-  // Below 1100px the alerts setup sits in the header's closed menu.
-  await page.locator(".notifications").waitFor({ state: "attached" });
+  await keyRead;
   await near(before);
   // On a narrow screen, typing after the place is restored keeps the growing composer in view,
   // its caret line by line.

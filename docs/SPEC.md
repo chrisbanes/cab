@@ -3860,8 +3860,8 @@ uncertain execution. Recovery must not imply that Resume can clear unresolved
 ownership or force a capacity release.
 
 The durable attention inbox is the notification source of truth; suppress unchanged
-alerts. Browser notifications are opt-in Web Push, turned on per browser in Settings →
-Notifications; nothing is sent until then. While a browser is subscribed the service
+alerts. Browser notifications are opt-in Web Push, turned on per browser from the alerts
+bell in the top bar or in Settings → Notifications; nothing is sent until then. While a browser is subscribed the service
 reads the same Inbox every 15 seconds and sends one push per newly seen alert to each
 active browser: a question or approval once per interaction, an intervention once per
 task and problem, a runtime whose restarts ran out once per exhaustion episode,
