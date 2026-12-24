@@ -45,7 +45,7 @@ const stoppedNotice =
   "Alerts stopped for this browser. Turn them on again to resume.";
 /** Where Escape belongs to something nearer than the bubble. */
 const nearer =
-  "input, textarea, select, [contenteditable]:not([contenteditable='false']), details[open], dialog[open], [role='menu']";
+  "input:not([type=radio]):not([type=checkbox]), textarea, select, [contenteditable]:not([contenteditable='false']), details[open], dialog[open], [role='menu']";
 const uncheckedNotice = "Couldn't check alerts. Reload to try again.";
 
 /** A refusal whose message says why, shown in place of the generic failure. */
