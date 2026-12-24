@@ -31,7 +31,10 @@ Call `cab_update_task` with the task's `id` when something changes, sending only
 - `stopped` when you cannot go on, with the reason in `note`.
 - `done` only after GitHub says the pull request merged, or when a task without one is finished.
 
-`note` is one line on where it stands, for someone who has not followed it. It is not a log.
+`note` is one line on where it stands, for someone who has not followed it. It is not a log. It is
+yours to keep: your lead writes it only to stop or hold the task, or when your thread is gone. Your
+lead's decisions reach you as messages; put one in the note only when it changes where the task
+stands.
 
 ## Finish the work
 
