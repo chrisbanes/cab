@@ -262,6 +262,56 @@ test("on a phone a task opens from the list, goes back to it, and nothing runs o
   await row.waitFor();
 });
 
+test("an opened task or answered question takes focus without an outline on a phone only, and its controls keep theirs", async (t, browser) => {
+  const { captain, f, page, working } = await twoRepositories(t, browser);
+  await page.setViewportSize({ width: 375, height: 740 });
+  const focused = () =>
+    page.evaluate(() => {
+      const element = document.activeElement!;
+      return {
+        id: element.id,
+        inPane: element.closest(".today-detail > .decision") !== null,
+        outline: getComputedStyle(element).outlineStyle,
+      };
+    });
+  await page.locator(`#today-row-${working.id}`).press("Enter");
+  await page.locator(`#task-${working.id}:focus`).waitFor();
+  assert.equal((await focused()).outline, "none");
+  await page.keyboard.press("Tab");
+  const control = await focused();
+  assert.notEqual(control.id, `task-${working.id}`);
+  assert.ok(control.inPane);
+  assert.notEqual(control.outline, "none");
+  // The two-column layout keeps the pane's outline.
+  await page.setViewportSize({ width: 1200, height: 740 });
+  await page.locator(`#task-${working.id}`).focus();
+  assert.deepEqual(await focused(), {
+    id: `task-${working.id}`,
+    inPane: true,
+    outline: "solid",
+  });
+
+  // An answered question's card sits one wrapper deeper in the pane.
+  await f.service.assistant.answer(
+    captain.id,
+    {
+      commandId: randomUUID(),
+      expectedRevision: captain.revision,
+      answers: { answer: { optionIds: [], text: "Ada" } },
+    },
+    f.service.access(),
+    () => {},
+  );
+  await page.setViewportSize({ width: 375, height: 740 });
+  await page.getByRole("link", { name: "Today", exact: true }).last().click();
+  const row = page.locator(`[data-section="sent"] #today-row-${captain.id}`);
+  await row.waitFor();
+  await row.press("Enter");
+  const answered = page.locator(".decision-sent > .decision:focus");
+  await answered.waitFor();
+  assert.equal((await focused()).outline, "none");
+});
+
 test("Settings adds, changes, removes and restores a repository, and Today without one looks as before", async (t, browser) => {
   const { page, web } = await signedInPage(t, browser, "/settings");
   const section = page.getByRole("region", { name: "Repositories" });
