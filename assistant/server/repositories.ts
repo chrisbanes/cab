@@ -44,6 +44,8 @@ const finishedListedMs = 7 * 24 * 60 * 60_000;
 const factsWaitMs = 15_000;
 
 const withheld = "(withheld: it can't be shown safely)";
+const notInCab =
+  "That repository is not in cab. The operator adds it in Settings › Repositories or with `cab-assistant repository add` on the cab machine.";
 
 interface RepositoryRow {
   id: string;
@@ -231,11 +233,7 @@ export class Repositories {
       () => {
         const repository = this.named(request.repository);
         if (!repository || repository.removedAt !== null)
-          throw new ApiError(
-            404,
-            "not-found",
-            "That repository is not in cab. The operator adds it in Settings.",
-          );
+          throw new ApiError(404, "not-found", notInCab);
         const id = randomUUID();
         const task = {
           title: request.title,
@@ -370,11 +368,7 @@ export class Repositories {
     const find = () => {
       const row = this.named(name);
       if (!row || row.removedAt !== null)
-        throw new ApiError(
-          404,
-          "not-found",
-          "That repository is not in cab. The operator adds it in Settings.",
-        );
+        throw new ApiError(404, "not-found", notInCab);
       return row;
     };
     const environmentId = await this.environmentId();
