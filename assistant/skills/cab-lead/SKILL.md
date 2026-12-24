@@ -95,11 +95,17 @@ Ask with `cab_ask`, always with `task`, then end your turn. Ask when the choice 
 scope, cost, risk, or something hard to undo. Decide the rest and put it in the task's note.
 
 Give your T3 thread as `source`, `{app: "t3", environmentId, threadId}`: it lets cab send the answer
-back and resume you. If the ask is refused with `source-not-allowed`, ask again without `source`, and
-the answer will not wake you. Before you end your turn, tell the operator this in the question's
-`context` and in your thread: how to continue ("after answering, send any message in the lead's
-thread") and how to fix it (in cab's Settings › Connected agents, let this credential name T3). When
-you next wake, read the answer with `cab_wait` by its question id before you act on it.
+back and resume you. The environment id is in `repository.lead.links.app` from `cab_list_tasks`, as
+`t3-thread://v2/<environmentId>/<threadId>`; if that is null, take it from your own T3 thread link or
+ask the operator.
+
+If the ask is refused with `source-not-allowed`, ask again without `source`, saying in the question's
+`context`, and in your thread, that answering will not wake you, how to continue ("after answering,
+send any message in the lead's thread") and how to fix it for later questions (in cab's Settings ›
+Connected agents, let this credential name T3).
+
+Until a question you asked is settled, each time you wake, whatever woke you, read it with `cab_wait`
+by its question id before you act on it. If it is still open, go on with other work.
 
 ## When cab can't be reached
 
