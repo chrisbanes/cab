@@ -2545,6 +2545,13 @@ kbd {
   gap: var(--space-12);
 }
 
+/* On touch or in Today's one-pane layout, a section's heading button is at least 44px high. */
+@media (pointer: coarse), (max-width: 719px) {
+  .today-fold {
+    min-height: 44px;
+  }
+}
+
 /* On touch, every control is at least 44px high. Last in the file, so no base rule undoes it. */
 @media (pointer: coarse) {
   .today [data-slot="button"],
@@ -2579,13 +2586,6 @@ kbd {
   .tool,
   .decision-tools .tool {
     min-width: 44px;
-    min-height: 44px;
-  }
-}
-
-/* Today folds to one pane at 719px. */
-@media (pointer: coarse), (max-width: 719px) {
-  .today-fold {
     min-height: 44px;
   }
 }

@@ -2234,7 +2234,7 @@ export function TodayReadProvider({
   );
 }
 
-const foldedKey = "cab.today.folded";
+const foldedKey = "cab.assistant.today.folded.v1";
 
 // Where the phone's list was scrolled when a row opened, so Back returns there.
 let listScroll = 0;
@@ -2640,7 +2640,8 @@ export function Today({
     const peers = (list: Item[]) =>
       list.filter((i) => i.kind === gone.kind).map((i) => i.id);
     const left = peers(unfolded).filter((id) => id !== gone.id);
-    // The last one shown lets in those held, so the first of them is next.
+    // Only unfolded items can be next. Held ones come in once no question is listed, folded ones
+    // included; the first of them is then next.
     const next =
       focusAfterLeaving(peers(before.items), left, gone.id) ?? left[0];
     const nextItem = items.find((i) => i.id === next);

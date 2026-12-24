@@ -306,7 +306,7 @@ fixed application dimensions.
   digit nor Enter replaces words typed in the message bar. End snooze and a Retry after an
   unconfirmed outcome send at once. In Today only, J and K work from page load, with nothing
   focused: they open the next and previous row in the list, in the order shown across
-  sections, at its own address, and focus its question. Enter and the digits act on the open
+  sections and skipping folded ones, at its own address, and focus its question. Enter and the digits act on the open
   question from anywhere on the page outside a field. J, K and the digits do nothing with
   Ctrl, Alt or Meta held, in a text field (text input, textarea, select, contenteditable) or
   in an open menu, and J and K do nothing in dialogs. Escape closes an open menu first, then
@@ -335,7 +335,7 @@ fixed application dimensions.
   their own Undo on the card.
 - **Today:** a list of rows with one open question. Every open question has its own address,
   `/today/‹decision id›`; plain `/today` is the list, and where there is room the first
-  question opens beside it and stays open across refreshes while it stays open. An address
+  question outside a folded section opens beside it and stays open across refreshes while it stays open. An address
   whose question is no longer open opens nothing in its place: it is replaced by `/today`,
   the status line says "That question is no longer in Today.", and no question opens until
   the operator picks one. Alerts and `/threads/‹id›?decision=‹id›` links open the question
