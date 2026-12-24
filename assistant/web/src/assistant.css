@@ -491,15 +491,14 @@ html,
 }
 
 @media (max-width: 1099px) {
+  /* The bubble hangs from the header's right edge, as the menu does, so it stays in a narrow window. */
   .shell-nav > .alerts-bell {
-    position: relative;
-    top: auto;
-    right: auto;
+    position: static;
     margin-inline-start: auto;
   }
 
   .alerts-bubble {
-    right: 0;
+    right: var(--space-8);
     left: auto;
   }
 }

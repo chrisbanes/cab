@@ -489,6 +489,17 @@ test("on a phone the bell sits in the header beside Menu, and the menu holds no 
     await header.getByRole("button", { name: /alerts/i }).count(),
     1,
   );
+  await menu.click();
+  // At 390px and in the narrowest window the bubble stays inside the viewport.
+  await intercept(a.page, /\/push\/subscriptions$/, ["lose", "lose"]);
+  const bubble = a.page.locator(".alerts-bubble");
+  for (const width of [390, 320]) {
+    await a.page.setViewportSize({ width, height: 640 });
+    await bell(a.page, false).click();
+    await bubble.getByText(/^Couldn't turn alerts on/).waitFor();
+    const box = await bubble.boundingBox();
+    assert.ok(box && box.x >= 0 && box.x + box.width <= width);
+  }
   await bell(a.page, false).click();
   await bell(a.page, true).waitFor();
 });
@@ -535,6 +546,70 @@ test("Escape closes the alerts bubble before it undoes, and Close returns focus 
   await until(() =>
     bell(a.page, false).evaluate((el) => el === document.activeElement),
   );
+});
+
+test("Escape undoes as usual when the alerts bubble isn't drawn", async (t, browser) => {
+  const a = await alertsPage(t, browser);
+  await bell(a.page, false).click();
+  await bell(a.page, true).waitFor();
+  // Alerts stop for this browser, then cab loses its contact address: no bell, no bubble.
+  a.push.status.set(a.endpoint(0), 410);
+  const { decisionId } = await askedOnce(
+    a.f,
+    new Date(Date.now() + 60_000).toISOString(),
+  );
+  await until(() => a.rows()[0]?.revokedAt !== null);
+  await a.f.configure({ agent: { runtime: "claude" } });
+  await a.page.reload();
+  const snoozes = await intercept(a.page, /\/decisions\/[^/]+\/snooze$/, []);
+  await a.page
+    .locator(`#decision-${decisionId}`)
+    .locator('summary[aria-label="Snooze decision"]')
+    .click();
+  await a.page.getByRole("menuitem", { name: "For 1 hour" }).click();
+  const undo = a.page.locator(".undo-bar[data-shown]");
+  await undo.waitFor();
+  assert.equal(await bell(a.page).count(), 0);
+  await a.page.keyboard.press("Escape");
+  await undo.waitFor({ state: "detached" });
+  await a.page.waitForTimeout(5500);
+  assert.deepEqual(snoozes, []);
+});
+
+test("a next step waiting out its Undo window survives the Escape that closes the alerts bubble", async (t, browser) => {
+  const a = await alertsPage(t, browser);
+  const turn = a.f.runtime.turns + 1;
+  const { response } = await a.f.service.assistant.start(
+    { commandId: randomUUID(), text: "Add the export" },
+    a.f.service.access(),
+  );
+  await until(() => a.f.runtime.turns === turn);
+  assert.equal(
+    a.f.runtime.offerNextSteps(turn, {
+      steps: [
+        {
+          label: "Write the tests",
+          prompt: "Write tests for what you changed.",
+        },
+      ],
+    }).success,
+    true,
+  );
+  a.f.runtime.reply(turn, "Done.");
+  await untilTaskWorkSettles(a.f, response.thread.tasks[0]?.id ?? "");
+  await a.page.evaluate(() => localStorage.setItem("stub-push-reject", "1"));
+  await a.page.goto(`${a.web.origin}/threads/${response.thread.id}`);
+  const steps = a.page.getByRole("group", { name: "Next steps" });
+  await bell(a.page, false).click();
+  const unchecked = a.page.getByRole("alert").getByText(/^Couldn't check/);
+  await unchecked.waitFor();
+  await steps.getByRole("button", { name: "Write the tests" }).click();
+  const sending = steps.getByText("Sending “Write the tests”…");
+  await sending.waitFor();
+  await a.page.keyboard.press("Escape");
+  await unchecked.waitFor({ state: "detached" });
+  assert.equal(await sending.count(), 1);
+  await a.page.getByText("You chose a next step").waitFor({ timeout: 10_000 });
 });
 
 test("an unconfirmed snooze keeps Retry when a poll moves its decision to Snoozed, and Retry resends the same command", async (t, browser) => {
@@ -627,6 +702,17 @@ test("a browser with alerts on keeps Turn off, and only that, once attention.vap
   await bell(a.page, false).click();
   await bell(a.page, true).waitFor();
   await a.f.configure({ agent: { runtime: "claude" } });
+  await a.page.reload();
+  // A turn-off that fails and can't be checked keeps the bell and its notice.
+  await bell(a.page, true).waitFor();
+  await a.page.evaluate(() => localStorage.setItem("stub-push-reject", "1"));
+  await bell(a.page, true).click();
+  await a.page
+    .getByRole("alert")
+    .getByText(/^Couldn't turn alerts off/)
+    .waitFor();
+  await bell(a.page, false).waitFor();
+  await a.page.evaluate(() => localStorage.removeItem("stub-push-reject"));
   await a.page.reload();
   // The bell stays pressed and turns alerts off, then goes; the setup help is Settings' alone.
   assert.equal(await a.page.getByText(unconfiguredNotice).count(), 0);
