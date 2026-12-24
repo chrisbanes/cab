@@ -1,8 +1,10 @@
+import { Bell, BellOff, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { Session } from "../../server/contracts.js";
 import { ClientError } from "./api.js";
 import type { AssistantClient } from "./assistant-api.js";
 import { Button } from "./components.js";
+import { Button as IconButton } from "./ui/button.js";
 
 const WORKER_URL = "/service-worker.js";
 
@@ -39,6 +41,13 @@ type State = "unsupported" | "loading" | Checked;
 const unconfiguredNotice =
   "Alerts need a contact address: set attention.vapidSubject in config.json to a mailto: or https: URI.";
 
+const stoppedNotice =
+  "Alerts stopped for this browser. Turn them on again to resume.";
+/** Where Escape belongs to something nearer than the bubble. */
+const nearer =
+  "input, textarea, select, [contenteditable]:not([contenteditable='false']), details[open], dialog[open], [role='menu']";
+const uncheckedNotice = "Couldn't check alerts. Reload to try again.";
+
 /** A refusal whose message says why, shown in place of the generic failure. */
 class Refused extends Error {}
 
@@ -55,12 +64,12 @@ export function Notifications({
   session,
   onChange,
   recheck = 0,
-  explainSetup = true,
+  bell = false,
 }: {
   client: AssistantClient;
   session: Session;
-  /** Whether it says how to set alerts up when cab can't send them: Settings does, the menu doesn't. */
-  explainSetup?: boolean;
+  /** The top bar's bell in place of Settings' text controls; it leaves setup help to Settings. */
+  bell?: boolean;
   /** Called after turning alerts on or off here, whatever came of it. */
   onChange?: () => void;
   /** A new value reads again whether alerts are on here. */
@@ -222,15 +231,27 @@ export function Notifications({
   }, [recheck]);
 
   if (state === "unsupported" || state === "loading") return null;
+  if (bell)
+    return (
+      <AlertsBell
+        state={state}
+        configured={configured}
+        busy={busy}
+        notice={notice}
+        onToggle={() =>
+          void (state === "on"
+            ? run(turnOff, "off", "Couldn't turn alerts off")
+            : run(turnOn, "on", "Couldn't turn alerts on"))
+        }
+      />
+    );
   // Unconfigured: never an opt-in, but an endpoint cab still holds active can be turned off.
   if (!configured)
     return (
       <div className="notifications">
-        {explainSetup && (
-          <p className="metadata" role="status">
-            {unconfiguredNotice}
-          </p>
-        )}
+        <p className="metadata" role="status">
+          {unconfiguredNotice}
+        </p>
         {state === "on" && (
           <Button
             variant="secondary"
@@ -251,16 +272,12 @@ export function Notifications({
     return (
       <div className="notifications">
         <p className="metadata" role="status">
-          Couldn't check alerts. Reload to try again.
+          {uncheckedNotice}
         </p>
       </div>
     );
   const on = state === "on";
-  const shown =
-    notice ??
-    (state === "stopped"
-      ? "Alerts stopped for this browser. Turn them on again to resume."
-      : null);
+  const shown = notice ?? (state === "stopped" ? stoppedNotice : null);
   return (
     <div className="notifications">
       <p className="metadata muted" role="status">
@@ -281,6 +298,118 @@ export function Notifications({
         <p className="metadata" role="alert">
           {shown}
         </p>
+      )}
+    </div>
+  );
+}
+
+/**
+ * The top bar's alerts control: a bell that turns alerts on and off, with a bubble under it for
+ * a failure, stopped alerts, or (pressed while unchecked) that alerts couldn't be checked.
+ */
+function AlertsBell({
+  state,
+  configured,
+  busy,
+  notice,
+  onToggle,
+}: {
+  state: Checked;
+  configured: boolean;
+  busy: boolean;
+  notice: string | null;
+  onToggle: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  // A new failure, or alerts found stopped, opens the bubble; the next press closes it.
+  useEffect(() => {
+    if (notice || (state === "stopped" && configured)) setOpen(true);
+  }, [notice, state, configured]);
+  const button = useRef<HTMLButtonElement>(null);
+  const bubble = useRef<HTMLDivElement>(null);
+  /** Set when the bubble closes, so focus returns to the bell once it is enabled. */
+  const refocus = useRef(false);
+  const close = () => {
+    setOpen(false);
+    refocus.current = true;
+  };
+  useEffect(() => {
+    if (busy || !refocus.current) return;
+    refocus.current = false;
+    button.current?.focus();
+  });
+  // Escape closes it wherever focus is (a press disables the bell, which drops its focus). It is
+  // caught first and stopped, so Undo, the menu and a pending next step don't take it too; a
+  // nearer control that handles Escape itself (a field, an open menu or dialog) keeps it.
+  useEffect(() => {
+    if (!open) return;
+    const pressed = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      // Not drawn (no bell, or hidden by a phone's open question): Escape is not its to take.
+      if (!bubble.current?.checkVisibility()) return;
+      if ((event.target as Element | null)?.closest?.(nearer)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setOpen(false);
+      refocus.current = true;
+    };
+    document.addEventListener("keydown", pressed, true);
+    return () => document.removeEventListener("keydown", pressed, true);
+  }, [open]);
+  // Unconfigured, the bell only turns off alerts cab still sends to; the setup help is in Settings.
+  // A failed turn-off keeps the bell and its notice until it is dismissed.
+  if (!configured && state !== "on" && !notice) return null;
+  const on = state === "on";
+  const message =
+    notice ??
+    (state === "stopped"
+      ? stoppedNotice
+      : state === "unknown"
+        ? uncheckedNotice
+        : null);
+  return (
+    <div className="alerts-bell">
+      <IconButton
+        ref={button}
+        type="button"
+        variant="ghost"
+        size="icon"
+        aria-label="Alerts"
+        aria-pressed={on}
+        title={
+          on
+            ? "Alerts on"
+            : state === "stopped"
+              ? "Alerts stopped for this browser"
+              : state === "unknown"
+                ? "Couldn't check alerts"
+                : "Alerts off"
+        }
+        disabled={busy}
+        onClick={() => {
+          if (state === "unknown") return setOpen(!open);
+          setOpen(false);
+          onToggle();
+        }}
+      >
+        {on ? <Bell aria-hidden="true" /> : <BellOff aria-hidden="true" />}
+      </IconButton>
+      {open && message && (
+        <div ref={bubble} className="alerts-bubble">
+          <p className="metadata" role="alert">
+            {message}
+          </p>
+          <IconButton
+            type="button"
+            variant="ghost"
+            size="icon"
+            aria-label="Close"
+            title="Close"
+            onClick={close}
+          >
+            <X aria-hidden="true" />
+          </IconButton>
+        </div>
       )}
     </div>
   );

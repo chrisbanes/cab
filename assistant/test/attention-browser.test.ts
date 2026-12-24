@@ -290,6 +290,15 @@ async function alertsPage(t: TestContext, browser: Browser) {
   };
 }
 
+/** The top bar's alerts bell, pressed while alerts are on. */
+const bell = (page: Page, pressed?: boolean) =>
+  page.getByRole(
+    "button",
+    pressed === undefined
+      ? { name: "Alerts", exact: true }
+      : { name: "Alerts", exact: true, pressed },
+  );
+
 const active = (rows: { revokedAt: number | null }[]) =>
   rows.filter((row) => row.revokedAt === null).length;
 
@@ -299,45 +308,53 @@ test("a subscribe whose answer is lost is retired, and alerts then turn on and o
   assert.equal(worker.status, 200);
   assert.match(worker.headers.get("content-type") ?? "", /^text\/javascript/);
   await intercept(a.page, /\/push\/subscriptions$/, ["lose"]);
-  await a.page.getByRole("button", { name: "Turn on alerts" }).click();
-  await a.page.getByText(/^Couldn't turn alerts on/).waitFor();
-  await a.page.getByText("Alerts off").waitFor();
+  assert.equal(await bell(a.page, false).getAttribute("title"), "Alerts off");
+  await bell(a.page, false).click();
+  // The failure shows in a bubble under the bell, which Escape closes.
+  const failure = a.page
+    .getByRole("alert")
+    .getByText(/^Couldn't turn alerts on/);
+  await failure.waitFor();
+  await bell(a.page, false).waitFor();
+  await a.page.keyboard.press("Escape");
+  await failure.waitFor({ state: "detached" });
   // cab recorded it, but unconfirmed it was revoked and the browser unsubscribed.
   assert.deepEqual(a.rows(), [
     { endpoint: a.endpoint(0), revokedAt: a.rows()[0]?.revokedAt ?? null },
   ]);
   assert.equal(active(a.rows()), 0);
   assert.equal(await a.subscribed(), null);
-  await a.page.getByRole("button", { name: "Turn on alerts" }).click();
-  await a.page.getByText("Alerts on").waitFor();
+  await bell(a.page, false).click();
+  await bell(a.page, true).waitFor();
+  assert.equal(await bell(a.page, true).getAttribute("title"), "Alerts on");
   assert.equal(await a.subscribed(), "1");
   await a.page.reload();
-  await a.page.getByRole("button", { name: "Turn off alerts" }).click();
-  await a.page.getByText("Alerts off").waitFor();
+  await bell(a.page, true).click();
+  await bell(a.page, false).waitFor();
   assert.equal(active(a.rows()), 0);
   assert.equal(await a.subscribed(), null);
 });
 
 test("a lost revoke answer settles to Off with no second revoke", async (t, browser) => {
   const a = await alertsPage(t, browser);
-  await a.page.getByRole("button", { name: "Turn on alerts" }).click();
-  await a.page.getByText("Alerts on").waitFor();
+  await bell(a.page, false).click();
+  await bell(a.page, true).waitFor();
   const revokes = await intercept(a.page, /\/push\/subscriptions\/revoke$/, [
     "lose",
   ]);
-  await a.page.getByRole("button", { name: "Turn off alerts" }).click();
+  await bell(a.page, true).click();
   await a.page.getByText(/^Couldn't turn alerts off/).waitFor();
-  await a.page.getByText("Alerts off", { exact: true }).waitFor();
+  await bell(a.page, false).waitFor();
   await a.page.reload();
-  await a.page.getByText("Alerts off", { exact: true }).waitFor();
+  await bell(a.page, false).waitFor();
   assert.equal(revokes.length, 1);
   assert.equal(active(a.rows()), 0);
 });
 
 test("a revoke that lands late never removes a subscription another tab made meanwhile", async (t, browser) => {
   const a = await alertsPage(t, browser);
-  await a.page.getByRole("button", { name: "Turn on alerts" }).click();
-  await a.page.getByText("Alerts on").waitFor();
+  await bell(a.page, false).click();
+  await bell(a.page, true).waitFor();
   // This tab's revoke reaches cab, but its answer is held.
   let release!: () => void;
   const released = new Promise<void>((resolve) => {
@@ -350,17 +367,17 @@ test("a revoke that lands late never removes a subscription another tab made mea
     await released;
     await route.fulfill({ response });
   });
-  await a.page.getByRole("button", { name: "Turn off alerts" }).click();
+  await bell(a.page, true).click();
   await until(() => held);
   // Another tab finds the revoked endpoint and turns alerts on afresh.
   const other = await a.context.newPage();
   other.setDefaultTimeout(5000);
   await other.goto(`${a.web.origin}/today`);
   await other.getByText(/^Alerts stopped for this browser/).waitFor();
-  await other.getByRole("button", { name: "Turn on alerts" }).click();
-  await other.getByText("Alerts on").waitFor();
+  await bell(other, false).click();
+  await bell(other, true).waitFor();
   release();
-  await a.page.getByText("Alerts on").waitFor();
+  await bell(a.page, true).waitFor();
   assert.equal(await a.subscribed(), "1");
   assert.deepEqual(
     a.rows().map((row) => [row.endpoint, row.revokedAt === null]),
@@ -373,18 +390,18 @@ test("a revoke that lands late never removes a subscription another tab made mea
 
 test("Turn on in a stale tab keeps the subscription another tab turned on", async (t, browser) => {
   const a = await alertsPage(t, browser);
-  await a.page.getByText("Alerts off", { exact: true }).waitFor();
+  await bell(a.page, false).waitFor();
   const other = await a.context.newPage();
   other.setDefaultTimeout(5000);
   await other.goto(`${a.web.origin}/today`);
-  await other.getByRole("button", { name: "Turn on alerts" }).click();
-  await other.getByText("Alerts on").waitFor();
+  await bell(other, false).click();
+  await bell(other, true).waitFor();
   // This tab still shows Off; any replacement subscribe it sends is dropped.
   const subscribes = await intercept(a.page, /\/push\/subscriptions$/, [
     "drop",
   ]);
-  await a.page.getByRole("button", { name: "Turn on alerts" }).click();
-  await a.page.getByText("Alerts on").waitFor();
+  await bell(a.page, false).click();
+  await bell(a.page, true).waitFor();
   assert.equal(subscribes.length, 0);
   assert.deepEqual(a.rows(), [{ endpoint: a.endpoint(0), revokedAt: null }]);
   assert.equal(await a.subscribed(), "0");
@@ -392,7 +409,7 @@ test("Turn on in a stale tab keeps the subscription another tab turned on", asyn
 
 test("Turn on replaces a subscription cab still sends to when it is bound to an old key", async (t, browser) => {
   const a = await alertsPage(t, browser);
-  await a.page.getByText("Alerts off", { exact: true }).waitFor();
+  await bell(a.page, false).waitFor();
   // Meanwhile this browser holds endpoint 0, active at cab but bound to a key cab no longer uses.
   a.f.service.assistant.subscribe(a.minted[0], () => {});
   await a.page.evaluate(() => {
@@ -400,8 +417,8 @@ test("Turn on replaces a subscription cab still sends to when it is bound to an 
     localStorage.setItem("stub-push-subscription", "0");
     localStorage.setItem("stub-push-key", JSON.stringify(Array(65).fill(4)));
   });
-  await a.page.getByRole("button", { name: "Turn on alerts" }).click();
-  await a.page.getByText("Alerts on").waitFor();
+  await bell(a.page, false).click();
+  await bell(a.page, true).waitFor();
   assert.equal(await a.subscribed(), "1");
   assert.deepEqual(
     a.rows().map((row) => [row.endpoint, row.revokedAt === null]),
@@ -424,8 +441,8 @@ test("Turn on replaces a subscription cab still sends to when it is bound to an 
 
 test("loading with a stopped subscription shows Off with why and changes nothing", async (t, browser) => {
   const a = await alertsPage(t, browser);
-  await a.page.getByRole("button", { name: "Turn on alerts" }).click();
-  await a.page.getByText("Alerts on").waitFor();
+  await bell(a.page, false).click();
+  await bell(a.page, true).waitFor();
   a.push.status.set(a.endpoint(0), 410);
   await askedOnce(a.f, new Date(Date.now() + 60_000).toISOString());
   await until(() => a.rows()[0]?.revokedAt !== null);
@@ -436,21 +453,163 @@ test("loading with a stopped subscription shows Off with why and changes nothing
     [],
   );
   await a.page.reload();
-  await a.page.getByText("Alerts off").waitFor();
+  await bell(a.page, false).waitFor();
   await a.page.getByText(/^Alerts stopped for this browser/).waitFor();
+  await a.page.getByRole("button", { name: "Close" }).click();
+  assert.equal(
+    await a.page.getByText(/^Alerts stopped for this browser/).count(),
+    0,
+  );
   assert.equal(await a.subscribed(), "0");
   assert.deepEqual(a.rows(), before);
   assert.equal(requests.length, 0);
+});
+
+test("on a phone the bell sits in the header beside Menu, and the menu holds no alerts control", async (t, browser) => {
+  const a = await alertsPage(t, browser);
+  await a.page.setViewportSize({ width: 390, height: 844 });
+  const header = a.page.getByRole("navigation", { name: "Main" });
+  const menu = header.getByRole("button", { name: "Menu" });
+  await bell(a.page, false).waitFor();
+  const [bellBox, menuBox] = await Promise.all([
+    bell(a.page, false).boundingBox(),
+    menu.boundingBox(),
+  ]);
+  assert.ok(bellBox && menuBox);
+  assert.ok(bellBox.x + bellBox.width <= menuBox.x);
+  assert.ok(
+    Math.abs(
+      bellBox.y + bellBox.height / 2 - (menuBox.y + menuBox.height / 2),
+    ) <= 1,
+  );
+  assert.ok(bellBox.width >= 44 && bellBox.height >= 44);
+  await menu.click();
+  await header.getByRole("link", { name: "Settings" }).waitFor();
+  assert.equal(
+    await header.getByRole("button", { name: /alerts/i }).count(),
+    1,
+  );
+  await menu.click();
+  // At 390px and in the narrowest window the bubble stays inside the viewport.
+  await intercept(a.page, /\/push\/subscriptions$/, ["lose", "lose"]);
+  const bubble = a.page.locator(".alerts-bubble");
+  for (const width of [390, 320]) {
+    await a.page.setViewportSize({ width, height: 640 });
+    await bell(a.page, false).click();
+    await bubble.getByText(/^Couldn't turn alerts on/).waitFor();
+    const box = await bubble.boundingBox();
+    assert.ok(box && box.x >= 0 && box.x + box.width <= width);
+  }
+  await bell(a.page, false).click();
+  await bell(a.page, true).waitFor();
 });
 
 test("a failed subscription lookup shows that alerts couldn't be checked", async (t, browser) => {
   const a = await alertsPage(t, browser);
   await a.page.evaluate(() => localStorage.setItem("stub-push-reject", "1"));
   await a.page.reload();
+  // The bell is shown, and pressing it says why it can't do anything.
+  await bell(a.page, false).click();
   await a.page
+    .getByRole("alert")
     .getByText("Couldn't check alerts. Reload to try again.")
     .waitFor();
-  assert.equal(await a.page.getByRole("button", { name: /alerts/ }).count(), 0);
+  assert.equal(active(a.rows()), 0);
+});
+
+test("Escape closes the alerts bubble before it undoes, and Close returns focus to the bell", async (t, browser) => {
+  const a = await alertsPage(t, browser);
+  const { decisionId } = await askedOnce(a.f);
+  await a.page.evaluate(() => localStorage.setItem("stub-push-reject", "1"));
+  await a.page.reload();
+  const snoozes = await intercept(a.page, /\/decisions\/[^/]+\/snooze$/, []);
+  await a.page
+    .locator(`#decision-${decisionId}`)
+    .locator('summary[aria-label="Snooze decision"]')
+    .click();
+  await a.page.getByRole("menuitem", { name: "For 1 hour" }).click();
+  const undo = a.page.locator(".undo-bar[data-shown]");
+  await undo.waitFor();
+  const unchecked = a.page
+    .getByRole("alert")
+    .getByText("Couldn't check alerts. Reload to try again.");
+  await bell(a.page, false).click();
+  await unchecked.waitFor();
+  await a.page.keyboard.press("Escape");
+  await unchecked.waitFor({ state: "detached" });
+  // The snooze is not undone: its window runs on and it is sent.
+  assert.equal(await undo.count(), 1);
+  await until(() => snoozes.length === 1, 10_000);
+  await bell(a.page, false).click();
+  await a.page.getByRole("button", { name: "Close" }).click();
+  await unchecked.waitFor({ state: "detached" });
+  await until(() =>
+    bell(a.page, false).evaluate((el) => el === document.activeElement),
+  );
+});
+
+test("Escape undoes as usual when the alerts bubble isn't drawn", async (t, browser) => {
+  const a = await alertsPage(t, browser);
+  await bell(a.page, false).click();
+  await bell(a.page, true).waitFor();
+  // Alerts stop for this browser, then cab loses its contact address: no bell, no bubble.
+  a.push.status.set(a.endpoint(0), 410);
+  const { decisionId } = await askedOnce(
+    a.f,
+    new Date(Date.now() + 60_000).toISOString(),
+  );
+  await until(() => a.rows()[0]?.revokedAt !== null);
+  await a.f.configure({ agent: { runtime: "claude" } });
+  await a.page.reload();
+  const snoozes = await intercept(a.page, /\/decisions\/[^/]+\/snooze$/, []);
+  await a.page
+    .locator(`#decision-${decisionId}`)
+    .locator('summary[aria-label="Snooze decision"]')
+    .click();
+  await a.page.getByRole("menuitem", { name: "For 1 hour" }).click();
+  const undo = a.page.locator(".undo-bar[data-shown]");
+  await undo.waitFor();
+  assert.equal(await bell(a.page).count(), 0);
+  await a.page.keyboard.press("Escape");
+  await undo.waitFor({ state: "detached" });
+  await a.page.waitForTimeout(5500);
+  assert.deepEqual(snoozes, []);
+});
+
+test("a next step waiting out its Undo window survives the Escape that closes the alerts bubble", async (t, browser) => {
+  const a = await alertsPage(t, browser);
+  const turn = a.f.runtime.turns + 1;
+  const { response } = await a.f.service.assistant.start(
+    { commandId: randomUUID(), text: "Add the export" },
+    a.f.service.access(),
+  );
+  await until(() => a.f.runtime.turns === turn);
+  assert.equal(
+    a.f.runtime.offerNextSteps(turn, {
+      steps: [
+        {
+          label: "Write the tests",
+          prompt: "Write tests for what you changed.",
+        },
+      ],
+    }).success,
+    true,
+  );
+  a.f.runtime.reply(turn, "Done.");
+  await untilTaskWorkSettles(a.f, response.thread.tasks[0]?.id ?? "");
+  await a.page.evaluate(() => localStorage.setItem("stub-push-reject", "1"));
+  await a.page.goto(`${a.web.origin}/threads/${response.thread.id}`);
+  const steps = a.page.getByRole("group", { name: "Next steps" });
+  await bell(a.page, false).click();
+  const unchecked = a.page.getByRole("alert").getByText(/^Couldn't check/);
+  await unchecked.waitFor();
+  await steps.getByRole("button", { name: "Write the tests" }).click();
+  const sending = steps.getByText("Sending “Write the tests”…");
+  await sending.waitFor();
+  await a.page.keyboard.press("Escape");
+  await unchecked.waitFor({ state: "detached" });
+  assert.equal(await sending.count(), 1);
+  await a.page.getByText("You chose a next step").waitFor({ timeout: 10_000 });
 });
 
 test("an unconfirmed snooze keeps Retry when a poll moves its decision to Snoozed, and Retry resends the same command", async (t, browser) => {
@@ -540,38 +699,40 @@ const unconfiguredNotice =
 
 test("a browser with alerts on keeps Turn off, and only that, once attention.vapidSubject is removed", async (t, browser) => {
   const a = await alertsPage(t, browser);
-  await a.page.getByRole("button", { name: "Turn on alerts" }).click();
-  await a.page.getByText("Alerts on").waitFor();
+  await bell(a.page, false).click();
+  await bell(a.page, true).waitFor();
   await a.f.configure({ agent: { runtime: "claude" } });
   await a.page.reload();
-  // Settings says why; the shell leaves the setup to it.
+  // A turn-off that fails and can't be checked keeps the bell and its notice.
+  await bell(a.page, true).waitFor();
+  await a.page.evaluate(() => localStorage.setItem("stub-push-reject", "1"));
+  await bell(a.page, true).click();
+  await a.page
+    .getByRole("alert")
+    .getByText(/^Couldn't turn alerts off/)
+    .waitFor();
+  await bell(a.page, false).waitFor();
+  await a.page.evaluate(() => localStorage.removeItem("stub-push-reject"));
+  await a.page.reload();
+  // The bell stays pressed and turns alerts off, then goes; the setup help is Settings' alone.
+  assert.equal(await a.page.getByText(unconfiguredNotice).count(), 0);
+  await bell(a.page, true).click();
+  await until(() => active(a.rows()) === 0);
+  await until(async () => (await bell(a.page).count()) === 0);
+  assert.equal(await a.subscribed(), null);
   await a.page.getByRole("link", { name: "Settings" }).click();
   const settings = a.page.getByRole("region", { name: "Notifications" });
   await settings.getByText(unconfiguredNotice).waitFor();
   assert.equal(await a.page.getByText(unconfiguredNotice).count(), 1);
-  assert.equal(
-    await a.page.getByRole("button", { name: "Turn on alerts" }).count(),
-    0,
-  );
-  await settings.getByRole("button", { name: "Turn off alerts" }).click();
-  await until(() => active(a.rows()) === 0);
-  await until(
-    async () =>
-      (await a.page.getByRole("button", { name: /alerts/ }).count()) === 0,
-  );
-  await settings.getByText(unconfiguredNotice).waitFor();
-  assert.equal(await a.subscribed(), null);
+  assert.equal(await a.page.getByRole("button", { name: /alerts/ }).count(), 0);
 });
 
 test("Turn on pressed after attention.vapidSubject is removed stops offering it, not a failure, and Settings shows why", async (t, browser) => {
   const a = await alertsPage(t, browser);
-  await a.page.getByText("Alerts off").waitFor();
+  await bell(a.page, false).waitFor();
   await a.f.configure({ agent: { runtime: "claude" } });
-  await a.page.getByRole("button", { name: "Turn on alerts" }).click();
-  await until(
-    async () =>
-      (await a.page.getByRole("button", { name: /alerts/ }).count()) === 0,
-  );
+  await bell(a.page, false).click();
+  await until(async () => (await bell(a.page).count()) === 0);
   assert.equal(await a.page.getByText(/^Couldn't turn alerts on/).count(), 0);
   assert.deepEqual(a.rows(), []);
   await a.page.getByRole("link", { name: "Settings" }).click();

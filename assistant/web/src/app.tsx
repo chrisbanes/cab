@@ -521,7 +521,12 @@ export function App() {
               className="shell-nav dark"
               aria-label="Main"
               onKeyDown={(event) => {
-                if (event.key !== "Escape" || !menuOpen) return;
+                if (
+                  event.key !== "Escape" ||
+                  event.defaultPrevented ||
+                  !menuOpen
+                )
+                  return;
                 // Closing the menu is all Escape does: no Undo as well.
                 event.preventDefault();
                 setMenuOpen(false);
@@ -531,6 +536,10 @@ export function App() {
               }}
             >
               <WaitingSign />
+              {/* Settings shows its own alerts controls: one per page. */}
+              {page !== "settings" && (
+                <Notifications client={client} session={active} bell />
+              )}
               {/* A phone's open Today question puts Back, Snooze and "⋯" here in place of the menu. */}
               <div id="shell-question" className="shell-question" />
               <Button
@@ -568,14 +577,6 @@ export function App() {
                     </li>
                   ))}
                 </ul>
-                {/* Settings shows this control in its own section: one per page. */}
-                {page !== "settings" && (
-                  <Notifications
-                    client={client}
-                    session={active}
-                    explainSetup={false}
-                  />
-                )}
                 <SignOut
                   disabled={signingOut}
                   onSignOut={async () => {

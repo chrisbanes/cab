@@ -211,12 +211,20 @@ Review layouts at desktop 1366 wide (at least 768 high), phone 390 × 844, table
 fixed application dimensions.
 
 - **Navigation:** from 1100px the app's shell is an ink (`--ink`) navigation column with
-  the roof sign and its waiting count, the destinations in `--fg-2` (the current one in
-  `--fg` at 600), alerts setup and Sign out. Below 1100px it is one compact header across
-  the top, on the same ink ground: the sign and count, then a Menu button (44px) whose menu
-  holds the destinations, alerts setup and Sign out. Escape, a click outside or choosing a
-  destination closes it. That header is pinned to the top edge of every page, and in-page
-  links and focused fields scroll clear of it.
+  the roof sign and its waiting count and the alerts bell in its top row, then the
+  destinations in `--fg-2` (the current one in `--fg` at 600) and Sign out. Below 1100px it
+  is one compact header across the top, on the same ink ground: the sign and count, the
+  alerts bell, then a Menu button (44px) whose menu holds the destinations and Sign out.
+  Escape, a click outside or choosing a destination closes it. That header is pinned to
+  the top edge of every page, and in-page links and focused fields scroll clear of it.
+- **Alerts bell:** an icon button named "Alerts" that turns this browser's alerts on and
+  off: `Bell` and pressed while they are on, `BellOff` otherwise, its tooltip saying which
+  ("Alerts on", "Alerts off", "Alerts stopped for this browser", "Couldn't check alerts"). A failure, alerts found
+  stopped, or a press while alerts couldn't be checked opens a small popover bubble under
+  it with the reason; the next press, its Close icon button or Escape closes it. Where
+  alerts can't be turned on here (an unsupported browser, or cab without a contact
+  address while they are off) there is no bell, and Settings → Notifications explains.
+  Settings shows its own text controls and no bell: one alerts control per page.
 - **Shell:** the navigation column (at most 220px), then the page. Main content uses
   20px padding and 12–16px gaps and is at most 1200px wide (`--page-max-width`). Threads
   runs the thread list and the selected thread as panes edge to edge with a hairline
@@ -342,10 +350,11 @@ fixed application dimensions.
   in its thread. Layouts by width:
   - **1100px and wider:** the navigation, then the list (280–390px), then the question pane,
     each scrolling on its own.
-  - **720–1099px:** a compact header whose Menu holds the navigation, alerts setup and Sign
-    out, then the list (260–320px) and the question pane.
+  - **720–1099px:** a compact header with the alerts bell and a Menu that holds the
+    navigation and Sign out, then the list (260–320px) and the question pane.
   - **Below 720px, on a phone, and in a menu-bar window:** the same header, then the
-    list or one question, never both. The question starts with a 44px "‹ Today" Back link
+    list or one question, never both. An open question's Back, Snooze and "⋯" take the
+    header in place of the sign, the bell and Menu. The question starts with a 44px "‹ Today" Back link
     that returns to the list where it was left, and its action row is fixed at the
     viewport's bottom.
 
@@ -496,7 +505,7 @@ fixed application dimensions.
 
 | Component | Use |
 | --- | --- |
-| Navigation | Every screen: the roof sign with its waiting count, the five destinations, alerts setup and Sign out; a compact header with a Menu below 1100px |
+| Navigation | Every screen: the roof sign with its waiting count, the alerts bell, the five destinations and Sign out; a compact header with the bell and a Menu below 1100px |
 | Foundations and controls ([`web/src/ui/`](https://github.com/chrisbanes/cab/tree/archive/legacy-task-service/web/src/ui)) | Buttons, fields, selects, badges, cards, dialogs, sheets and alerts |
 | Domain components | Request row, board card, source identity chip, execution blocker, recorded response, structured answers, phone headers, navigation row, column tabs |
 | Action feedback | Success line, Details toggle and panel, warning and destructive alerts, Copy button (Copy, Copied, Copy unavailable) |
@@ -626,6 +635,7 @@ details:
   Independent source and execution holds remain independent of approval, checks
   and merge.
 - No context-menu, extension or deep-link surface is designed. The one notification
-  surface is the opt-in browser notification controlled in Settings → Notifications;
+  surface is the opt-in browser notification controlled from the alerts bell and in
+  Settings → Notifications;
   it opens the Inbox and never changes a task. Native Codex/ChatGPT work is
   outside this design.
