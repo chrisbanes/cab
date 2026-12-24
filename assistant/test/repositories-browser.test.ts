@@ -304,11 +304,11 @@ test("an opened task or answered question takes focus without an outline on a ph
   );
   await page.setViewportSize({ width: 375, height: 740 });
   await page.getByRole("link", { name: "Today", exact: true }).last().click();
-  await page
-    .locator(`[data-section="sent"] #today-row-${captain.id}`)
-    .press("Enter");
+  const row = page.locator(`[data-section="sent"] #today-row-${captain.id}`);
+  await row.waitFor();
+  await row.press("Enter");
   const answered = page.locator(".decision-sent > .decision:focus");
-  await answered.waitFor({ timeout: 10_000 });
+  await answered.waitFor();
   assert.equal((await focused()).outline, "none");
 });
 
