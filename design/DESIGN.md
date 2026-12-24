@@ -178,6 +178,7 @@ plain-language state, never the headline.
 | Radio buttons, checkboxes | Native, checked in ink through `accent-color: var(--fg)`. A question's options draw their own: 20px, a 1.5px `--line-strong` outline (at least 3:1), a radio filled with an ink ring and a checkbox with ink fill and a Lucide `Check` when chosen; the input keeps its role and state |
 | Primary button | Amber `--accent-fill` fill, `--primary-foreground` text, 1px `--accent-fill-border` border; one per view |
 | Secondary button | `--raised` fill, `--line-strong` border |
+| Icon buttons | Icon-only buttons and tools (the thread pin, Collapse thread list, Today's icon tools): 28px square, 16px Lucide glyph in `--fg-2`, no fill or border at rest, `--raised` on hover, the 2px `--focus` outline on keyboard focus. A pressed one (a pinned thread) turns its glyph `--fg`. With a touch pointer or at phone width the tap target grows to 44px square and stays transparent. The message bar's round Send is not one |
 | Destructive button | `--risk-soft` fill with a `--risk` border (at least 3:1) and `--risk` text, never solid red |
 | Panels, cards, dialogs | 8px radius, 1px `--line` border, `--surface` fill; header row separated by a hairline |
 | Evidence blocks, chips | `--raised` fill, 6px radius |
@@ -275,8 +276,8 @@ fixed application dimensions.
   answer returns focus to the field last used in it. Phones have no keys.
 - **Today keys:** in Today and on the thread page, an open decision's toolbar sits above
   the question: the frame, then "Open in ‹source›" when the source opens on this device,
-  "Open in thread" in Today, Snooze (or End snooze) and Dismiss, as 32px icon tools with
-  their names beside them from 1100px (`aria-label` always). On a phone in Today they move
+  "Open in thread" in Today, Snooze (or End snooze) and Dismiss, as icon buttons (28px)
+  that grow to 36px with their names beside them from 1100px (`aria-label` always). On a phone in Today they move
   into the ink header instead: Back (to the list) on the left, Snooze and a "⋯" More menu
   (Dismiss, Open in ‹source›, Open in thread) on the right. Menus are
   `role="menu"` popovers with `menuitem`s, arrow keys and Escape (focus returns to their

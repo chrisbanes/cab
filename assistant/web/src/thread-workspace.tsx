@@ -11,7 +11,7 @@ import {
 } from "react";
 import type { Session } from "../../server/contracts.js";
 import type { AssistantClient } from "./assistant-api.js";
-import { Button } from "./components.js";
+import { Button } from "./ui/button.js";
 import { store, stored } from "./safe-storage.js";
 import { ThreadList } from "./thread-list.js";
 import { ThreadView } from "./thread-view.js";
@@ -207,7 +207,8 @@ export function ThreadWorkspace({
           {!narrow && (
             <Button
               type="button"
-              variant="secondary"
+              variant="ghost"
+              size="icon"
               aria-expanded={!collapsed}
               aria-controls={listId}
               aria-label={

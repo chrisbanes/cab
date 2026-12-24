@@ -2439,10 +2439,13 @@ test("on touch every control in Today is at least 44px high, and the asker's nam
         controls
           // Shown ones only: a closed menu's items are laid out, mid-animation, but not shown.
           .filter((c) => c.checkVisibility())
-          .map(
-            (c) => [c.textContent, c.getBoundingClientRect().height] as const,
-          )
-          .filter(([, height]) => height < 44),
+          .map((c) => {
+            const box = c.getBoundingClientRect();
+            // An icon tool draws small, but its tap target is 44px square.
+            const width = c.matches(".tool") ? box.width : 44;
+            return [c.textContent, box.height, width] as const;
+          })
+          .filter(([, height, width]) => height < 44 || width < 44),
       );
     assert.deepEqual(short, [], `at ${width}px`);
     const name = card.locator(".decision-asker");

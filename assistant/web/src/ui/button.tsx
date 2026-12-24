@@ -16,14 +16,15 @@ const buttonVariants = cva(
           "border-input bg-(--nova-outline-bg) text-foreground hover:bg-accent hover:text-accent-foreground",
         secondary:
           "border-(--line-strong) bg-secondary text-secondary-foreground hover:bg-accent",
-        ghost: "text-foreground hover:bg-accent hover:text-accent-foreground",
+        ghost:
+          "text-(--fg-2) hover:bg-(--raised) hover:text-foreground aria-pressed:text-foreground",
         link: "text-foreground underline-offset-4 hover:underline",
       },
       size: {
         default: "min-h-8",
         sm: "min-h-7 rounded-md px-2.5 text-xs",
         lg: "min-h-9 px-2.5",
-        icon: "size-8 p-0",
+        icon: "size-7 min-h-7 p-0",
       },
     },
     defaultVariants: { variant: "default", size: "default" },
