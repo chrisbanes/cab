@@ -714,7 +714,8 @@ export class AssistantHttp {
         ? view
         : undefined;
     if ([...query].length && !listed) throw new ApiError(400, "invalid-input");
-    if (path === REPOSITORIES) return service.repositories.list();
+    if (path === REPOSITORIES)
+      return service.repositories.list(service.access());
     if (path === LOOKS) return readLooks(service.db, service.assistant.now);
     if (path === CHECK_INS) return service.checkInSettings();
     if (path === CREDENTIALS)

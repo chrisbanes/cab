@@ -318,6 +318,47 @@ test("a thread id or repository name that later becomes a secret is left out of 
   assert.equal(question!.repositoryTask, undefined);
 });
 
+test("a lead thread id that becomes a secret is withheld wherever repositories are listed", async (t) => {
+  const { add, f, list, operator, repository, today } = await started(t);
+  const { id } = await repository("octo/alpha", {
+    leadThread: "hush-hush-lead",
+  });
+  await add({ stage: "working" });
+  const listed = async () =>
+    assistantRepositoryListResponseSchema.parse(
+      await (await operator.get(`${api}/repositories`)).json(),
+    );
+  const responses = async () => [await list(), await today(), await listed()];
+  const leads = async () => {
+    const [tasks, now, all] = await Promise.all([list(), today(), listed()]);
+    return [tasks.repository, now.repositories![0]!, all.repositories[0]!].map(
+      (r) => r.leadThread,
+    );
+  };
+  assert.deepEqual(await leads(), Array(3).fill("hush-hush-lead"));
+  await f.secret("hush-hush-lead");
+  for (const response of await responses())
+    assert.ok(!JSON.stringify(response).includes("hush-hush-lead"));
+  // What a task's thread shows in the same case.
+  assert.deepEqual(await leads(), Array(3).fill("[redacted]"));
+  assert.equal((await list()).repository.lead.links, null);
+  const save = (leadThread: string) =>
+    operator.post(`${api}/repositories/${id}`, {
+      leadThread,
+      slots: 3,
+      mergeWithoutAsking: false,
+    });
+  const refused = await save("[redacted]");
+  assert.equal(refused.status, 400);
+  const { error } = (await refused.json()) as {
+    error: { code: string; fields?: unknown };
+  };
+  assert.equal(error.code, "invalid-input");
+  assert.match(JSON.stringify(error), /leadThread/);
+  assert.equal((await save("new-lead")).status, 200);
+  assert.deepEqual(await leads(), Array(3).fill("new-lead"));
+});
+
 test("the lead's own updates never make it a task's thread; the agent working the task's do", async (t) => {
   const { add, repository, update } = await started(t);
   await repository();

@@ -106,10 +106,14 @@ export interface RepositoriesOptions {
 export class Repositories {
   constructor(private readonly options: RepositoriesOptions) {}
 
-  list() {
+  async list(access: AssistantAccess) {
+    const excluded = await access.exclusions("");
     return validated(assistantRepositoryListResponseSchema, {
       apiVersion: assistantApiVersion,
-      repositories: this.added().map(shownRepository),
+      repositories: this.added().map((row) => ({
+        ...shownRepository(row),
+        leadThread: safe(row.leadThread, excluded),
+      })),
     });
   }
 
@@ -495,6 +499,7 @@ export class Repositories {
     const lead = underWay.length ? facts.thread(row.leadThread) : null;
     return {
       ...shownRepository(row),
+      leadThread: safe(row.leadThread, excluded),
       lead: {
         status: lead
           ? leadStatus(
@@ -523,9 +528,8 @@ export class Repositories {
     environmentId: string | undefined,
   ): AssistantRepositoryTask {
     const { db, facts } = this.options;
-    const safe = (text: string) =>
-      (excluded && sanitizeText(text, excluded)) ?? withheld;
-    const maybe = (text: string | null) => (text === null ? null : safe(text));
+    const shown = (text: string) => safe(text, excluded);
+    const maybe = (text: string | null) => (text === null ? null : shown(text));
     const task = stored(row);
     const events = db
       .prepare(
@@ -540,7 +544,7 @@ export class Repositories {
     }[];
     return {
       id: row.id,
-      title: safe(task.title),
+      title: shown(task.title),
       stage: task.stage,
       note: maybe(task.note),
       issue: task.issue,
@@ -550,9 +554,9 @@ export class Repositories {
         const { title, stage } = db
           .prepare("SELECT title, stage FROM repository_tasks WHERE id = ?")
           .get(id) as Pick<TaskRow, "title" | "stage">;
-        return { id, title: safe(title), stage };
+        return { id, title: shown(title), stage };
       }),
-      files: task.files.map(safe),
+      files: task.files.map(shown),
       thread: maybe(task.thread),
       threadLinks:
         task.thread === null
@@ -578,13 +582,13 @@ export class Repositories {
             ...changes,
             ...(changes.title === undefined
               ? {}
-              : { title: safe(changes.title) }),
+              : { title: shown(changes.title) }),
             ...(changes.note === undefined
               ? {}
               : { note: maybe(changes.note) }),
             ...(changes.files === undefined
               ? {}
-              : { files: changes.files.map(safe) }),
+              : { files: changes.files.map(shown) }),
             ...(changes.thread === undefined
               ? {}
               : { thread: maybe(changes.thread) }),
@@ -615,6 +619,11 @@ export class Repositories {
       ? links
       : null;
   }
+}
+
+/** Stored text as it may be shown, against the exclusions; none read means none of it may. */
+function safe(text: string, excluded: readonly string[] | undefined): string {
+  return (excluded && sanitizeText(text, excluded)) ?? withheld;
 }
 
 /**
