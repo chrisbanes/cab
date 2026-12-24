@@ -15,6 +15,7 @@ import {
   assistantPushListResponseSchema,
   assistantPushSubscriptionResponseSchema,
   assistantRepositoryListResponseSchema,
+  assistantT3ThreadListResponseSchema,
   assistantRepositoryResponseSchema,
   assistantSearchResponseSchema,
   assistantStandingInstructionListResponseSchema,
@@ -571,6 +572,15 @@ export class AssistantClient {
     return this.request(
       assistantRepositoryListResponseSchema,
       `${assistantApiPrefix}/repositories`,
+      signal ? { signal } : {},
+    );
+  }
+
+  /** Settings: the T3 threads a repository's lead may be. */
+  readT3Threads(signal?: AbortSignal) {
+    return this.request(
+      assistantT3ThreadListResponseSchema,
+      `${assistantApiPrefix}/repositories/t3-threads`,
       signal ? { signal } : {},
     );
   }

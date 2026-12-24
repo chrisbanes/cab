@@ -2,6 +2,7 @@ import { type FormEvent, useCallback, useId, useState } from "react";
 import {
   type AssistantRepository,
   type AssistantRepositoryUpdate,
+  type AssistantT3ThreadList,
   repositorySlotLimits,
   type Session,
 } from "../../server/contracts.js";
@@ -49,31 +50,84 @@ function useRequest(action: "add" | "save" | "remove") {
   };
 }
 
+type ListedThreads = AssistantT3ThreadList["threads"];
+/** The thread list's last option; parentheses never appear in a thread id. */
+const pasteOption = "(paste)";
+
 /** A repository's settings, as Add and each repository's own form take them. */
 function RepositoryFields({
   settings,
+  threads,
   onChange,
 }: {
   settings: AssistantRepositoryUpdate;
+  /** The threads to choose the lead from; none while the list is unavailable or empty. */
+  threads: ListedThreads | undefined;
   onChange: (settings: AssistantRepositoryUpdate) => void;
 }) {
   const id = useId();
+  const [pasteChosen, setPasteChosen] = useState(false);
+  const listed = threads?.length ? threads : undefined;
+  // A lead not in the list, such as one saved earlier, is shown pasted.
+  const pasting =
+    pasteChosen ||
+    (settings.leadThread !== "" &&
+      !listed?.some(({ threadId }) => threadId === settings.leadThread));
+  const leadInput = (
+    <input
+      id={`${id}-lead`}
+      data-slot="input"
+      value={settings.leadThread}
+      placeholder="Thread ID or T3 Code link"
+      autoComplete="off"
+      onChange={(event) =>
+        onChange({ ...settings, leadThread: event.target.value })
+      }
+      required
+    />
+  );
   return (
     <>
-      <label className="field body" htmlFor={`${id}-lead`}>
-        Lead's T3 thread
-        <input
-          id={`${id}-lead`}
-          data-slot="input"
-          value={settings.leadThread}
-          placeholder="Thread ID or T3 Code link"
-          autoComplete="off"
-          onChange={(event) =>
-            onChange({ ...settings, leadThread: event.target.value })
-          }
-          required
-        />
-      </label>
+      {listed ? (
+        <>
+          <label className="field body" htmlFor={`${id}-lead-list`}>
+            Lead's T3 thread
+            <select
+              id={`${id}-lead-list`}
+              data-slot="native-select"
+              value={pasting ? pasteOption : settings.leadThread}
+              onChange={(event) => {
+                const chosen = event.target.value;
+                setPasteChosen(chosen === pasteOption);
+                if (chosen !== pasteOption)
+                  onChange({ ...settings, leadThread: chosen });
+              }}
+              required
+            >
+              <option value="" disabled>
+                Choose a thread
+              </option>
+              {listed.map(({ threadId, title }) => (
+                <option key={threadId} value={threadId}>
+                  {title}
+                </option>
+              ))}
+              <option value={pasteOption}>Paste a thread ID or link</option>
+            </select>
+          </label>
+          {pasting && (
+            <label className="field body" htmlFor={`${id}-lead`}>
+              Thread ID or link
+              {leadInput}
+            </label>
+          )}
+        </>
+      ) : (
+        <label className="field body" htmlFor={`${id}-lead`}>
+          Lead's T3 thread
+          {leadInput}
+        </label>
+      )}
       <label className="field body" htmlFor={`${id}-slots`}>
         Slots
         <input
@@ -125,9 +179,23 @@ export function RepositorySettings({
     `${session.csrfToken}:repositories`,
     loader,
   );
+  // Read once a visit: each read runs `t3`.
+  const threadsLoader = useCallback(
+    (signal: AbortSignal) => client.readT3Threads(signal),
+    [client],
+  );
+  const { state: threadState } = useResource(
+    `${session.csrfToken}:t3-threads`,
+    threadsLoader,
+  );
+  const threads = threadState.data?.available
+    ? threadState.data.threads
+    : undefined;
   const [name, setName] = useState("");
   const [settings, setSettings] = useState(defaults);
   const [removed, setRemoved] = useState<string | null>(null);
+  // Starts Add's fields again once a repository is added, the thread list's choice too.
+  const [addKey, setAddKey] = useState(0);
   const adding = useRequest("add");
   const nameId = useId();
   const add = (event: FormEvent) => {
@@ -140,6 +208,7 @@ export function RepositorySettings({
         );
         setName("");
         setSettings(defaults);
+        setAddKey((key) => key + 1);
         setRemoved(null);
       } finally {
         // After any outcome: one whose response was lost may still have added it.
@@ -189,6 +258,7 @@ export function RepositorySettings({
               client={client}
               session={session}
               refresh={refresh}
+              threads={threads}
               onRemoved={() => setRemoved(repository.name)}
             />
           ))}
@@ -215,7 +285,12 @@ export function RepositorySettings({
               required
             />
           </label>
-          <RepositoryFields settings={settings} onChange={setSettings} />
+          <RepositoryFields
+            key={addKey}
+            settings={settings}
+            threads={threads}
+            onChange={setSettings}
+          />
         </fieldset>
         {adding.notice}
         <div className="decision-actions">
@@ -233,12 +308,14 @@ function RepositoryItem({
   client,
   session,
   refresh,
+  threads,
   onRemoved,
 }: {
   repository: AssistantRepository;
   client: AssistantClient;
   session: Session;
   refresh: () => Promise<void>;
+  threads: ListedThreads | undefined;
   onRemoved: () => void;
 }) {
   const saved = {
@@ -274,7 +351,11 @@ function RepositoryItem({
       >
         <h3>{repository.name}</h3>
         <fieldset className="settings-fields" disabled={busy}>
-          <RepositoryFields settings={settings} onChange={setSettings} />
+          <RepositoryFields
+            settings={settings}
+            threads={threads}
+            onChange={setSettings}
+          />
         </fieldset>
         {saving.notice}
         {removing.notice}

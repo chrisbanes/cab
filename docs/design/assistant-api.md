@@ -92,6 +92,7 @@ and `/api/logout`.
 | `POST /watches/{watchId}/thread-links/{linkId}/restore` | `{commandId}` | `200` with the watch; it reaches them again |
 | `GET /repositories` | no query | `200` with `{apiVersion: 1, repositories}`; see [Repositories](#repositories) |
 | `POST /repositories` | `{name, leadThread, slots?, mergeWithoutAsking?}`; browser session only | `200` with `{apiVersion: 1, repository}`, added or brought back; `409 conflict` when it is in cab already |
+| `GET /repositories/t3-threads` | no query; browser session only | `200` with `{apiVersion: 1, available, threads}`: the T3 threads a lead may be; see [Repositories](#repositories) |
 | `POST /repositories/{id}` | `{leadThread, slots, mergeWithoutAsking}`; browser session only | `200` with the repository |
 | `POST /repositories/{id}/remove` | `{}`; browser session only | `200` with the repository, hidden with its tasks |
 | `GET /repository-tasks` | `repository` only: `owner/repo` | `200` with `{apiVersion: 1, repository, questions}`: its settings, its lead's state, its tasks and the questions about them |
@@ -499,6 +500,17 @@ repository = {
   createdAt, updatedAt,
 }
 ```
+
+**Choosing the lead.** `GET /repositories/t3-threads` lists, for Settings, the threads of this
+machine's T3 projects that are open and not a subagent's, newest first and at most 200, as
+`{threadId, title}`. cab runs `t3 thread list --project=ID --json` for each lead project, under the
+same time, size and concurrency limits as its other `t3` reads. A title is T3's, so cab shows it on one
+line, without control or bidi-override characters, redacted as other thread text is, and cut to 120
+characters; a thread whose id or link holds a secret, or whose id isn't one a lead may be, is left out.
+`available` is false, with no threads, when `t3` is missing, fails, times out or prints something else,
+or when T3's environment id can't be read; Settings then takes a pasted thread id or link alone. A
+bearer credential gets `403 forbidden`. Which T3 projects are lead projects is still to be decided;
+until then the list is empty.
 
 Removing one hides it and its tasks from every read, and refuses changes to them with
 `404 not-found`. Adding the same name again brings back its tasks, under the settings given then.

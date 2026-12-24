@@ -220,6 +220,8 @@ export async function createFixture(
   pushTransport: PushTransport = async () => undefined,
   /** How Settings runs coding agents' CLIs on the host; by default the real ones. */
   clients?: ServiceOptions["clients"],
+  /** The T3 projects Settings lists lead threads from; by default none. */
+  threadProjects?: ServiceOptions["threadProjects"],
 ) {
   const dataDir = await mkdtemp(join(tmpdir(), "cab-assistant-"));
   const password = randomBytes(12).toString("base64url");
@@ -241,6 +243,7 @@ export async function createFixture(
       ...(now ? { now } : {}),
       pushTransport,
       ...(clients ? { clients } : {}),
+      ...(threadProjects ? { threadProjects } : {}),
     });
     if (recover) service.start();
     return service;
@@ -406,8 +409,12 @@ export async function fakeRepositoryTools(t: Pick<TestContext, "after">) {
   };
   // gh pr view NUMBER --repo OWNER/REPO …
   const gh = await command("gh", `cat "${dir}/pr-$(basename "$5")-$3"`);
-  // t3 thread show … -- ID
-  const t3 = await command("t3", `for id; do :; done; cat "${dir}/thread-$id"`);
+  // t3 thread show … -- ID, or t3 thread list … --project=ID --json
+  const t3 = await command(
+    "t3",
+    `if [ "$2" = list ]; then for a; do case "$a" in --project=*) p="\${a#--project=}";; esac; done; cat "${dir}/list-$p"; exit; fi
+for id; do :; done; cat "${dir}/thread-$id"`,
+  );
   return {
     sources: {
       github: { executable: gh },
@@ -440,8 +447,17 @@ export async function fakeRepositoryTools(t: Pick<TestContext, "after">) {
           messages: [],
         }),
       ),
-    /** The pull request or thread can no longer be read. */
-    lose: (file: `pr-${string}` | `thread-${string}`) => rm(join(dir, file)),
+    /** What `t3 thread list` prints for a project: its threads, or other text. */
+    threadList: (project: string, threads: object[] | string) =>
+      writeFile(
+        join(dir, `list-${project}`),
+        typeof threads === "string" ? threads : JSON.stringify(threads),
+      ),
+    /** The pull request, thread or list can no longer be read. */
+    lose: (file: `pr-${string}` | `thread-${string}` | `list-${string}`) =>
+      rm(join(dir, file)),
+    /** T3's environment id can no longer be read. */
+    loseEnvironment: () => rm(join(dir, "userdata", "environment-id")),
   };
 }
 

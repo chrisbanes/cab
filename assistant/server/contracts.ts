@@ -512,6 +512,20 @@ export const assistantRepositoryListResponseSchema = z
     repositories: z.array(assistantRepositorySchema),
   })
   .strict();
+/**
+ * This machine's open T3 threads a repository's lead may be, newest first, for Settings. `available`
+ * is false, with no threads, while `t3` or T3's environment id can't be read.
+ */
+export const assistantT3ThreadListResponseSchema = z
+  .object({
+    apiVersion: z.literal(assistantApiVersion),
+    available: z.boolean(),
+    threads: z.array(z.object({ threadId: t3Id, title: z.string() }).strict()),
+  })
+  .strict();
+export type AssistantT3ThreadList = z.infer<
+  typeof assistantT3ThreadListResponseSchema
+>;
 
 /** Where a repository task stands, as the agent working it last said. */
 export const repositoryTaskStageSchema = z.enum([

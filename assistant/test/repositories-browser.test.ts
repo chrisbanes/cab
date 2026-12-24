@@ -4,8 +4,10 @@ import type { TestContext } from "node:test";
 import type { Browser } from "playwright";
 import {
   browserTest as test,
+  createFixture,
   fakeRepositoryTools,
   signedInPage,
+  signIn,
 } from "./fixtures.js";
 
 /** Today with two repositories, tasks at three stages, a question about one and one about none. */
@@ -376,4 +378,93 @@ test("Settings adds, changes, removes and restores a repository, and Today witho
   await page.goto(`${web.origin}/settings`);
   await addAlpha();
   await alpha.waitFor();
+});
+
+test("Settings offers open T3 threads as a repository's lead, and a pasted link when the list can't be read", async (t, browser) => {
+  const tools = await fakeRepositoryTools(t);
+  const thread = (threadId: string, title: string, minute: number) => ({
+    threadId,
+    title,
+    projectId: "garden",
+    updatedAt: new Date(Date.UTC(2026, 11, 1, 10, minute)).toISOString(),
+    settled: false,
+    parentThreadId: null,
+  });
+  await tools.threadList("garden", [
+    thread("weather-lead", "Weather widget lead", 2),
+    thread("garden-lead", "Garden planner lead", 1),
+  ]);
+  const f = await createFixture(
+    t,
+    { agent: { runtime: "claude" }, sources: tools.sources },
+    undefined,
+    undefined,
+    undefined,
+    async () => ["garden"],
+  );
+  const web = await f.startWeb();
+  const page = await browser.newPage({
+    viewport: { width: 1366, height: 900 },
+  });
+  page.setDefaultTimeout(5000);
+  await signIn(page, web, "/settings");
+  const section = page.getByRole("region", { name: "Repositories" });
+  const add = section.getByRole("form", { name: "Add a repository" });
+  const lead = add.getByLabel("Lead's T3 thread");
+  await lead.locator("option", { hasText: "Garden planner lead" }).waitFor({
+    state: "attached",
+  });
+  assert.deepEqual(await lead.locator("option").allTextContents(), [
+    "Choose a thread",
+    "Weather widget lead",
+    "Garden planner lead",
+    "Paste a thread ID or link",
+  ]);
+  assert.equal(
+    await add.getByLabel("Thread ID or link", { exact: true }).count(),
+    0,
+  );
+  await add.getByLabel("GitHub repository").fill("octo/alpha");
+  await lead.selectOption({ label: "Garden planner lead" });
+  await add.getByRole("button", { name: "Add repository" }).click();
+  const alpha = section.getByRole("form", { name: "octo/alpha" });
+  assert.equal(
+    await alpha.getByLabel("Lead's T3 thread").inputValue(),
+    "garden-lead",
+  );
+  // Add starts again from the list.
+  assert.equal(await lead.inputValue(), "");
+
+  // A lead pasted in place of one from the list.
+  await add.getByLabel("GitHub repository").fill("octo/beta");
+  await lead.selectOption({ label: "Paste a thread ID or link" });
+  await add
+    .getByLabel("Thread ID or link", { exact: true })
+    .fill("t3-thread://v2/env-1/other-lead");
+  await add.getByRole("button", { name: "Add repository" }).click();
+  // A saved lead the list doesn't hold shows pasted, the field filled.
+  const beta = section.getByRole("form", { name: "octo/beta" });
+  assert.equal(
+    await beta.getByLabel("Thread ID or link", { exact: true }).inputValue(),
+    "other-lead",
+  );
+  assert.equal(
+    await beta.getByLabel("Lead's T3 thread").inputValue(),
+    "(paste)",
+  );
+
+  // The list can't be read: only the field, as before the list.
+  await tools.lose("list-garden");
+  await page.reload();
+  await add.getByLabel("GitHub repository").fill("octo/gamma");
+  await add
+    .getByLabel("Lead's T3 thread")
+    .fill("t3-thread://v2/env-1/gamma-lead");
+  await add.getByRole("button", { name: "Add repository" }).click();
+  const gamma = section.getByRole("form", { name: "octo/gamma" });
+  assert.equal(
+    await gamma.getByLabel("Lead's T3 thread").inputValue(),
+    "gamma-lead",
+  );
+  assert.equal(await page.locator("select[id$=lead-list]").count(), 0);
 });

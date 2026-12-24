@@ -14,6 +14,7 @@ import {
   assistantRepositoryResponseSchema,
   assistantRepositoryTaskResponseSchema,
   assistantRepositoryTasksResponseSchema,
+  assistantT3ThreadListResponseSchema,
   assistantTodayResponseSchema,
 } from "../server/contracts.js";
 import { migrations, openDatabase, schemaVersion } from "../server/db.js";
@@ -37,6 +38,10 @@ async function started(t: TestContext) {
     t,
     { agent: { runtime: "claude" }, sources: tools.sources },
     () => now,
+    undefined,
+    undefined,
+    // One starts with "-", so it must reach `t3` as a value, not a flag.
+    async () => ["proj-a", "-proj-b"],
   );
   const web = await f.startWeb();
   const operator = await sessionClient(web);
@@ -635,4 +640,78 @@ test("upgrading an older database keeps every row and adds no repositories", asy
     db.prepare("SELECT count(*) AS n FROM repositories").get()!.n,
     0,
   );
+});
+
+test("the operator's browser lists open lead threads safely; an agent may not, and a T3 that can't be read says unavailable", async (t) => {
+  const { agent, f, operator, tools } = await started(t);
+  const at = (minutes: number) =>
+    new Date(Date.UTC(2026, 11, 1, 10, minutes)).toISOString();
+  const thread = (
+    threadId: string,
+    title: string,
+    minutes: number,
+    more = {},
+  ) => ({
+    threadId,
+    title,
+    projectId: "proj-a",
+    updatedAt: at(minutes),
+    settled: false,
+    parentThreadId: null,
+    status: "idle",
+    ...more,
+  });
+  await tools.threadList("proj-a", [
+    thread("garden", "Garden planner lead", 1),
+    thread("done", "Settled one", 9, { settled: true }),
+    thread("child", "A subagent", 8, { parentThreadId: "garden" }),
+    thread("leaky", "Deploy with token=abc123 now", 5),
+    thread("spoofed", "\u202Eevil\u202C\nsecond   line\t" + "x".repeat(200), 3),
+    thread("vault-7731-thread", "Holds a secret id", 7),
+    thread("bad id", "Not an id cab takes", 6),
+  ]);
+  await tools.threadList("-proj-b", [
+    thread("weather", "Weather widget about vault-7731", 4, {
+      projectId: "-proj-b",
+    }),
+  ]);
+  await f.secret("vault-7731");
+  const read = async () => {
+    const response = await operator.get(`${api}/repositories/t3-threads`);
+    assert.equal(response.status, 200);
+    return assistantT3ThreadListResponseSchema.parse(await response.json());
+  };
+  const listed = await read();
+  assert.equal(listed.available, true);
+  // Newest first, across projects; settled, subagent, secret-id and invalid-id threads left out.
+  assert.deepEqual(
+    listed.threads.map((t) => t.threadId),
+    ["leaky", "weather", "spoofed", "garden"],
+  );
+  const titles = Object.fromEntries(
+    listed.threads.map((t) => [t.threadId, t.title]),
+  );
+  assert.equal(titles.leaky, "Deploy with token=[redacted] now");
+  assert.equal(titles.weather, "Weather widget about [redacted]");
+  assert.equal(titles.garden, "Garden planner lead");
+  assert.ok(titles.spoofed!.startsWith("evil second line x"));
+  assert.equal([...titles.spoofed!].length, 120);
+  assert.ok(titles.spoofed!.endsWith("…"));
+  assert.ok(!JSON.stringify(listed).includes("vault-7731"));
+
+  // A credential, even an agent's that may read repositories, may not list them.
+  assert.equal((await agent.get(`${api}/repositories/t3-threads`)).status, 403);
+
+  // Output that isn't a thread list, a failed `t3`, or an unreadable environment: unavailable.
+  const unavailable = { apiVersion: 1, available: false, threads: [] };
+  await tools.threadList("-proj-b", "not json");
+  assert.deepEqual(await read(), unavailable);
+  await tools.threadList("-proj-b", [{ threadId: "weather" }]);
+  assert.deepEqual(await read(), unavailable);
+  await tools.lose("list--proj-b");
+  assert.deepEqual(await read(), unavailable);
+  await tools.threadList("-proj-b", []);
+  assert.equal((await read()).available, true);
+  await tools.loseEnvironment();
+  assert.deepEqual(await read(), unavailable);
 });

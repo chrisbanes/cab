@@ -21,6 +21,7 @@ import {
   assistantRepositoryTasksResponseSchema,
   assistantRepositoryTaskUpdateSchema,
   assistantRepositoryUpdateSchema,
+  assistantT3ThreadListResponseSchema,
   type RepositoryTaskStage,
   repositoryTaskChangesSchema,
   repositoryTaskFilesSchema,
@@ -41,6 +42,8 @@ const finishedListedMs = 7 * 24 * 60 * 60_000;
 const factsWaitMs = 15_000;
 
 const withheld = "(withheld: it can't be shown safely)";
+/** The longest thread title Settings shows. */
+const titleLimit = 120;
 
 interface RepositoryRow {
   id: string;
@@ -381,6 +384,31 @@ export class Repositories {
     });
   }
 
+  /**
+   * The open T3 threads Settings offers as a repository's lead, with titles safe to show; one whose
+   * id or link holds a secret, or whose id isn't one a lead may be, is left out.
+   */
+  async t3Threads(access: AssistantAccess) {
+    const [environmentId, threads] = await Promise.all([
+      this.environmentId(),
+      this.options.facts.openThreads(),
+    ]);
+    const available = environmentId !== undefined && threads !== undefined;
+    const excluded = available ? await access.exclusions("") : undefined;
+    return validated(assistantT3ThreadListResponseSchema, {
+      apiVersion: assistantApiVersion,
+      available,
+      threads: available
+        ? threads.flatMap(({ threadId, title }) =>
+            assistantRepositoryUpdateSchema.shape.leadThread.safeParse(threadId)
+              .success && this.links(threadId, excluded, environmentId)
+              ? [{ threadId, title: shownTitle(title, threadId, excluded) }]
+              : [],
+          )
+        : [],
+    });
+  }
+
   private environmentId() {
     return this.options.facts.environmentId();
   }
@@ -634,6 +662,27 @@ export class Repositories {
 /** Stored text as it may be shown, against the exclusions; none read means none of it may. */
 function safe(text: string, excluded: readonly string[] | undefined): string {
   return (excluded && sanitizeText(text, excluded)) ?? withheld;
+}
+
+/**
+ * A T3 thread's title as Settings may show it: on one line, without control or bidi-override
+ * characters, redacted, and cut to `titleLimit`. The cut comes after redaction, so it can't leave
+ * part of a secret that redaction would no longer recognize.
+ */
+export function shownTitle(
+  title: string,
+  threadId: string,
+  excluded: readonly string[] | undefined,
+): string {
+  const plain = title
+    .replace(/[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g, "")
+    .replace(/[\p{Cc}\s]+/gu, " ")
+    .trim();
+  // By code point, so the cut never splits a character in two.
+  const shown = [...safe(plain || threadId, excluded)];
+  return shown.length > titleLimit
+    ? `${shown.slice(0, titleLimit - 1).join("")}…`
+    : shown.join("");
 }
 
 /**

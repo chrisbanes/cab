@@ -9,6 +9,8 @@ const concurrent = 4;
 /** How long a fact is used before it is read again, and before it is too old to show meanwhile. */
 const freshMs = 30_000;
 const shownMs = 2 * 60_000;
+/** The most threads a list for Settings holds, across every project. */
+const listedThreads = 200;
 
 const pullRequestOutput = z.object({
   state: z.enum(["OPEN", "CLOSED", "MERGED"]),
@@ -22,12 +24,29 @@ const threadOutput = z.object({
     updatedAt: z.iso.datetime({ offset: true }),
   }),
 });
+/** `t3 thread list --json`: the project's threads, subagents left out already. */
+const threadListOutput = z.array(
+  z.object({
+    threadId: z.string(),
+    title: z.string(),
+    projectId: z.string(),
+    updatedAt: z.iso.datetime({ offset: true }),
+    settled: z.boolean().nullish(),
+    parentThreadId: z.string().nullish(),
+  }),
+);
+export type ListedThread = Pick<
+  z.infer<typeof threadListOutput>[number],
+  "threadId" | "title"
+>;
 
 export interface FactsOptions {
   now: () => number;
   /** `config.json`'s `sources.t3` and `sources.github`. */
   t3: () => T3Settings;
   gh: () => string | undefined;
+  /** The T3 projects whose threads Settings offers as a repository's lead. */
+  threadProjects: () => Promise<string[]>;
 }
 
 interface Entry<T> {
@@ -116,6 +135,39 @@ export class RepositoryFacts {
         };
       },
     );
+  }
+
+  /**
+   * The open top-level threads of the lead projects, newest first and at most `listedThreads`; their
+   * titles are T3's, unchecked. Undefined when a project's list can't be read.
+   */
+  async openThreads(): Promise<ListedThread[] | undefined> {
+    try {
+      const projects = await this.options.threadProjects();
+      const { executable, baseDir } = this.options.t3();
+      const lists = await Promise.all(
+        projects.map((project) =>
+          this.limited(() =>
+            this.run(executable ?? "t3", [
+              "thread",
+              "list",
+              ...(baseDir ? ["--base-dir", baseDir] : []),
+              // One value with the flag: a project id starting with "-" must not read as a flag.
+              `--project=${project}`,
+              "--json",
+            ]),
+          ).then((output) => threadListOutput.parse(output)),
+        ),
+      );
+      return lists
+        .flat()
+        .filter((thread) => !thread.settled && !thread.parentThreadId)
+        .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
+        .slice(0, listedThreads)
+        .map(({ threadId, title }) => ({ threadId, title }));
+    } catch {
+      return undefined;
+    }
   }
 
   /** This machine's T3 environment, which its threads' links name. */
