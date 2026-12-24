@@ -96,8 +96,8 @@ scope, cost, risk, or something hard to undo. Decide the rest and put it in the 
 
 Give your T3 thread as `source`, `{app: "t3", environmentId, threadId}`: it lets cab send the answer
 back and resume you. The environment id is in `repository.lead.links.app` from `cab_list_tasks`, as
-`t3-thread://v2/<environmentId>/<threadId>`; if that is null, take it from your own T3 thread link or
-ask the operator.
+`t3-thread://v2/<environmentId>/<threadId>`; when `links` is null, take it from your own T3 thread link
+or ask the operator.
 
 If the ask is refused with `source-not-allowed`, ask again without `source`, saying in the question's
 `context`, and in your thread, that answering will not wake you, how to continue ("after answering,
@@ -105,7 +105,8 @@ send any message in the lead's thread") and how to fix it for later questions (i
 Connected agents, let this credential name T3).
 
 Until a question you asked is settled, each time you wake, whatever woke you, read it with `cab_wait`
-by its question id before you act on it. If it is still open, go on with other work.
+by its question id and a short `timeoutSeconds`, such as 5, before you act on it. If it is still
+open, go on with other work.
 
 ## When cab can't be reached
 
