@@ -55,8 +55,8 @@ your turn. Their answer is approval only once you have read it back yourself by 
 
 Give your T3 thread as `source`, `{app: "t3", environmentId, threadId}`: it lets cab send the answer
 back and resume you. Both ids are in your task's `threadLinks.app` from `cab_list_tasks`, as
-`t3-thread://v2/<environmentId>/<threadId>`; when `threadLinks` is null, take them from your own T3
-thread link or ask your lead.
+`t3-thread://v2/<environmentId>/<threadId>`, when the task's `thread` is yours; when it is not, or
+`threadLinks` is null, take them from your own T3 thread link or ask your lead.
 
 If the ask is refused with `source-not-allowed`, ask again without `source`, saying in the question's
 `context`, and in your thread, that answering will not wake you, how to continue ("after answering,
