@@ -198,7 +198,7 @@ test("a reload during an Undo window records the action once", async (t, browser
   // Sent as the page hides, or replayed from storage once it loads.
   await until(() => stored(f, id).status === "answered", 10_000);
   await until(async () => (await storedActions(page)).length === 0);
-  // Answered, it is listed under Sent, not among the open rows.
+  // Answered, it is listed under Answered, not among the open rows.
   await page.locator(`[data-section="sent"] #today-row-${id}`).waitFor();
   assert.equal(
     await page.locator(`[data-section="waiting"] #today-row-${id}`).count(),
@@ -462,7 +462,7 @@ test("an action recorded though its answer was lost is resent under its own comm
     .getByRole("button", { name: "Yes" })
     .click();
   await until(() => stored(f, second).status === "answered", 10_000);
-  // The page has read it as answered: it is listed under Sent.
+  // The page has read it as answered: it is listed under Answered.
   await page
     .locator(`[data-section="sent"] #today-row-${second}`)
     .waitFor({ timeout: 15_000 });

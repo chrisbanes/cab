@@ -1,7 +1,8 @@
-import type {
-  AssistantRepositoryTask,
-  AssistantRepositoryTasks,
-  RepositoryTaskStage,
+import {
+  type AssistantRepositoryTask,
+  type AssistantRepositoryTasks,
+  type RepositoryTaskStage,
+  underWayStages,
 } from "../../server/contracts.js";
 import { shortDate } from "./date-presentation.js";
 
@@ -81,8 +82,8 @@ export function taskFacts(
   return [
     repository.slice(repository.indexOf("/") + 1),
     task.stage === "queued" || task.stage === "held" ? waitingNote(task) : null,
-    // An open one, or one still being read, needs no more than its number.
-    state === "open" || state === "checking"
+    // Under way, an open one or one still being read needs no more than its number.
+    underWayStages.has(task.stage) && (state === "open" || state === "checking")
       ? `PR #${task.pr}`
       : pullRequestNote(task),
   ]

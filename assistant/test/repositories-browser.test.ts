@@ -154,6 +154,17 @@ test("opening a task shows its progress, details, questions and what happened, a
     .getByRole("link", { name: "About: Fix the sign", exact: true })
     .click();
   await task.getByRole("heading", { name: "Fix the sign" }).waitFor();
+  // Stopped, it is at no step and still gives the agent's note.
+  await f.service.repositories.updateTask(
+    working.id,
+    credential.id,
+    { stage: "stopped", note: "Out of paint" },
+    f.service.access(),
+    () => {},
+  );
+  await task.getByRole("row", { name: "Stage Stopped" }).waitFor();
+  await task.getByRole("row", { name: "Note Out of paint" }).waitFor();
+  assert.equal(await step.count(), 0);
 });
 
 test("a question's link opens its task though the task finished before today", async (t, browser) => {
@@ -203,7 +214,12 @@ test("a question names its task while it waits and once answered, and one about 
     {
       commandId: randomUUID(),
       expectedRevision: merge.revision,
-      answers: { answer: { optionIds: [], text: "Merge it" } },
+      answers: {
+        answer: {
+          optionIds: [],
+          text: "Merge it\nthen tell the crew\n".repeat(10),
+        },
+      },
     },
     f.service.access(),
     () => {},
@@ -211,7 +227,18 @@ test("a question names its task while it waits and once answered, and one about 
   const row = page.locator(`[data-section="sent"] #today-row-${merge.id}`);
   await row.waitFor({ timeout: 10_000 });
   await about(merge.id).waitFor();
-  assert.equal(await row.locator(".today-row-answer svg").count(), 1);
+  // Its answer keeps to one line, cut before its time, however many lines were typed.
+  const answer = row.locator(".today-row-answer");
+  assert.equal(await answer.locator("svg").count(), 1);
+  assert.deepEqual(
+    await answer.evaluate((line) => ({
+      height: line.getBoundingClientRect().height,
+      timeCut:
+        line.querySelector("time")!.getBoundingClientRect().right >
+        line.getBoundingClientRect().right,
+    })),
+    { height: 20, timeCut: false },
+  );
 });
 
 test("on a phone a task opens from the list, goes back to it, and nothing runs off the side", async (t, browser) => {

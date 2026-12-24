@@ -69,10 +69,15 @@ test("a task's row names its repository without the owner, its waits only before
     facts({ stage: "queued", waitsFor: waitsFor.slice(1) }),
     "alpha",
   );
-  const pr = (state: NonNullable<AssistantRepositoryTask["prFact"]>["state"]) =>
-    facts({ waitsFor, pr: 3, prFact: { state, mergedAt: null } });
+  const pr = (
+    state: NonNullable<AssistantRepositoryTask["prFact"]>["state"],
+    stage: AssistantRepositoryTask["stage"] = "working",
+  ) => facts({ stage, waitsFor, pr: 3, prFact: { state, mergedAt: null } });
   assert.equal(pr("open"), "alpha · PR #3");
   assert.equal(pr("checking"), "alpha · PR #3");
+  // No longer under way, it says the pull request isn't merged.
+  assert.equal(pr("open", "done"), "alpha · PR #3 not merged");
+  assert.equal(pr("checking", "stopped"), "alpha · PR #3: checking GitHub…");
   assert.equal(pr("merged"), "alpha · PR #3 merged");
   assert.equal(pr("closed"), "alpha · PR #3 closed without merging");
   assert.equal(pr("unavailable"), "alpha · PR #3: couldn't check GitHub");

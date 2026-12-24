@@ -1190,7 +1190,7 @@ html,
   color: var(--fg-2);
   font-size: var(--type-sm);
   line-height: 20px;
-  white-space: pre;
+  white-space: nowrap;
 }
 
 .today-row-answer > .answered-words {
@@ -1198,14 +1198,16 @@ html,
   text-overflow: ellipsis;
 }
 
+/* The space before its "·" starts a flex item, where only `pre` keeps it. */
 .today-row-answer > .answered-time {
   flex: none;
+  white-space: pre;
 }
 
 :is(.today-row-answer, .decision-sent > p) > svg {
   display: inline;
   flex: none;
-  margin-inline-end: 6px;
+  margin-inline-end: var(--space-8);
   color: var(--ok);
   vertical-align: -2px;
 }
@@ -1257,7 +1259,7 @@ html,
 /* A part for each stage under way; those reached are filled. */
 .task-bar {
   display: inline-flex;
-  gap: 3px;
+  gap: var(--space-4);
   margin-inline-end: var(--space-8);
   vertical-align: middle;
 }

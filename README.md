@@ -111,8 +111,8 @@ other developers, after a two-week own-use pilot
   own address (`/today/‹id›`): beside the list on desktop and tablet widths, in place of it on
   a phone, where Back returns to the list where you left it. Rows sit in sections: At risk,
   Stopped on you, Holding up work, Waiting on you, Not delivered, Notices, Snoozed, Answered and
-  Reading. Answered keeps each answer from the last day (at most 20), saying whether its reply is
-  queued or delivered, or that cab only recorded it, and opens it read-only.
+  Reading. Answered keeps each answer from the last day (at most 20), ticked with its
+  time, or saying that its reply is still queued, and opens it read-only.
   A question or Notice that arrives while the list is open waits behind an "N new" button,
   so rows don't move as you read. Every page follows the system's light or dark theme.
   Each decision is answered, dismissed, or snoozed on its own; the open question shows who asked, its deadline, what the

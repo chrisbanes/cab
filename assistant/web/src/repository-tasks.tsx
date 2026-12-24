@@ -112,8 +112,8 @@ export function TaskProgressLine({
   task: AssistantRepositoryTask;
   repository: string;
 }) {
-  const steps = [...underWayStages];
-  const at = steps.indexOf(task.stage);
+  const steps = progressStages.filter((stage) => underWayStages.has(stage));
+  const at = steps.indexOf(task.stage as (typeof steps)[number]);
   return (
     <span
       className="task-line metadata muted"

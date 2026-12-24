@@ -370,7 +370,8 @@ fixed application dimensions.
   is no panel. A task's row is its title, 14/500, over one progress line of 12px muted text, which
   wraps rather than cut a fact: a bar of four 12px parts (planning, working, reviewing, merging)
   filled in `--run` up to its stage, the stage in 600-weight words, then the repository without its
-  owner, how many tasks it waits for, its pull request and the time. A stage not under way has no
+  owner, how many tasks it waits for, its pull request and the time. Under way, an open pull request is its number
+  alone; at any other stage it says "not merged". A stage not under way has no
   bar, and its words are `--fg-2` rather than `--run`. The bar is hidden from assistive technology,
   since the words say the same. The agent's note is only on the task's page.
 
