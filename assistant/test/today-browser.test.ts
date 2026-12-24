@@ -3118,6 +3118,47 @@ test("a section folds by pointer and keyboard, J and K skip it, and this browser
   assert.equal(await openDecisions(page).filter({ visible: true }).count(), 0);
 });
 
+test("plain Today never goes back to a question whose section was folded while another was open", async (t, browser) => {
+  const { f, web, page } = await signedInPage(t, browser);
+  const { credential } = f.service.credentials.issue({
+    name: "Build bot",
+    scope: "read-write",
+  });
+  const ask = async (question: string, blocks: Record<string, unknown> = {}) =>
+    (
+      await f.service.assistant.askFromOutside(
+        credential.id,
+        { commandId: randomUUID(), question, ...blocks },
+        f.service.access(),
+        () => {},
+      )
+    ).response.decision.id;
+  const stopped = await ask("Which key?", { stopped: "No key." });
+  const waiting = await ask("Rename the branch?");
+  const card = (id: string) => page.locator(`#decision-${id}`);
+  const fold = page.getByRole("button", { name: "Stopped on you 1" });
+  const foldedBehindAnother = async () => {
+    await page.goto(`${web.origin}/today`);
+    await card(stopped).waitFor();
+    await page.locator(`#today-row-${waiting}`).click();
+    await card(waiting).waitFor();
+    await fold.click();
+  };
+
+  await foldedBehindAnother();
+  await page.goBack();
+  await page.waitForURL("**/today");
+  await card(waiting).waitFor();
+  assert.equal(await card(stopped).isVisible(), false);
+
+  await fold.click();
+  await foldedBehindAnother();
+  await card(waiting).getByRole("button", { name: "Dismiss" }).click();
+  await page.getByText("The other decisions are in folded sections.").waitFor();
+  assert.equal(new URL(page.url()).pathname, "/today");
+  assert.equal(await openDecisions(page).filter({ visible: true }).count(), 0);
+});
+
 test("the button for new questions unfolds the section they are in", async (t, browser) => {
   const { f, page } = await signedInPage(t, browser);
   await askedIn(f, "Plan the trip", [{ question: "Which train?" }]);

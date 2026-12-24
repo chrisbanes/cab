@@ -2475,10 +2475,12 @@ export function Today({
           unfolded.find((i) => i.kind === "decision") ??
           null);
   useEffect(() => {
-    if (addressed !== null && auto === "") setAuto(null);
+    // While an address is open, plain `/today` forgets a decision since folded away.
+    if (addressed !== null && !unfolded.some((i) => i.id === auto))
+      setAuto(null);
     else if (addressed === null && auto === null && selected)
       setAuto(selected.id);
-  }, [addressed, auto, selected]);
+  }, [addressed, auto, selected, unfolded]);
   // The item whose pane should take focus once it shows.
   const focusNext = useRef<string | null>(null);
   useLayoutEffect(() => {
