@@ -8,7 +8,7 @@ import {
   signedInPage,
 } from "./fixtures.js";
 
-/** Today with two repositories, a task in each stage group, a question about one and one about none. */
+/** Today with two repositories, tasks at three stages, a question about one and one about none. */
 async function twoRepositories(t: TestContext, browser: Browser) {
   const tools = await fakeRepositoryTools(t);
   await tools.pullRequest("alpha", 12, "MERGED");
@@ -60,21 +60,39 @@ async function twoRepositories(t: TestContext, browser: Browser) {
   return { ...signedIn, add, credential, working, queued, merge, captain };
 }
 
-test("Today lists the tasks of every repository, and the filter keeps to one", async (t, browser) => {
+test("Today lists every repository's tasks in one Tasks panel after the questions, and the filter keeps to one", async (t, browser) => {
   const { page, queued, working } = await twoRepositories(t, browser);
   const section = (key: string) => page.locator(`[data-section="${key}"]`);
   const titles = (key: string) =>
     section(key).locator(".today-row-title").allTextContents();
-  await section("finished").waitFor();
+  await section("tasks").waitFor();
   assert.deepEqual(await titles("needs"), [
     "Merge the sign fix?",
     "Which captain?",
   ]);
-  assert.deepEqual(await titles("working"), ["Fix the sign"]);
-  assert.deepEqual(await titles("queued"), ["Paint the door"]);
-  assert.deepEqual(await titles("finished"), ["Ship the font"]);
+  assert.deepEqual(await titles("tasks"), [
+    "Fix the sign",
+    "Paint the door",
+    "Ship the font",
+  ]);
+  assert.deepEqual(
+    await page.locator(".today-section-heading").allTextContents(),
+    ["Needs you 2", "Tasks 3"],
+  );
+  // The bar is only decoration: a row reads its stage once, and leaves the agent's note to its page.
+  const row = page.locator(`#today-row-${working.id}`);
+  assert.equal(await row.locator(".task-bar[aria-hidden=true]").count(), 1);
+  assert.equal(await row.locator("[data-reached]").count(), 2);
+  assert.match(
+    (await row.textContent())!,
+    /^Fix the sign Working alpha · [^·]+$/,
+  );
+  assert.equal(
+    await page.locator(`#today-row-${queued.id} .task-bar`).count(),
+    0,
+  );
   // GitHub's answer arrives after the first read, so the next poll has it.
-  await section("finished")
+  await section("tasks")
     .getByText("PR #12 merged")
     .waitFor({ timeout: 10_000 });
 
@@ -84,6 +102,7 @@ test("Today lists the tasks of every repository, and the filter keeps to one", a
   assert.deepEqual(await page.locator(".today-row-title").allTextContents(), [
     "Paint the door",
   ]);
+  await page.getByRole("heading", { name: "Tasks 1" }).waitFor();
   // Questions the filter leaves out are never silently hidden.
   await page
     .getByRole("button", { name: "2 questions outside this repository" })
@@ -131,7 +150,9 @@ test("opening a task shows its progress, details, questions and what happened, a
   // Its question, and from there back to the task.
   await task.getByRole("link", { name: "Merge the sign fix?" }).click();
   await page.getByRole("heading", { name: "Merge the sign fix?" }).waitFor();
-  await page.getByRole("link", { name: "About a task in octo/alpha" }).click();
+  await page
+    .getByRole("link", { name: "About: Fix the sign", exact: true })
+    .click();
   await task.getByRole("heading", { name: "Fix the sign" }).waitFor();
 });
 
@@ -152,7 +173,9 @@ test("a question's link opens its task though the task finished before today", a
     .run(Date.now() - 25 * 60 * 60_000, working.id);
   await page.reload();
   await page.locator(`#today-row-${merge.id}`).click();
-  await page.getByRole("link", { name: "About a task in octo/alpha" }).click();
+  await page
+    .getByRole("link", { name: "About: Fix the sign", exact: true })
+    .click();
   await page
     .locator(`#task-${working.id}`)
     .getByRole("heading", { name: "Fix the sign" })
@@ -161,6 +184,34 @@ test("a question's link opens its task though the task finished before today", a
   await page.waitForResponse((r) => r.url().endsWith("/today"));
   assert.ok(await page.locator(`#task-${working.id}`).isVisible());
   assert.equal(await page.locator(`#today-row-${working.id}`).count(), 0);
+});
+
+test("a question names its task while it waits and once answered, and one about no task does not", async (t, browser) => {
+  const { captain, f, merge, page } = await twoRepositories(t, browser);
+  const about = (id: string) =>
+    page.locator(`#today-row-${id}`).getByText("About: Fix the sign");
+  await about(merge.id).waitFor();
+  assert.equal(
+    await page
+      .locator(`#today-row-${captain.id}`)
+      .getByText(/^About/)
+      .count(),
+    0,
+  );
+  await f.service.assistant.answer(
+    merge.id,
+    {
+      commandId: randomUUID(),
+      expectedRevision: merge.revision,
+      answers: { answer: { optionIds: [], text: "Merge it" } },
+    },
+    f.service.access(),
+    () => {},
+  );
+  const row = page.locator(`[data-section="sent"] #today-row-${merge.id}`);
+  await row.waitFor({ timeout: 10_000 });
+  await about(merge.id).waitFor();
+  assert.equal(await row.locator(".today-row-answer svg").count(), 1);
 });
 
 test("on a phone a task opens from the list, goes back to it, and nothing runs off the side", async (t, browser) => {

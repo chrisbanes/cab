@@ -179,29 +179,53 @@ export function settledElsewhereNote(decision: AssistantDecision): string {
 }
 
 /**
- * A Sent answer's line, as its row and pane say it: where it stands, the time that applies (shown
- * as the list shows times), then what was answered. "Queued to T3 Code" while its reply waits,
- * "Delivered" when it was delivered, "Recorded" when no reply is owed (cab's own question, or an
- * asker that collects the answer itself); when `refused` (this tab's own answer lost to it), the
- * `settledElsewhereNote`, which names the answer itself.
+ * An Answered line, as its row and pane say it. `ticked`, once nothing more is owed: the answer,
+ * then its time, which "delivered" marks as the reply's (none is owed for cab's own question, or to
+ * an asker that collects the answer itself). Otherwise words alone: "Queued to T3 Code" and the
+ * answer while its reply waits, or, when `refused` (this tab's own answer lost to it), the
+ * `settledElsewhereNote`.
  */
-export function sentNote(
+export function answeredNote(
   decision: AssistantDecision,
   refused: boolean,
-): { words: string; at: number | null; answered: string } {
-  if (refused)
-    return { words: settledElsewhereNote(decision), at: null, answered: "" };
+): { ticked: boolean; words: string; delivered: boolean; at: number | null } {
+  const waiting = (words: string) => ({
+    ticked: false,
+    words,
+    delivered: false,
+    at: null,
+  });
+  if (refused) return waiting(settledElsewhereNote(decision));
   const answered = answeredText(decision);
   const reply = decision.reply;
   if (reply?.status === "pending")
-    return {
-      words: `Queued${decision.source ? ` to ${sourceAppLabels[decision.source.app]}` : ""}`,
-      at: null,
-      answered,
-    };
-  if (reply?.status === "delivered" && reply.deliveredAt !== null)
-    return { words: "Delivered", at: reply.deliveredAt, answered };
-  return { words: "Recorded", at: decision.disposedAt, answered };
+    return waiting(
+      `Queued${decision.source ? ` to ${sourceAppLabels[decision.source.app]}` : ""}${
+        answered && ` · ${answered}`
+      }`,
+    );
+  const delivered = reply?.status === "delivered" && reply.deliveredAt !== null;
+  return {
+    ticked: true,
+    // A blank or withheld answer has no words of its own.
+    words: answered || "Answered",
+    delivered,
+    at: delivered ? reply.deliveredAt : decision.disposedAt,
+  };
+}
+
+/** The task a question is about, by its title in `repositories`, else by its repository; null for none. */
+export function aboutTask(
+  { repositoryTask }: Pick<AssistantDecision, "repositoryTask">,
+  repositories: readonly Pick<AssistantRepositoryTasks, "tasks">[] = [],
+): string | null {
+  if (!repositoryTask) return null;
+  const title = repositories
+    .flatMap(({ tasks }) => tasks)
+    .find(({ id }) => id === repositoryTask.id)?.title;
+  return title
+    ? `About: ${title}`
+    : `About a task in ${repositoryTask.repository}`;
 }
 
 /** A settled decision's recorded answer, as its "Reply not delivered" card shows it; else how it ended. */
@@ -617,11 +641,7 @@ export type TodaySectionKey =
   | "holding"
   | "waiting"
   | "needs"
-  | "working"
-  | "tasks-stopped"
-  | "queued"
-  | "held"
-  | "finished"
+  | "tasks"
   | "undelivered"
   | "notices"
   | "snoozed"
@@ -634,27 +654,23 @@ const sectionTitles: Record<TodaySectionKey, string> = {
   holding: "Holding up work",
   waiting: "Waiting on you",
   needs: "Needs you",
-  working: "Working",
-  "tasks-stopped": "Stopped",
-  queued: "Up next",
-  held: "Held",
-  finished: "Finished today",
+  tasks: "Tasks",
   undelivered: "Not delivered",
   notices: "Notices",
   snoozed: "Snoozed",
-  sent: "Sent",
+  sent: "Answered",
   reading: "Reading",
 };
 
 /**
  * Today's list in the order it shows: At risk (most urgent first: earliest deadline, then the
  * service's order), Stopped on you, Holding up work, Waiting on you, Not delivered, Notices,
- * Snoozed, Sent, then Reading. A question is in the first section it fits, by what its asker says it
+ * Snoozed, Answered, then Reading. A question is in the first section it fits, by what its asker says it
  * blocks. Every other section keeps the service's order, and an empty section is left out.
  *
  * Once the operator has added a repository, one Needs you section holds the first four's questions
- * in that order, and the repositories' tasks follow Not delivered: Working, Stopped, Up next, Held,
- * and Finished today, newest first, by the local date `day`.
+ * in that order, and one Tasks section follows Not delivered: those under way, stopped, up next and
+ * held, then those finished on the local date `day`, newest first.
  */
 export function todaySections<
   D extends Pick<
@@ -751,19 +767,21 @@ export function todaySections<
         [risk!, stopped!, holding!, waiting!].flatMap(([, items]) => items),
       ],
       undelivered!,
-      ["working", at(...underWayStages)],
-      ["tasks-stopped", at("stopped")],
-      ["queued", at("queued")],
-      ["held", at("held")],
       [
-        "finished",
-        at("done", "cancelled")
-          .filter(
-            ({ task }) =>
-              task.finishedAt !== null &&
-              new Date(task.finishedAt).toDateString() === day,
-          )
-          .sort((a, b) => b.task.finishedAt! - a.task.finishedAt!),
+        "tasks",
+        [
+          ...at(...underWayStages),
+          ...at("stopped"),
+          ...at("queued"),
+          ...at("held"),
+          ...at("done", "cancelled")
+            .filter(
+              ({ task }) =>
+                task.finishedAt !== null &&
+                new Date(task.finishedAt).toDateString() === day,
+            )
+            .sort((a, b) => b.task.finishedAt! - a.task.finishedAt!),
+        ],
       ],
       ...rest,
     );

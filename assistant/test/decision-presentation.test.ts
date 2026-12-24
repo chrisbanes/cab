@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AssistantDecision } from "../server/contracts.js";
 import {
+  aboutTask,
+  answeredNote,
   admittedIds,
   agentGlyph,
   answeringLabel,
@@ -28,7 +30,6 @@ import {
   settledAnnouncement,
   settledNote,
   sourceLink,
-  sentNote,
   settledElsewhereNote,
   signOutBlockedNote,
   snoozeChoices,
@@ -705,7 +706,7 @@ test("a withdrawn decision says why: its reason, that it expired, or plainly wit
   assert.equal(withdrawn({ expiresAt: null, disposedAt: null }), "Withdrawn");
 });
 
-test("a Sent answer says it is queued, delivered or recorded with when and what, or that this tab's answer lost to it", () => {
+test("an answer is ticked once no reply is owed, and says in words that it is queued or lost to another", () => {
   const t3 = { app: "t3" as const, links: { app: null, web: null } };
   const reply = (
     status: "pending" | "delivered",
@@ -715,47 +716,71 @@ test("a Sent answer says it is queued, delivered or recorded with when and what,
     disposedAt: 2_000,
     answers: { choice: { optionIds: ["owners"], text: "" } },
   });
+  const waiting = (words: string) => ({
+    ticked: false,
+    words,
+    delivered: false,
+    at: null,
+  });
   assert.deepEqual(
-    sentNote({ ...answered, source: t3, reply: reply("pending", null) }, false),
-    { words: "Queued to T3 Code", at: null, answered: "Team owners" },
+    answeredNote(
+      { ...answered, source: t3, reply: reply("pending", null) },
+      false,
+    ),
+    waiting("Queued to T3 Code · Team owners"),
   );
   assert.deepEqual(
-    sentNote({ ...answered, reply: reply("pending", null) }, false),
-    { words: "Queued", at: null, answered: "Team owners" },
+    answeredNote({ ...answered, reply: reply("pending", null) }, false),
+    waiting("Queued · Team owners"),
   );
   assert.deepEqual(
-    sentNote(
+    answeredNote(
       { ...answered, source: t3, reply: reply("delivered", 3_000) },
       false,
     ),
-    { words: "Delivered", at: 3_000, answered: "Team owners" },
+    { ticked: true, words: "Team owners", delivered: true, at: 3_000 },
   );
-  // No reply route, or cab's own question: recorded, never delivered.
-  assert.deepEqual(sentNote({ ...answered, source: t3 }, false), {
-    words: "Recorded",
+  // No reply route, or cab's own question: never said to be delivered.
+  assert.deepEqual(answeredNote({ ...answered, source: t3 }, false), {
+    ticked: true,
+    words: "Team owners",
+    delivered: false,
     at: 2_000,
-    answered: "Team owners",
   });
   // A withheld answer shows none.
-  assert.deepEqual(sentNote(decision({ answers: null }), false), {
-    words: "Recorded",
+  assert.deepEqual(answeredNote(decision({ answers: null }), false), {
+    ticked: true,
+    words: "Answered",
+    delivered: false,
     at: 2_000,
-    answered: "",
   });
   assert.deepEqual(
-    sentNote(
+    answeredNote(
       { ...answered, source: t3, reply: reply("delivered", 3_000) },
       true,
     ),
-    {
-      words: "Already answered elsewhere: Team owners. Yours was not sent.",
-      at: null,
-      answered: "",
-    },
+    waiting("Already answered elsewhere: Team owners. Yours was not sent."),
   );
 });
 
-test("Today lists At risk by urgency, then Stopped on you, Holding up work, Waiting on you, Not delivered, Notices, Snoozed, Sent and Reading, leaving out empty sections", () => {
+test("a question names its task, or the task's repository when the title isn't available", () => {
+  const repositoryTask = { id: "t", repository: "octo/alpha" };
+  const repositories = [
+    { tasks: [{ id: "t", title: "Fix the sign" } as AssistantRepositoryTask] },
+  ];
+  assert.equal(aboutTask({}, repositories), null);
+  assert.equal(
+    aboutTask({ repositoryTask }, repositories),
+    "About: Fix the sign",
+  );
+  for (const known of [undefined, [], [{ tasks: [] }]])
+    assert.equal(
+      aboutTask({ repositoryTask }, known),
+      "About a task in octo/alpha",
+    );
+});
+
+test("Today lists At risk by urgency, then Stopped on you, Holding up work, Waiting on you, Not delivered, Notices, Snoozed, Answered and Reading, leaving out empty sections", () => {
   const d = (
     id: string,
     {
@@ -808,7 +833,7 @@ test("Today lists At risk by urgency, then Stopped on you, Holding up work, Wait
       ["Not delivered", ["u"]],
       ["Notices", ["n"]],
       ["Snoozed", ["s"]],
-      ["Sent", ["t"]],
+      ["Answered", ["t"]],
       ["Reading", ["m"]],
     ],
   );
@@ -835,7 +860,7 @@ test("Today lists At risk by urgency, then Stopped on you, Holding up work, Wait
   );
 });
 
-test("with a repository in cab, Today lists one Needs you section and the tasks by stage", () => {
+test("with a repository in cab, Today lists one Needs you section, then every task by stage in one Tasks section", () => {
   const at = new Date(2026, 11, 23, 9).getTime();
   const task = (
     id: string,
@@ -884,11 +909,18 @@ test("with a repository in cab, Today lists one Needs you section and the tasks 
     [
       ["Needs you", ["risk", "stops", "holds", "plain"]],
       ["Not delivered", ["undelivered"]],
-      ["Working", ["planning", "merging"]],
-      ["Stopped", ["stopped"]],
-      ["Up next", ["queued"]],
-      ["Held", ["held"]],
-      ["Finished today", ["later", "earlier"]],
+      [
+        "Tasks",
+        [
+          "planning",
+          "merging",
+          "stopped",
+          "queued",
+          "held",
+          "later",
+          "earlier",
+        ],
+      ],
       ["Notices", ["notice"]],
     ],
   );

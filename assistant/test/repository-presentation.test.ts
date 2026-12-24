@@ -6,7 +6,7 @@ import {
   leadNote,
   pullRequestNote,
   repositoryRefusal,
-  taskExcerpt,
+  taskFacts,
   threadIdFrom,
   threadNote,
 } from "../web/src/repository-presentation.js";
@@ -49,31 +49,33 @@ test("a task's thread says whether its agent runs, or that cab couldn't check", 
   assert.equal(note("unavailable"), "Couldn't check T3 Code");
 });
 
-test("a task's row gives its waits only before it starts, then its pull request and note", () => {
+test("a task's row names its repository without the owner, its waits only before it starts, and its pull request, never its note", () => {
   const waitsFor = [
     { id: "a", title: "A", stage: "working" as const },
     { id: "b", title: "B", stage: "done" as const },
     { id: "c", title: "C", stage: "cancelled" as const },
   ];
+  const facts = (overrides: Partial<AssistantRepositoryTask>) =>
+    taskFacts(task({ note: "Small", ...overrides }), "octo/alpha");
   assert.equal(
-    taskExcerpt(task({ stage: "queued", waitsFor, note: "Small" })),
-    "Waits for 1 task · Small",
+    facts({ stage: "queued", waitsFor }),
+    "alpha · waits for 1 task",
   );
   assert.equal(
-    taskExcerpt(task({ stage: "queued", waitsFor: waitsFor.slice(1) })),
-    "",
+    facts({ stage: "held", waitsFor: [waitsFor[0]!, waitsFor[0]!] }),
+    "alpha · waits for 2 tasks",
   );
   assert.equal(
-    taskExcerpt(
-      task({
-        waitsFor,
-        pr: 3,
-        prFact: { state: "open", mergedAt: null },
-        note: "In review",
-      }),
-    ),
-    "PR #3 not merged · In review",
+    facts({ stage: "queued", waitsFor: waitsFor.slice(1) }),
+    "alpha",
   );
+  const pr = (state: NonNullable<AssistantRepositoryTask["prFact"]>["state"]) =>
+    facts({ waitsFor, pr: 3, prFact: { state, mergedAt: null } });
+  assert.equal(pr("open"), "alpha · PR #3");
+  assert.equal(pr("checking"), "alpha · PR #3");
+  assert.equal(pr("merged"), "alpha · PR #3 merged");
+  assert.equal(pr("closed"), "alpha · PR #3 closed without merging");
+  assert.equal(pr("unavailable"), "alpha · PR #3: couldn't check GitHub");
 });
 
 test("a quiet lead says when it was last heard from; one cab couldn't check never reads quiet", () => {

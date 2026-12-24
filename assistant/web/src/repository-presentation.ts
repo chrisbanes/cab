@@ -69,15 +69,22 @@ export function waitingNote(
   const left = task.waitsFor.filter(
     ({ stage }) => stage !== "done" && stage !== "cancelled",
   ).length;
-  return left ? `Waits for ${left === 1 ? "1 task" : `${left} tasks`}` : null;
+  return left ? `waits for ${left === 1 ? "1 task" : `${left} tasks`}` : null;
 }
 
-/** The quiet line under a task's title in the list. */
-export function taskExcerpt(task: AssistantRepositoryTask): string {
+/** After a task's stage in the list: its repository without the owner, its waits and its pull request. */
+export function taskFacts(
+  task: Pick<AssistantRepositoryTask, "stage" | "waitsFor" | "pr" | "prFact">,
+  repository: string,
+): string {
+  const state = task.prFact?.state;
   return [
+    repository.slice(repository.indexOf("/") + 1),
     task.stage === "queued" || task.stage === "held" ? waitingNote(task) : null,
-    pullRequestNote(task),
-    task.note,
+    // An open one, or one still being read, needs no more than its number.
+    state === "open" || state === "checking"
+      ? `PR #${task.pr}`
+      : pullRequestNote(task),
   ]
     .filter((part) => part !== null)
     .join(" · ");

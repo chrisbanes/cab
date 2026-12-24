@@ -47,7 +47,9 @@ import { randomUUID } from "./browser-crypto.js";
 import { Button, ResourceStatus, When } from "./components.js";
 import { shortDate } from "./date-presentation.js";
 import {
+  aboutTask,
   admittedIds,
+  answeredNote,
   answeringLabel,
   arrivalsWaitingNote,
   blankAnswerLabel,
@@ -81,7 +83,6 @@ import {
   recordedAnswer,
   replyNote,
   sourceLink,
-  sentNote,
   settledElsewhereNote,
   snoozeChoices,
   snoozingLabel,
@@ -823,6 +824,7 @@ export function DecisionCard({
       }),
     [pending],
   );
+  const about = useAboutTask(decision);
   const asksNothing = decision.kind === "notice";
   const headingId = `decision-${decision.id}-question`;
   const formId = `decision-${decision.id}-form`;
@@ -1171,7 +1173,7 @@ export function DecisionCard({
           className="decision-row-link metadata"
           href={`/today/${decision.repositoryTask.id}`}
         >
-          About a task in {decision.repositoryTask.repository}
+          {about}
           <ChevronRight aria-hidden="true" size={16} />
         </a>
       )}
@@ -1983,9 +1985,9 @@ function TodayRow({
       : item.decision,
     now,
   );
-  // Reading and Sent rows ask nothing: quieter, with no chip.
+  // Reading and Answered rows ask nothing: quieter, with no chip.
   const quiet = item.kind === "reading" || item.kind === "sent";
-  const repository = item.kind === "decision" && itemRepository(item);
+  const about = useAboutTask(item.kind === "reading" ? {} : item.decision);
   const chip = quiet
     ? null
     : unconfirmed
@@ -2023,35 +2025,35 @@ function TodayRow({
             {item.reading.text}
           </span>
         )}
-        {repository && (
-          <span className="today-row-excerpt metadata muted">{repository}</span>
-        )}
         {item.kind === "sent" && (
-          <span className="today-row-excerpt metadata muted">
-            <SentLine decision={item.decision} />
+          <span className="today-row-answer">
+            <AnsweredLine decision={item.decision} />
           </span>
+        )}
+        {about && (
+          <span className="today-row-excerpt metadata muted">{about}</span>
         )}
       </a>
     </li>
   );
 }
 
-/** A Sent answer's row and pane line: where it stands, when, then what was answered. */
-function SentLine({ decision }: { decision: AssistantDecision }) {
-  const { words, at, answered } = sentNote(
+/** An Answered row and pane's line: a tick, the answer and its time, or why there is no tick. */
+function AnsweredLine({ decision }: { decision: AssistantDecision }) {
+  const { ticked, words, delivered, at } = answeredNote(
     decision,
     refusedHere.has(decision.id),
   );
   return (
     <>
-      {words}
+      {ticked && <Check aria-hidden="true" size={14} />}
+      <span className="answered-words">{words}</span>
       {at !== null && (
-        <>
-          {" "}
+        <span className="answered-time">
+          {delivered ? " · delivered " : " · "}
           <When at={at} />
-        </>
+        </span>
       )}
-      {answered && ` · ${answered}`}
     </>
   );
 }
@@ -2104,6 +2106,10 @@ const useTodayRead = () => {
   if (!read) throw new Error("Today's read needs a TodayReadProvider.");
   return read;
 };
+
+/** What a question says of the task it is about, titled from Today's own read of the tasks. */
+const useAboutTask = (decision: Pick<AssistantDecision, "repositoryTask">) =>
+  aboutTask(decision, useTodayRead().state.data?.repositories);
 
 /**
  * One read of Today, for the page and the navigation's sign: on sign-in, on each change
@@ -2164,7 +2170,7 @@ export function TodayReadProvider({
 
 // Where the phone's list was scrolled when a row opened, so Back returns there.
 let listScroll = 0;
-// Answered decisions this tab's own answer or dismissal lost to, which their Sent rows say.
+// Answered decisions this tab's own answer or dismissal lost to, which their Answered rows say.
 // shortcut: in-tab only; persist alongside pending actions if the operator asks.
 const refusedHere = new Set<string>();
 
@@ -2596,7 +2602,7 @@ export function Today({
       // Settled, the card is read-only: no answer, snooze or dismiss.
       <div key={item.id} className="decision-sent">
         <p className="body">
-          <SentLine decision={item.decision} />
+          <AnsweredLine decision={item.decision} />
         </p>
         <DecisionCard
           key={`${item.id}:${item.decision.revision}`}
@@ -2761,7 +2767,7 @@ export function Today({
             </a>,
             headerSlot,
           )}
-        {/* Its Sent row, when open, shows it already. */}
+        {/* Its Answered row, when open, shows it already. */}
         {elsewhere && selected?.id !== elsewhere.id && (
           <div className="decision-elsewhere">
             <p className="body">{settledElsewhereNote(elsewhere)}</p>
