@@ -662,6 +662,36 @@ const sectionTitles: Record<TodaySectionKey, string> = {
   reading: "Reading",
 };
 
+/** The sections this browser remembers as folded; with nothing readable remembered, Answered alone. */
+export function foldedSections(
+  remembered: string | null,
+): ReadonlySet<TodaySectionKey> {
+  try {
+    const keys: unknown = JSON.parse(remembered ?? "null");
+    if (Array.isArray(keys))
+      return new Set(
+        (Object.keys(sectionTitles) as TodaySectionKey[]).filter((key) =>
+          keys.includes(key),
+        ),
+      );
+  } catch {
+    // Not what cab stored: start afresh.
+  }
+  return new Set(["sent"]);
+}
+
+/** Where focus went when the open item left Today: to the next, or why to none. */
+export function leftAnnouncement(
+  left: "decision" | "reply",
+  now: "next" | "folded" | "none",
+): string {
+  if (now === "next") return `Moved to the next ${left}.`;
+  const plural = left === "reply" ? "replies" : "decisions";
+  return now === "folded"
+    ? `The other ${plural} are in folded sections.`
+    : `No ${plural} left.`;
+}
+
 /**
  * Today's list in the order it shows: At risk (most urgent first: earliest deadline, then the
  * service's order), Stopped on you, Holding up work, Waiting on you, Not delivered, Notices,

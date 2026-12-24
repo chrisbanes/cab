@@ -17,6 +17,7 @@ import {
   ArrowUp,
   ArrowUpRight,
   Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   CircleAlert,
@@ -74,7 +75,10 @@ import {
   itemRepository,
   moreEvidenceLabel,
   newArrivalsLabel,
+  foldedSections,
+  leftAnnouncement,
   type TodayItem,
+  type TodaySectionKey,
   todaySections,
   waitingCount,
   keyedOptions,
@@ -2230,6 +2234,8 @@ export function TodayReadProvider({
   );
 }
 
+const foldedKey = "cab.assistant.today.folded.v1";
+
 // Where the phone's list was scrolled when a row opened, so Back returns there.
 let listScroll = 0;
 // Answered decisions this tab's own answer or dismissal lost to, which their Answered rows say.
@@ -2293,7 +2299,9 @@ function useKeyboardInset() {
  * first decision beside the list, and on a phone shows the list alone. J and K move between
  * items from anywhere on the page. When the open decision leaves, the next one opens, else the
  * previous, else none; focus follows it from the question pane, and a status line says why.
- * Decisions that arrive while the list is open wait behind its "N new" button.
+ * Decisions that arrive while the list is open wait behind its "N new" button. A section folds to
+ * its heading, remembered in this browser; J, K and what opens by itself skip its items, and an
+ * address unfolds it.
  */
 export function Today({
   client,
@@ -2417,6 +2425,32 @@ export function Today({
   )
     setChosen(null);
   const items = useMemo(() => sections.flatMap((s) => s.items), [sections]);
+  const [folded, setFolded] = useState<ReadonlySet<TodaySectionKey>>(() =>
+    foldedSections(stored(() => localStorage, foldedKey)),
+  );
+  const fold = (keys: readonly TodaySectionKey[], value: boolean) => {
+    const next = new Set(folded);
+    for (const key of keys)
+      if (value) next.add(key);
+      else next.delete(key);
+    setFolded(next);
+    store(() => localStorage, foldedKey, JSON.stringify([...next]));
+  };
+  // What J, K and opening by itself reach; `items` still holds the folded ones, so an address,
+  // a draft and the open question keep working.
+  const unfolded = useMemo(
+    () => sections.flatMap((s) => (folded.has(s.key) ? [] : s.items)),
+    [sections, folded],
+  );
+  // An address unfolds its item's section once, so the operator can fold it again around the item.
+  const revealed = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const home = sections.find((s) => s.items.some((i) => i.id === addressed));
+    const found = home ? addressed : null;
+    if (revealed.current === found) return;
+    revealed.current = found;
+    if (home && folded.has(home.key)) fold([home.key], false);
+  });
   const decisions = items.flatMap((i) =>
     i.kind === "decision" ? [i.decision] : [],
   );
@@ -2438,13 +2472,15 @@ export function Today({
       : auto === ""
         ? null
         : (items.find((i) => i.id === auto && i.kind === "decision") ??
-          items.find((i) => i.kind === "decision") ??
+          unfolded.find((i) => i.kind === "decision") ??
           null);
   useEffect(() => {
-    if (addressed !== null && auto === "") setAuto(null);
+    // While an address is open, plain `/today` forgets a decision since folded away.
+    if (addressed !== null && !unfolded.some((i) => i.id === auto))
+      setAuto(null);
     else if (addressed === null && auto === null && selected)
       setAuto(selected.id);
-  }, [addressed, auto, selected]);
+  }, [addressed, auto, selected, unfolded]);
   // The item whose pane should take focus once it shows.
   const focusNext = useRef<string | null>(null);
   useLayoutEffect(() => {
@@ -2510,12 +2546,21 @@ export function Today({
   );
   // J and K open the next and previous item from anywhere on the page, but never in an editable
   // field, dialog or open menu, or with Ctrl, Alt or Meta held.
-  const latestOpen = useRef({ items, selected, open });
-  latestOpen.current = { items, selected, open };
+  const latestOpen = useRef({ sections, items, unfolded, selected, open });
+  latestOpen.current = { sections, items, unfolded, selected, open };
   const showHeld = () => {
     const ids = new Set(held.map((d) => d.id));
     flushSync(() => setShownIds(new Set([...admitted, ...ids])));
-    const first = latestOpen.current.items.find((i) => ids.has(i.id));
+    const { sections, items } = latestOpen.current;
+    const homes = sections.filter((s) => s.items.some((i) => ids.has(i.id)));
+    if (homes.some((s) => folded.has(s.key)))
+      flushSync(() =>
+        fold(
+          homes.map((s) => s.key),
+          false,
+        ),
+      );
+    const first = items.find((i) => ids.has(i.id));
     if (first) document.getElementById(`today-row-${first.id}`)?.focus();
   };
   useEffect(() => {
@@ -2531,14 +2576,19 @@ export function Today({
         target?.closest?.(keysIgnoredIn)
       )
         return;
-      const { items, selected, open } = latestOpen.current;
+      const { items, unfolded, selected, open } = latestOpen.current;
       // On a phone's list nothing is open yet: J opens the first item.
       const at =
         selected && detail.current?.checkVisibility()
           ? items.indexOf(selected)
           : -1;
+      // The open item may be in a folded section: its neighbours are the nearest that show.
       const next =
-        key === "j" ? items[at + 1] : items[at < 0 ? items.length - 1 : at - 1];
+        key === "j"
+          ? items.slice(at + 1).find((i) => unfolded.includes(i))
+          : items
+              .slice(0, at < 0 ? items.length : at)
+              .findLast((i) => unfolded.includes(i));
       if (!next) return;
       event.preventDefault();
       open(next, true);
@@ -2591,8 +2641,9 @@ export function Today({
     }
     const peers = (list: Item[]) =>
       list.filter((i) => i.kind === gone.kind).map((i) => i.id);
-    const left = peers(items).filter((id) => id !== gone.id);
-    // The last one shown lets in those held, so the first of them is next.
+    const left = peers(unfolded).filter((id) => id !== gone.id);
+    // Only unfolded items can be next. Held ones come in once no question is listed, folded ones
+    // included; the first of them is then next.
     const next =
       focusAfterLeaving(peers(before.items), left, gone.id) ?? left[0];
     const nextItem = items.find((i) => i.id === next);
@@ -2612,10 +2663,14 @@ export function Today({
     }
     // Why it left comes from where it is now, never from another item's note.
     const note = leftNote.current;
-    const reply = gone.kind === "undelivered";
-    const moved = nextItem
-      ? `Moved to the next ${reply ? "reply" : "decision"}.`
-      : `No ${reply ? "replies" : "decisions"} left.`;
+    const moved = leftAnnouncement(
+      gone.kind === "undelivered" ? "reply" : "decision",
+      nextItem
+        ? "next"
+        : peers(items).some((id) => id !== gone.id)
+          ? "folded"
+          : "none",
+    );
     // An action the operator started says what it does in the Undo bar.
     const why = hidden.has(gone.id)
       ? null
@@ -2624,7 +2679,16 @@ export function Today({
         : (note?.id === gone.id && note.text) ||
           closedAnnouncement(gone.decision);
     setAnnouncement(why ? `${why} ${moved}` : moved);
-  }, [today, items, selected, addressed, onSelect, state.fetchedAt, hidden]);
+  }, [
+    today,
+    items,
+    unfolded,
+    selected,
+    addressed,
+    onSelect,
+    state.fetchedAt,
+    hidden,
+  ]);
 
   const choose = (name: string | null) => {
     // Another list, not an item leaving this one: nothing is announced and focus stays.
@@ -2771,9 +2835,28 @@ export function Today({
             data-section={key}
           >
             <h2 id={`today-${key}`} className="today-section-heading">
-              {title} <span className="muted">{rows.length}</span>
+              <button
+                type="button"
+                className="today-fold"
+                aria-expanded={!folded.has(key)}
+                aria-controls={`today-rows-${key}`}
+                onClick={() => fold([key], !folded.has(key))}
+              >
+                <span>
+                  {title} <span className="muted">{rows.length}</span>
+                </span>
+                {folded.has(key) ? (
+                  <ChevronRight aria-hidden="true" size={16} />
+                ) : (
+                  <ChevronDown aria-hidden="true" size={16} />
+                )}
+              </button>
             </h2>
-            <ul className="today-rows">
+            <ul
+              id={`today-rows-${key}`}
+              className="today-rows"
+              hidden={folded.has(key)}
+            >
               {rows.map((item) => {
                 // A phone's list alone has nothing open beside it.
                 const current =

@@ -225,7 +225,10 @@ test("a question names its task while it waits and once answered, and one about 
     () => {},
   );
   const row = page.locator(`[data-section="sent"] #today-row-${merge.id}`);
-  await row.waitFor({ timeout: 10_000 });
+  await page
+    .getByRole("button", { name: "Answered 1" })
+    .click({ timeout: 10_000 });
+  await row.waitFor();
   await about(merge.id).waitFor();
   // Its answer keeps to one line, cut before its time, however many lines were typed.
   const answer = row.locator(".today-row-answer");
@@ -305,6 +308,9 @@ test("an opened task or answered question takes focus without an outline on a ph
   await page.setViewportSize({ width: 375, height: 740 });
   await page.getByRole("link", { name: "Today", exact: true }).last().click();
   const row = page.locator(`[data-section="sent"] #today-row-${captain.id}`);
+  await page
+    .getByRole("button", { name: "Answered 1" })
+    .click({ timeout: 10_000 });
   await row.waitFor();
   await row.press("Enter");
   const answered = page.locator(".decision-sent > .decision:focus");
