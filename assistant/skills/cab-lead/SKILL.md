@@ -24,8 +24,9 @@ Call `cab_list_tasks` with the repository (`owner/repo`). It is everything you n
 - `tasks`: each with its stage, note, issue, `pr`, `waitsFor`, `files`, `thread` and history.
 - `questions`: what was asked about them, and the answers.
 
-If the repository is not in cab, ask the operator to add it in Settings. You cannot add it, or
-change its lead, slots or merge setting.
+If the repository is not in cab, ask the operator to add it, in Settings or with
+`cab-assistant repository add` on the cab machine. Adding it, and changing its lead, slots or merge
+setting, is the operator's to do, not yours.
 
 Then go on from the record: act on new answers, check each task under way, and fill free slots.
 
@@ -92,6 +93,20 @@ Merge, check on GitHub that it merged, then set the task to `done`. Tidy up its 
 
 Ask with `cab_ask`, always with `task`, then end your turn. Ask when the choice is the operator's:
 scope, cost, risk, or something hard to undo. Decide the rest and put it in the task's note.
+
+Give your T3 thread as `source`, `{app: "t3", environmentId, threadId}`: it lets cab send the answer
+back and resume you. The environment id is in `repository.lead.links.app` from `cab_list_tasks`, as
+`t3-thread://v2/<environmentId>/<threadId>`; when `links` is null, take it from your own T3 thread link
+or ask the operator.
+
+If the ask is refused with `source-not-allowed`, ask again without `source`, saying in the question's
+`context`, and in your thread, that answering will not wake you, how to continue ("after answering,
+send any message in the lead's thread") and how to fix it for later questions (in cab's Settings ›
+Connected agents, let this credential name T3).
+
+Until a question you asked is settled, each time you wake, whatever woke you, read it with `cab_wait`
+by its question id and a short `timeoutSeconds`, such as 5, before you act on it. If it is still
+open, go on with other work.
 
 ## When cab can't be reached
 
