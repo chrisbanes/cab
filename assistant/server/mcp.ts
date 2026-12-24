@@ -4,6 +4,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import {
+  type AssistantDecision,
   assistantApiVersion,
   assistantRepositoryTaskCreateSchema,
   assistantRepositoryTaskUpdateSchema,
@@ -36,6 +37,9 @@ const text = (value: string, isError = false) => ({
   content: [{ type: "text" as const, text: value }],
   ...(isError ? { isError } : {}),
 });
+
+/** A decision as an agent sees it: without `taskId`, cab's own task ID, which no tool accepts. */
+const forAgent = ({ taskId: _, ...decision }: AssistantDecision) => decision;
 
 /** What a decision asks, as `cab_ask` and `cab_update` take it. */
 const contentFields = {
@@ -216,7 +220,10 @@ export async function serveMcp(
       try {
         const decision = await askDecision(outside(signal), request);
         return text(
-          JSON.stringify({ apiVersion: assistantApiVersion, decision }),
+          JSON.stringify({
+            apiVersion: assistantApiVersion,
+            decision: forAgent(decision),
+          }),
         );
       } catch (error) {
         if (!(error instanceof OutsideClientError)) throw error;
@@ -284,7 +291,10 @@ export async function serveMcp(
             ? await askDecision(outside(signal), request)
             : await updateDecision(outside(signal), decisionId, request);
         return text(
-          JSON.stringify({ apiVersion: assistantApiVersion, decision }),
+          JSON.stringify({
+            apiVersion: assistantApiVersion,
+            decision: forAgent(decision),
+          }),
         );
       } catch (error) {
         if (!(error instanceof OutsideClientError)) throw error;
@@ -332,7 +342,7 @@ export async function serveMcp(
         );
         const result = JSON.stringify({
           apiVersion: assistantApiVersion,
-          decision,
+          decision: decision && forAgent(decision),
           timedOut,
         });
         return text(
@@ -378,7 +388,10 @@ export async function serveMcp(
           request,
         );
         return text(
-          JSON.stringify({ apiVersion: assistantApiVersion, decision }),
+          JSON.stringify({
+            apiVersion: assistantApiVersion,
+            decision: forAgent(decision),
+          }),
         );
       } catch (error) {
         if (!(error instanceof OutsideClientError)) throw error;
@@ -425,7 +438,10 @@ export async function serveMcp(
           reason,
         });
         return text(
-          JSON.stringify({ apiVersion: assistantApiVersion, decision }),
+          JSON.stringify({
+            apiVersion: assistantApiVersion,
+            decision: forAgent(decision),
+          }),
         );
       } catch (error) {
         if (!(error instanceof OutsideClientError)) throw error;
@@ -474,13 +490,15 @@ export async function serveMcp(
     },
     async ({ includeSettled, ...filter }, { signal }) => {
       try {
+        const listed = await listDecisions(outside(signal), {
+          ...filter,
+          ...(includeSettled ? { status: "all" } : {}),
+        });
         return text(
-          JSON.stringify(
-            await listDecisions(outside(signal), {
-              ...filter,
-              ...(includeSettled ? { status: "all" } : {}),
-            }),
-          ),
+          JSON.stringify({
+            ...listed,
+            decisions: listed.decisions.map(forAgent),
+          }),
         );
       } catch (error) {
         if (!(error instanceof OutsideClientError)) throw error;
@@ -640,7 +658,7 @@ export async function serveMcp(
                   : task,
               ),
             },
-            questions,
+            questions: questions.map(forAgent),
             yourThread: callingThread(yourThread) ?? null,
           }),
         );

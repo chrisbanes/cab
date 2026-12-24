@@ -197,6 +197,14 @@ test("the task tools keep a task from its T3 thread and give everything about it
     read.questions.map((q: AssistantDecision) => [q.question, q.status]),
     [["Use the new font?", "open"]],
   );
+  // The only task ID an agent sees is the repository task's.
+  const [question] = read.questions;
+  assert.equal("taskId" in question, false);
+  const byQuestion = await lead.call("cab_update_task", {
+    id: question.repositoryTask.id,
+    note: "Asked about the font",
+  });
+  assert.equal(byQuestion.isError, false, byQuestion.text);
 
   // Without T3 Code's variable the agent names its thread; where it is set, it wins.
   const elsewhere = await connect();
@@ -251,6 +259,7 @@ test("cab_ask asks at once and cab_wait returns the operator's answer", async (t
   const { apiVersion, decision } = resultOf(asked.text);
   assert.equal(apiVersion, 1);
   assert.ok(decision);
+  assert.equal("taskId" in decision, false);
   assert.equal(decision.status, "open");
   assert.equal(decision.deadline, Date.parse(deadline));
   assert.equal(decision.preparationMinutes, 30);
@@ -530,7 +539,7 @@ test("cab_ask takes an expiry and cab_withdraw takes the decision back, which ca
     [waited.decision?.status, waited.timedOut],
     ["withdrawn", false],
   );
-  const unknown = await call("cab_withdraw", { decisionId: decision.taskId });
+  const unknown = await call("cab_withdraw", { decisionId: randomUUID() });
   assert.equal(unknown.isError, true);
   assert.match(unknown.text, /not-found/);
 });
@@ -555,6 +564,7 @@ test("cab_update replaces an open decision in place, and is refused once it is s
     decisions: AssistantDecision[];
   };
   assert.deepEqual(listed.decisions, [resultOf(updated.text).decision]);
+  assert.equal("taskId" in listed.decisions[0]!, false);
   assert.deepEqual(
     [listed.decisions[0]?.id, listed.decisions[0]?.question],
     [decision.id, "Ship 4.3?"],
