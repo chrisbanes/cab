@@ -240,7 +240,10 @@ test("the task tools keep a task from its T3 thread and give everything about it
 
   const absent = await lead.call("cab_list_tasks", { repository: "octo/no" });
   assert.equal(absent.isError, true);
-  assert.match(absent.text, /not in cab\. The operator adds it in Settings/);
+  assert.match(
+    absent.text,
+    /not in cab\. The operator adds it in Settings › Repositories or with `cab-assistant repository add` on the cab machine\./,
+  );
 });
 
 test("cab_ask asks at once and cab_wait returns the operator's answer", async (t) => {
