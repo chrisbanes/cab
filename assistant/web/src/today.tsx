@@ -179,6 +179,10 @@ const plainLabels = (form: QuestionForm): QuestionForm => ({
   ),
 });
 
+/** What the operator typed in an answer, which shows as typed wherever it is repeated. */
+const typedWords = (answers: QuestionAnswers | null | undefined) =>
+  Object.values(answers ?? {}).map(({ text }) => text);
+
 type Settled = "answered" | "dismissed";
 
 // By position: an agent's question and option ids never shape DOM ids.
@@ -1212,7 +1216,10 @@ export function DecisionCard({
           className="decision-row-link metadata"
           href={`/threads/${decision.follows.threadId}?decision=${decision.follows.decisionId}`}
         >
-          <InlineText text={lineageNote(decision, shownDay) ?? ""} />
+          <InlineText
+            text={lineageNote(decision, shownDay) ?? ""}
+            typed={typedWords(decision.follows.answers)}
+          />
           <ChevronRight aria-hidden="true" size={16} />
         </a>
       )}
@@ -1323,7 +1330,11 @@ export function DecisionCard({
       })}
       {recorded.length > 0 && (
         <p className="body decision-recorded">
-          Recorded answer: <InlineText text={recorded.join("; ")} />
+          Recorded answer:{" "}
+          <InlineText
+            text={recorded.join("; ")}
+            typed={typedWords(decision.answers)}
+          />
         </p>
       )}
     </form>
@@ -1400,7 +1411,10 @@ export function DecisionCard({
           href={`/threads/${decision.threadId}?decision=${decision.earlier.decisionId}`}
         >
           <span>
-            <InlineText text={earlierNote(decision.earlier)} />{" "}
+            <InlineText
+              text={earlierNote(decision.earlier)}
+              typed={typedWords(decision.earlier.answers)}
+            />{" "}
             <span className="decision-earlier-day">
               {shownDay(decision.earlier.disposedAt)}
             </span>
@@ -1467,7 +1481,10 @@ export function DecisionCard({
         // Settled, it is one line until opened; a link to it opens it.
         <details className="decision-settled" open={highlighted || undefined}>
           <summary className="metadata">
-            <InlineText text={settledNote(decision)} />{" "}
+            <InlineText
+              text={settledNote(decision)}
+              typed={typedWords(decision.answers)}
+            />{" "}
             {decision.disposedAt !== null && <When at={decision.disposedAt} />}
           </summary>
           {questionView}
@@ -1929,7 +1946,10 @@ function UndeliveredReply({
         <InlineText text={cardTitle(decision)} />
       </h2>
       <p className="body decision-recorded">
-        <InlineText text={recordedAnswer(decision)} />
+        <InlineText
+          text={recordedAnswer(decision)}
+          typed={typedWords(decision.answers)}
+        />
       </p>
       <p className="decision-context decision-failure">{replyNote(decision)}</p>
       <p className="metadata decision-links">
@@ -2086,7 +2106,7 @@ function AnsweredLine({ decision }: { decision: AssistantDecision }) {
     <>
       {ticked && <Check aria-hidden="true" size={14} />}
       <span className="answered-words">
-        <InlineText text={words} />
+        <InlineText text={words} typed={typedWords(decision.answers)} />
       </span>
       {at !== null && (
         <span className="answered-time">
@@ -2475,7 +2495,10 @@ export function Today({
             if (current.status === "answered") refusedHere.add(current.id);
             leftNote.current = {
               id: current.id,
-              text: plainText(settledElsewhereNote(current)),
+              text: plainText(
+                settledElsewhereNote(current),
+                typedWords(current.answers),
+              ),
             };
             setElsewhere(current);
             setClosed((ids) => new Set(ids).add(current.id));
@@ -2813,7 +2836,10 @@ export function Today({
         {elsewhere && selected?.id !== elsewhere.id && (
           <div className="decision-elsewhere">
             <p className="body">
-              <InlineText text={settledElsewhereNote(elsewhere)} />
+              <InlineText
+                text={settledElsewhereNote(elsewhere)}
+                typed={typedWords(elsewhere.answers)}
+              />
             </p>
             <DecisionCard
               key={`${elsewhere.id}:${elsewhere.revision}`}

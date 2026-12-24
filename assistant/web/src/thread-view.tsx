@@ -98,8 +98,7 @@ function MovedTo({ move }: { move: Move }) {
           id={`move-${move.id}`}
           href={`/threads/${move.threadId}?task=${move.taskId}`}
         >
-          Moved “<InlineText text={move.taskTitle ?? "a task"} />” to{" "}
-          {move.threadTitle ?? "another thread"}
+          {`Moved “${move.taskTitle ?? "a task"}” to ${move.threadTitle ?? "another thread"}`}
         </a>
         <span className="muted">
           {" · "}
@@ -136,7 +135,7 @@ export function StartedTasks({
       {created.map((c) => (
         <li key={c.taskId}>
           <a href={`/threads/${c.threadId}?task=${c.taskId}`}>
-            Started <InlineText text={c.title ?? "a task in a new thread"} />
+            {`Started ${c.title ?? "a task in a new thread"}`}
           </a>
         </li>
       ))}
@@ -468,6 +467,12 @@ export function ThreadView({
   const taskLink = (taskId: string) => (
     <a href={`/threads/${thread.id}?task=${taskId}`}>{taskName(taskId)}</a>
   );
+  // An operator's own words stay as typed. An agent wrote its replies and a created task's
+  // first message, though that is stored as a request.
+  const agentWrote = (message: (typeof thread.messages)[number]) =>
+    message.author !== "operator" ||
+    (starters.get(message.taskId)?.id === message.id &&
+      !!tasks.get(message.taskId)?.origin);
   const archive = (action: "archive" | "restore") =>
     attention.run(
       (commandId) =>
@@ -601,8 +606,7 @@ export function ThreadView({
                 </p>
               ) : (
                 <p className="body thread-message-text">
-                  {/* An operator's own words stay as typed. */}
-                  {origin || message.author !== "operator" ? (
+                  {agentWrote(message) ? (
                     <InlineText text={message.text} />
                   ) : (
                     message.text
@@ -637,7 +641,8 @@ export function ThreadView({
           {thread.tasks.map((task) => {
             const status = shownStatus(task, now);
             const notice = stopNotices.get(task.id);
-            const text = starters.get(task.id)?.text;
+            const starter = starters.get(task.id);
+            const text = starter?.text;
             const stop = stops(task.id);
             // An outside task has no starter message: its question names it, and its decision's frame who asked.
             const outside = thread.decisions.find(
@@ -659,7 +664,7 @@ export function ThreadView({
                     <InlineText text={firstLine(cardTitle(outside))} />
                   ) : text == null ? (
                     "Withheld: cab can't show this message safely."
-                  ) : task.origin ? (
+                  ) : starter && agentWrote(starter) ? (
                     <InlineText text={firstLine(text)} />
                   ) : (
                     firstLine(text)

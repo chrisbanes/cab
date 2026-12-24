@@ -7,10 +7,10 @@ export type InlineSegment =
 
 // Code spans first, then bare web addresses and the stars of path globs, never markers.
 const literals =
-  /(?<!`)(`+)(?!`)([^\n]+?)(?<!`)\1(?!`)|https?:\/\/[^\s<>`]*[^\s<>`*_.,:;!?)\]'"]|\*+(?=\/)|(?<=\/)\*+/g;
+  /(?<!`)(`+)(?!`)([^\n]+?)(?<!`)\1(?!`)|https?:\/\/[^\s<>`]*[^\s<>`*_.,:;!?)\]'"]|(?<![\p{L}\p{N}*])\*+(?=\/)|(?<=\/)\*+(?![\p{L}\p{N}*])/gu;
 
 // A marker opens before a non-space and closes after one, never inside a word or a longer run,
-// and both are on one line.
+// and both are on one line. It pairs with the nearest opener of its kind.
 const emphasis = new RegExp(
   (
     [
@@ -20,19 +20,45 @@ const emphasis = new RegExp(
       ["_", "_"],
     ] as const
   )
-    .map(
-      ([mark, c]) =>
-        `(?<![\\p{L}\\p{N}${c}])${mark}(?![\\s${c}])([^\\n]*?[^\\s${c}])${mark}(?![\\p{L}\\p{N}${c}])`,
-    )
+    .map(([mark, c]) => {
+      const open = `(?<![\\p{L}\\p{N}${c}])${mark}(?![\\s${c}])`;
+      return `${open}((?:(?!${open})[^\\n])*?[^\\s${c}])${mark}(?![\\p{L}\\p{N}${c}])`;
+    })
     .join("|"),
   "gu",
 );
 
+/**
+ * `text` with the markers in `typed`, words the operator wrote, blanked so they show as typed.
+ * A line cab cut short holds only the start of them, within its first 60 characters.
+ */
+function withoutTyped(text: string, typed: readonly string[]) {
+  let source = text;
+  for (const words of typed) {
+    if (!/[`*_]/.test(words)) continue;
+    let length = words.length;
+    if (!text.includes(words))
+      for (
+        length = Math.min(length, 60);
+        length > 0 && !text.includes(words.slice(0, length));
+        length--
+      );
+    if (length)
+      source = source
+        .split(words.slice(0, length))
+        .join("\uE000".repeat(length));
+  }
+  return source;
+}
+
 /** The text as plain, code and emphasised parts, in order. */
-export function parseInline(text: string): InlineSegment[] {
+export function parseInline(
+  text: string,
+  typed: readonly string[] = [],
+): InlineSegment[] {
   const codes: { start: number; end: number; text: string }[] = [];
   // Literal runs are blanked with a non-space, non-word character, so markers can't pair inside.
-  const masked = text.replace(
+  const masked = withoutTyped(text, typed).replace(
     literals,
     (
       match: string,
@@ -41,7 +67,11 @@ export function parseInline(text: string): InlineSegment[] {
       at,
     ) => {
       if (ticks && code !== undefined)
-        codes.push({ start: at, end: at + match.length, text: code });
+        codes.push({
+          start: at,
+          end: at + match.length,
+          text: text.slice(at + ticks.length, at + match.length - ticks.length),
+        });
       return "\uE000".repeat(match.length);
     },
   );
@@ -84,4 +114,7 @@ const words = (parts: readonly InlineSegment[]): string =>
     .join("");
 
 /** The text without its recognised markers, for places that show only plain text. */
-export const plainText = (text: string): string => words(parseInline(text));
+export const plainText = (
+  text: string,
+  typed: readonly string[] = [],
+): string => words(parseInline(text, typed));

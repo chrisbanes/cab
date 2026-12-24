@@ -138,9 +138,18 @@ const inlineNodes = (parts: readonly InlineSegment[]): ReactNode[] =>
 
 // biome-ignore-end lint/suspicious/noArrayIndexKey: parts of one fixed string.
 
-/** Agent-written text with its inline Markdown, as React elements only. */
-export function InlineText({ text }: { text: string }) {
-  const parts = parseInline(text);
+/**
+ * Agent-written text with its inline Markdown, as React elements only. `typed`: the operator's
+ * own words within it, which show as typed.
+ */
+export function InlineText({
+  text,
+  typed,
+}: {
+  text: string;
+  typed?: readonly string[];
+}) {
+  const parts = parseInline(text, typed);
   if (parts.every((part) => part.kind === "text")) return text;
   // One wrapper, so a flex, grid or line-clamped container still holds one run of text.
   return <span className="inline-text">{inlineNodes(parts)}</span>;

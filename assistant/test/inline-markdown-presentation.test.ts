@@ -52,10 +52,45 @@ test("unmatched, spaced and intraword markers show as typed", () => {
     "*open",
     "close_",
     "a lone ` backtick",
-    "**/*.ts and **/*.js",
     "*.test.ts and src/*",
     "```ts",
     "* first\n* second",
+  );
+});
+
+test("a slash beside bold or emphasis keeps it, and path globs stay as typed", () => {
+  renders("**A**/**B**", "<strong>A</strong>/<strong>B</strong>");
+  renders("*input*/*output*", "<em>input</em>/<em>output</em>");
+  renders("**pass**/fail", "<strong>pass</strong>/fail");
+  renders("**docs/** is **big**", "**docs/** is <strong>big</strong>");
+  asTyped("**/*.ts and **/*.js", "src/**/*.ts");
+});
+
+test("a marker pairs with the nearest opener of its kind", () => {
+  renders(
+    "Handle **kwargs in **parse**",
+    "Handle **kwargs in <strong>parse</strong>",
+  );
+  renders("*a *b*", "*a <em>b</em>");
+});
+
+test("a long run of stars parses quickly", () => {
+  const started = performance.now();
+  asTyped("*".repeat(65_536));
+  assert.ok(performance.now() - started < 2000);
+});
+
+test("the operator's typed words stay as typed, even cut short", () => {
+  const typed = ["rename to __tests__"];
+  assert.equal(
+    plainText("**Now** + rename to __tests__", typed),
+    "Now + rename to __tests__",
+  );
+  assert.equal(
+    plainText("You answered “**Now** + rename to __tests__ a…”", [
+      "rename to __tests__ and more",
+    ]),
+    "You answered “Now + rename to __tests__ a…”",
   );
 });
 
