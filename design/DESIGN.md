@@ -53,6 +53,7 @@ properties and maps the shadcn names onto them. Keep this table in step with it.
 | --- | --- | --- | --- |
 | `--bg` | `#FFFFFF` | `#1D212C` | Page ground, inputs |
 | `--surface` | `#ECEFF5` | `#161923` | Panels, lists, cards, sticky bars |
+| `--sunken` | `#E4E8F0` | `#0E1017` | The Tasks panel in Today's list, darker than the list it sits in |
 | `--raised` | `#F3F5F9` | `#262B38` | Row hover, secondary buttons, evidence and excerpt blocks |
 | `--overlay` | `#FFFFFF` | `#2B3140` | Selection, menus, dialogs, active tab |
 | `--line` | `#D9DEE8` | `#313747` | Hairline separators |
@@ -345,19 +346,34 @@ fixed application dimensions.
   The list has sections in this order, each titled in plain 15/600 text with a regular-weight
   muted count, and an empty section is left out: At risk (any card at risk, Notices included,
   by deadline), Stopped on you (the agent says it cannot continue), Holding up work (it says what
-  waits on the answer), Waiting on you, Not delivered, Notices, Snoozed, Sent, Reading. An item shows
+  waits on the answer), Waiting on you, Not delivered, Notices, Snoozed, Answered, Reading. An item shows
   once, in the first section it fits. There are no thread groups. A row is one link: the frame
   (glyph or avatar, asker, state chip and time asked) over the
   title, 15/600, which wraps to two lines before an ellipsis; a Reading row adds a one-line
-  excerpt and quieter text. A Sent row is as quiet, with no chip, and its excerpt says where the
-  answer stands, then what was answered: "Queued to T3 Code" while its reply waits, "Delivered
-  2:05 PM", or "Recorded 2:02 PM" when no reply is owed (cab's own question, or an asker that
-  collects the answer itself), the time written as the row's own with the full date as its title;
+  excerpt and quieter text. An Answered row is as quiet, with no chip, and adds the answer in 13px
+  `--fg-2` after a Lucide `Check` in `--ok`, hidden from assistive technology: "Merge it · 2:02 PM"
+  when no reply is owed (cab's own question, or an asker that collects the answer itself), or
+  "Merge it · delivered 2:05 PM". A long answer is cut before its time. An answer that has not
+  arrived has no tick and says so: "Queued to T3 Code · Merge it" while its reply waits, or
   "Already answered elsewhere: ‹answer›. Yours was not sent." when this tab's own answer was
-  refused for it, until a reload. Sent lists the last 24 hours' answers, at most 20, newest
+  refused for it, until a reload. A question linked to a repository task ends with a muted
+  "About: ‹task title›", or "About a task in ‹repository›" when the title is not available; the open
+  question links to the task with the same words. Answered lists the last 24 hours' answers, at most 20, newest
   first. The open row is marked with `aria-current` and a
   change of ground (`--overlay`), with no side stripe; on a phone, where the list stands
   alone, no row is marked.
+
+  Once the operator has added a repository, one Needs you section holds the open questions of the
+  first four, and every task sits in one Tasks panel after Not delivered: 8px radius and a 1px `--line` border,
+  on `--sunken`, darker than the list at every width, never amber, its rows divided by hairlines.
+  Those under way come first, then stopped, up next, held and finished today; with no tasks there
+  is no panel. A task's row is its title, 14/500, over one progress line of 12px muted text, which
+  wraps rather than cut a fact: a bar of four 12px parts (planning, working, reviewing, merging)
+  filled in `--run` up to its stage, the stage in 600-weight words, then the repository without its
+  owner, how many tasks it waits for, its pull request and the time. Under
+  way, an open pull request is its number alone; at any other stage it says "not merged". A stage
+  not under way has no bar, and its words are `--fg-2` rather than `--run`. The bar is hidden from assistive technology,
+  since the words say the same. The agent's note is only on the task's page.
 
   New questions don't move the list while it is open. Opening Today shows every open question;
   after that a question or Notice that arrives, or comes back from a snooze, is held out of the
@@ -378,7 +394,7 @@ fixed application dimensions.
   cue. The count and Today's list come from one read, made on sign-in, on each change, when
   the tab is shown, and every 5 seconds while Today is open. Only an open Today reads it on a
   timer, but a read after a change, after the change stream reconnects or when the tab is
-  shown still renews the sign-in, on any page. Notices, Sent and Reading never count, and a snoozed
+  shown still renews the sign-in, on any page. Notices, Answered and Reading never count, and a snoozed
   decision counts only while it is at risk and listed under At risk.
   When the count is unknown, before the first read or after a failed one, the sign and count keep their last
   state; before any read the sign is unlit with no count. With nothing waiting, and the count
@@ -451,7 +467,7 @@ fixed application dimensions.
   | Not confirmed | `CircleAlert` "Not confirmed", solid amber, while an answer or dismissal's outcome is unknown | Agent's, with the warning and Retry | Retry and Discard |
   | Snoozed | `AlarmClock` "Snoozed · until 13:00"; an at-risk snoozed card shows At risk instead and stays under At risk | Title, context and Open in thread | End snooze; "Snoozed with its thread" instead when its thread's snooze hides it |
   | Reply not delivered | `CircleX` "Reply not delivered" (`--risk` text) | The recorded answer; the failure as the context line, shown whole; Open in ‹source› and Open in thread | Copy reply, Done |
-  | Sent | None; its row's excerpt line shows above the card | The question with its recorded answer, read-only; Open in ‹source› and Open in thread | None |
+  | Answered | None; its row's answer line shows above the card | The question with its recorded answer, read-only; Open in ‹source› and Open in thread | None |
   | Asks nothing (a Notice) | "Expires 18:00" | Agent's | Dismiss |
 
   On a narrow frame the asker's name shows whole. Today counts Notices apart from decisions ("2 decisions, 1 Notice"), and a Notice's copy never

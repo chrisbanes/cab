@@ -16,7 +16,7 @@ import {
   pullRequestNote,
   repositoryUrl,
   stageLabels,
-  taskExcerpt,
+  taskFacts,
   threadNote,
 } from "./repository-presentation.js";
 import { Alert } from "./ui/alert.js";
@@ -101,6 +101,38 @@ export function LeadNotes({
   });
 }
 
+/**
+ * How far a task is, on one line: a bar while it is under way, its stage in words, then its
+ * repository, pull request and time. The bar only repeats the words, so it is not read out.
+ */
+export function TaskProgressLine({
+  task,
+  repository,
+}: {
+  task: AssistantRepositoryTask;
+  repository: string;
+}) {
+  const steps = progressStages.filter((stage) => underWayStages.has(stage));
+  const at = steps.indexOf(task.stage as (typeof steps)[number]);
+  return (
+    <span
+      className="task-line metadata muted"
+      data-under-way={at >= 0 || undefined}
+    >
+      {at >= 0 && (
+        <span className="task-bar" aria-hidden="true">
+          {steps.map((step, index) => (
+            <span key={step} data-reached={index <= at || undefined} />
+          ))}
+        </span>
+      )}
+      <span className="task-stage">{stageLabels[task.stage]}</span>{" "}
+      {taskFacts(task, repository)} ·{" "}
+      <When at={task.finishedAt ?? task.updatedAt} />
+    </span>
+  );
+}
+
 /** A repository task's row in Today's list; it opens the task. */
 export function TaskRow({
   task,
@@ -113,7 +145,6 @@ export function TaskRow({
   current: boolean;
   onFollow: (event: MouseEvent<HTMLAnchorElement>) => void;
 }) {
-  const excerpt = taskExcerpt(task);
   return (
     <li>
       <a
@@ -123,22 +154,8 @@ export function TaskRow({
         aria-current={current || undefined}
         onClick={onFollow}
       >
-        <span className="today-row-frame metadata">
-          <span className="decision-asker">{repository}</span>
-          {/* The other sections hold one stage each, which their heading names. */}
-          {(underWayStages.has(task.stage) || task.finishedAt !== null) && (
-            <span className="decision-chip" data-tone="idle">
-              {stageLabels[task.stage]}
-            </span>
-          )}
-          <span className="decision-asked">
-            <When at={task.finishedAt ?? task.updatedAt} />
-          </span>
-        </span>
-        <span className="today-row-title">{task.title}</span>
-        {excerpt && (
-          <span className="today-row-excerpt metadata muted">{excerpt}</span>
-        )}
+        <span className="today-row-title">{task.title}</span>{" "}
+        <TaskProgressLine task={task} repository={repository} />
       </a>
     </li>
   );

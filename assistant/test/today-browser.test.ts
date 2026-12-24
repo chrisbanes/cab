@@ -310,7 +310,7 @@ test("answering decisions another client already answered shows each accepted an
   assert.equal(await elsewhere.getByLabel("Answer").inputValue(), "The 7:40");
   // Focus moves as soon as the reread lands; settle the next one only once the refresh has too.
   await refreshed;
-  // Its Sent row says this tab's answer was not the one sent.
+  // Its Answered row says this tab's answer was not the one sent.
   await page
     .locator(`[data-section="sent"] #today-row-${train}`)
     .getByText("Already answered elsewhere: The 7:40. Yours was not sent.")
@@ -327,7 +327,7 @@ test("answering decisions another client already answered shows each accepted an
   assert.equal(await elsewhere.getByLabel("Answer").inputValue(), "Sunday");
 });
 
-test("an answer leaves Waiting for Sent, opens read-only with its thread link, and never counts as waiting", async (t, browser) => {
+test("an answer leaves Waiting for Answered, opens read-only with its thread link, and never counts as waiting", async (t, browser) => {
   const { f, page } = await signedInPage(t, browser);
   const [hotel, train, day] = await askedThree(f, page);
   assert.ok(hotel && train && day);
@@ -337,7 +337,11 @@ test("an answer leaves Waiting for Sent, opens read-only with its thread link, a
   await card.getByLabel("Answer").fill("The 9:15");
   await answerPastUndo(card);
   const row = page.locator(`[data-section="sent"] #today-row-${train}`);
-  await row.getByText(/^Recorded .+ · The 9:15$/).waitFor();
+  await row.locator(".today-row-answer svg").waitFor();
+  assert.match(
+    (await row.locator(".today-row-answer").textContent())!,
+    /^The 9:15 · .+$/,
+  );
   assert.equal(
     await page.locator(`[data-section="waiting"] #today-row-${train}`).count(),
     0,
@@ -364,7 +368,7 @@ test("an answer leaves Waiting for Sent, opens read-only with its thread link, a
       name,
     );
 
-  // With only Sent and Reading left, nothing needs the operator.
+  // With only Answered and Reading left, nothing needs the operator.
   for (const id of [hotel, day]) {
     const open = page.locator(`#decision-${id}`);
     await openCard(open);
@@ -377,7 +381,7 @@ test("an answer leaves Waiting for Sent, opens read-only with its thread link, a
   assert.equal(await row.count(), 1);
 });
 
-test("an open Sent answer shows no deadline chip, and its address clears when it leaves Sent", async (t, browser) => {
+test("an open answered question shows no deadline chip, and its address clears when it leaves Answered", async (t, browser) => {
   let now = Date.now();
   const f = await createFixture(t, { agent: { runtime: "claude" } }, () => now);
   const web = await f.startWeb();
@@ -402,7 +406,7 @@ test("an open Sent answer shows no deadline chip, and its address clears when it
   await pane.locator(`#decision-${id}`).waitFor();
   assert.equal(await pane.locator(".decision-chip").count(), 0);
 
-  // Past 24 hours it leaves Sent: the next read says so and clears the address.
+  // Past 24 hours it leaves Answered: the next read says so and clears the address.
   now += 24 * 3_600_000;
   await page
     .getByText("That question is no longer in Today.")
@@ -3040,7 +3044,7 @@ test("an address whose question is no longer open shows no other question under 
     { question: "Which hotel?" },
   ]);
   assert.ok(gone && left);
-  // Dismissed, it is not in Sent either; an answered one's address opens its Sent row.
+  // Dismissed, it is not in Answered either; an answered one's address opens its Answered row.
   const { decisions } = await f.service.assistant.today(f.service.access());
   await f.service.assistant.dismiss(
     gone,

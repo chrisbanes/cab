@@ -232,8 +232,8 @@ is the decision last answered in the same thread before that one was asked; it i
 that answer is withheld, on a decision with `follows` and on a Notice. The web app's Today shows it under
 the card's title as "Earlier: you chose …" with the day, linked to that decision in the thread.
 The web app lists Today in sections: At risk, by earliest deadline, then Stopped on you
-(`stopped`), Holding up work (`holdsUp`), Waiting on you, Not delivered, Notices, Snoozed, Sent
-and Reading. A decision shows once, in the first section it fits, and each section but At risk keeps
+(`stopped`), Holding up work (`holdsUp`), Waiting on you, Not delivered, Notices, Snoozed,
+Answered (`sent`) and Reading. A decision shows once, in the first section it fits, and each section but At risk keeps
 the service's order. Sections are presentation only: `decisions` keeps its own order, and each
 decision is still answered, dismissed or snoozed on its own.
 
@@ -531,7 +531,10 @@ and then kept but no longer listed.
 **What cab reads itself.** Whether a pull request has merged comes from `gh pr view` run as the
 service's user, against github.com, and whether a thread is running and when it was last active from
 `t3 thread show`. An agent's word changes neither: a `done` task whose pull request GitHub calls
-open shows it as not merged. `prFact.state` is `checking`, `open`, `closed`, `merged` or
+open shows it as not merged. In Today's list, a task under way shows an open pull request, or one
+still being checked, by its number alone; at other stages the row says "not merged" or "checking
+GitHub…", as every task's page does.
+`prFact.state` is `checking`, `open`, `closed`, `merged` or
 `unavailable`; `threadFact.state` is `checking`, `running`, `idle` or `unavailable`. `unavailable`
 means cab couldn't check. A fact is read again after 30 seconds, in the background; a browser gets
 what is known at once, and a bearer `GET /repository-tasks` waits up to 15 seconds for the reads.
@@ -553,8 +556,10 @@ task behaves as described under [Outside decisions](#outside-decisions).
 
 **Today.** `GET /today` has `repositories`, each with its tasks, once the operator added one, and
 leaves the field out before. The web app then shows open questions in one section, Needs you,
-ordered as before, and the tasks under Working, Stopped, Up next, Held and Finished today (by the
-browser's local date), with a filter by repository.
+ordered as before, and every task in one Tasks panel after Not delivered: under way, stopped, up next,
+held, then finished today (by the browser's local date), with a filter by repository. A question with a
+`repositoryTask` shows "About: ‹task title›", the title looked up by `id` in `repositories`, or "About a
+task in ‹repository›" when it is not there.
 
 ## Watches
 

@@ -3713,9 +3713,11 @@ it never changes whether or when an alert is sent. The rules are in
 
 The operator can add GitHub repositories, each with the T3 thread that leads it, its slots and whether
 it merges without asking. Outside agents then keep those repositories' tasks in cab. Today shows the
-open questions no snooze hides in one Needs you section, in the order above, and the tasks under Working, Stopped, Up
-next, Held and Finished today, with a filter by repository. Opening a task shows its progress, details
-and history. cab runs none of these tasks. It reads whether a pull request has merged from GitHub and
+open questions no snooze hides in one Needs you section, in the order above, and every task in one
+Tasks panel: those under way, stopped, up next, held, then finished today. Each task's row says its
+stage, repository, pull request and time. A filter keeps to one repository. A question about a task
+names it, while it waits and once it is answered. Opening a task shows its progress, details, the
+agent's note and history. cab runs none of these tasks. It reads whether a pull request has merged from GitHub and
 whether a thread is active from T3 Code, never from an agent, and says when it could not check. Today
 says when a lead with tasks under way has gone quiet for 60 minutes; this never sends an alert. With no
 repository added, Today is as described without them. The rules are in

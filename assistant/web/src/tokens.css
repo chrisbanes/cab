@@ -90,6 +90,7 @@
 .dark {
   --bg: light-dark(#ffffff, #1d212c);
   --surface: light-dark(#eceff5, #161923);
+  --sunken: light-dark(#e4e8f0, #0e1017);
   --raised: light-dark(#f3f5f9, #262b38);
   --overlay: light-dark(#ffffff, #2b3140);
   --line: light-dark(#d9dee8, #313747);

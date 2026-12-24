@@ -1182,6 +1182,99 @@ html,
   font-weight: var(--weight-regular);
 }
 
+/* An answered question's answer, easier to read than an excerpt; its time never gives way. */
+.today-row-answer {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  color: var(--fg-2);
+  font-size: var(--type-sm);
+  line-height: 20px;
+  white-space: nowrap;
+}
+
+.today-row-answer > .answered-words {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The space before its "·" starts a flex item, where only `pre` keeps it. */
+.today-row-answer > .answered-time {
+  flex: none;
+  white-space: pre;
+}
+
+:is(.today-row-answer, .decision-sent > p) > svg {
+  display: inline;
+  flex: none;
+  margin-inline-end: var(--space-8);
+  color: var(--ok);
+  vertical-align: -2px;
+}
+
+/* Tasks: one panel, darker than the list, so a task never reads as a question. */
+.today-section[data-section="tasks"] {
+  margin-block: var(--space-12) var(--space-4);
+  padding: var(--space-12) var(--space-4) var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--sunken);
+}
+
+[data-section="tasks"] > .today-section-heading {
+  margin: 0;
+}
+
+.today-rows > li:has(> .task-row) + li::before {
+  content: "";
+  display: block;
+  margin: 0 var(--space-8) 2px;
+  border-top: 1px solid var(--line);
+}
+
+.task-row > .today-row-title {
+  font-size: 14px;
+  font-weight: var(--weight-medium);
+}
+
+.task-line {
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+
+.task-line > time {
+  white-space: nowrap;
+}
+
+.task-stage {
+  margin-inline-end: var(--space-4);
+  color: var(--fg-2);
+  font-weight: var(--weight-semibold);
+}
+
+.task-line[data-under-way] > .task-stage {
+  color: var(--run);
+}
+
+/* A part for each stage under way; those reached are filled. */
+.task-bar {
+  display: inline-flex;
+  gap: var(--space-4);
+  margin-inline-end: var(--space-8);
+  vertical-align: middle;
+}
+
+.task-bar > span {
+  width: 12px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--idle-border);
+}
+
+.task-bar > [data-reached] {
+  background: var(--run);
+}
+
 .today-row-excerpt {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1303,7 +1396,7 @@ html,
   background: none;
 }
 
-/* A Sent answer's pane: where it stands, above its read-only card. */
+/* An answered question's pane: where it stands, above its read-only card. */
 .decision-sent {
   display: grid;
   max-width: 640px;

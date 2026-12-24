@@ -74,7 +74,7 @@ function contrast(one: Rgba, other: Rgba) {
   return (light! + 0.05) / (dark! + 0.05);
 }
 
-const grounds = ["bg", "surface", "raised", "overlay"];
+const grounds = ["bg", "surface", "sunken", "raised", "overlay"];
 
 for (const theme of themes)
   test(`in the ${theme} theme text reaches 4.5:1, and control outlines and agent glyphs 3:1, on every ground`, () => {
