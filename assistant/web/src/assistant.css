@@ -1699,7 +1699,8 @@ input:checked + .decision-check {
   }
 
   /* The pane takes focus from code; the controls inside keep their outline. */
-  .today-detail > .decision:focus-visible {
+  .today-detail > .decision:focus-visible,
+  .today-detail > .decision-sent > .decision:focus-visible {
     outline: none;
   }
 

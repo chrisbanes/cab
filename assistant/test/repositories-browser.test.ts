@@ -262,8 +262,8 @@ test("on a phone a task opens from the list, goes back to it, and nothing runs o
   await row.waitFor();
 });
 
-test("on a phone an opened task takes focus without an outline, and its controls keep theirs", async (t, browser) => {
-  const { page, working } = await twoRepositories(t, browser);
+test("an opened task or answered question takes focus without an outline on a phone only, and its controls keep theirs", async (t, browser) => {
+  const { captain, f, page, working } = await twoRepositories(t, browser);
   await page.setViewportSize({ width: 375, height: 740 });
   const focused = () =>
     page.evaluate(() => {
@@ -290,6 +290,26 @@ test("on a phone an opened task takes focus without an outline, and its controls
     inPane: true,
     outline: "solid",
   });
+
+  // An answered question's card sits one wrapper deeper in the pane.
+  await f.service.assistant.answer(
+    captain.id,
+    {
+      commandId: randomUUID(),
+      expectedRevision: captain.revision,
+      answers: { answer: { optionIds: [], text: "Ada" } },
+    },
+    f.service.access(),
+    () => {},
+  );
+  await page.setViewportSize({ width: 375, height: 740 });
+  await page.getByRole("link", { name: "Today", exact: true }).last().click();
+  await page
+    .locator(`[data-section="sent"] #today-row-${captain.id}`)
+    .press("Enter");
+  const answered = page.locator(".decision-sent > .decision:focus");
+  await answered.waitFor({ timeout: 10_000 });
+  assert.equal((await focused()).outline, "none");
 });
 
 test("Settings adds, changes, removes and restores a repository, and Today without one looks as before", async (t, browser) => {
