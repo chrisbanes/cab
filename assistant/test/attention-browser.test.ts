@@ -548,6 +548,73 @@ test("Escape closes the alerts bubble before it undoes, and Close returns focus 
   );
 });
 
+test("Escape on a radio button or checkbox closes the alerts bubble and leaves a pending answer alone", async (t, browser) => {
+  const a = await alertsPage(t, browser);
+  const { credential } = a.f.service.credentials.issue({
+    name: "Build bot",
+    scope: "read-write",
+  });
+  const options = [
+    { id: "yes", label: "Yes", description: "Goes ahead." },
+    { id: "no", label: "No", description: "Stops here." },
+  ];
+  const ask = async (kinds: ("single-choice" | "multiple-choice")[]) => {
+    const { response } = await a.f.service.assistant.askFromOutside(
+      credential.id,
+      {
+        commandId: randomUUID(),
+        form: {
+          version: 1,
+          questions: kinds.map((kind) => ({
+            id: kind,
+            kind,
+            label: `Pick ${kind}`,
+            required: true,
+            customAllowed: false,
+            options,
+          })),
+        },
+      },
+      a.f.service.access(),
+      () => {},
+    );
+    return response.decision.id;
+  };
+  const answered = await ask(["single-choice"]);
+  // Two questions, so the choices are radio buttons and checkboxes, not one-tap buttons.
+  const open = await ask(["single-choice", "multiple-choice"]);
+  await a.page.evaluate(() => localStorage.setItem("stub-push-reject", "1"));
+  await a.page.goto(`${a.web.origin}/today/${answered}`);
+  const unchecked = a.page.getByRole("alert").getByText(/^Couldn't check/);
+  const undo = a.page.locator(".undo-bar[data-shown]");
+  await a.page
+    .locator(`#decision-${answered}`)
+    .getByRole("button", { name: "Yes" })
+    .click();
+  await undo.waitFor();
+  await a.page.locator(`#today-row-${open}`).click();
+  for (const role of ["radio", "checkbox"] as const) {
+    await bell(a.page, false).click();
+    await unchecked.waitFor();
+    await a.page
+      .locator(`#decision-${open}`)
+      .getByRole(role, { name: "Yes" })
+      .focus();
+    await a.page.keyboard.press("Escape");
+    await unchecked.waitFor({ state: "detached" });
+    assert.equal(await undo.count(), 1);
+  }
+  await until(
+    () =>
+      (
+        a.f.db
+          .prepare("SELECT status FROM questions WHERE id = ?")
+          .get(answered) as { status: string }
+      ).status === "answered",
+    10_000,
+  );
+});
+
 test("Escape undoes as usual when the alerts bubble isn't drawn", async (t, browser) => {
   const a = await alertsPage(t, browser);
   await bell(a.page, false).click();
