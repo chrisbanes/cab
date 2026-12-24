@@ -639,7 +639,7 @@ test("upgrading an older database keeps every row and adds no repositories", asy
 });
 
 test("the operator's browser lists open lead threads safely; an agent may not, and a T3 that can't be read says unavailable", async (t) => {
-  const { agent, f, operator, tools } = await started(t);
+  const { advance, agent, f, operator, tools } = await started(t);
   // One starts with "-", so it must reach `t3` as a value, not a flag; one is named twice, and
   // "gone" has no list to read.
   f.threadProjects = async () => ["proj-a", "-proj-b", "proj-a", "gone"];
@@ -678,6 +678,8 @@ test("the operator's browser lists open lead threads safely; an agent may not, a
   ]);
   await f.secret("vault-7731");
   const read = async () => {
+    // Past the time a list read is shared, so each one reads T3 again.
+    advance(minute);
     const response = await operator.get(`${api}/repositories/t3-threads`);
     assert.equal(response.status, 200);
     return assistantT3ThreadListResponseSchema.parse(await response.json());
@@ -718,9 +720,43 @@ test("the operator's browser lists open lead threads safely; an agent may not, a
   assert.deepEqual(await read(), { ...unavailable, available: true });
   f.threadProjects = async () => [];
   assert.deepEqual(await read(), { ...unavailable, available: true });
+  f.threadProjects = async () => {
+    throw new Error("no lead projects");
+  };
+  assert.deepEqual(await read(), unavailable);
+  f.threadProjects = async () => [];
   await f.secret("x".repeat(64 * 1024 + 1));
   assert.deepEqual(await read(), unavailable);
   await f.secret("vault-7731");
   await tools.loseEnvironment();
   assert.deepEqual(await read(), unavailable);
+});
+
+test("a lead thread's title is redacted before it is cleaned, so a secret holding spaces, a line break or a bidi character never shows", async (t) => {
+  const { f, operator, tools } = await started(t);
+  f.threadProjects = async () => ["proj"];
+  const thread = (threadId: string, title: string, minutes: number) => ({
+    threadId,
+    title,
+    projectId: "proj",
+    updatedAt: new Date(Date.UTC(2026, 11, 1, 10, minutes)).toISOString(),
+    settled: false,
+    parentThreadId: null,
+  });
+  await tools.threadList("proj", [
+    thread("spaced", "Deploy pass  phrase now", 4),
+    thread("tabbed", "Deploy a\tb now", 3),
+    thread("lines", "Deploy line1\nline2 now", 2),
+    // Whole only once the bidi character is stripped.
+    thread("split", "Deploy hush\u200Fkey now", 1),
+  ]);
+  await f.secret("pass  phrase", "a\tb", "line1\nline2", "hushkey");
+  const response = await operator.get(`${api}/repositories/t3-threads`);
+  const { threads } = assistantT3ThreadListResponseSchema.parse(
+    await response.json(),
+  );
+  assert.deepEqual(
+    threads.map((t) => t.title),
+    Array(4).fill("Deploy [redacted] now"),
+  );
 });

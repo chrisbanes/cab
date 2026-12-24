@@ -13,6 +13,16 @@ const shownMs = 2 * 60_000;
 const listedThreads = 200;
 /** A project's whole thread list, settled threads included, is far longer and slower than a fact. */
 const listLimits = { timeoutMs: 30_000, maxBytes: 16 * 1024 * 1024 };
+/** How many lists run at once: apart from the facts' slots, which a slow list must not hold. */
+const concurrentLists = 2;
+
+/** At most `max` commands at once; the rest wait their turn. */
+interface Gate {
+  max: number;
+  running: number;
+  waiting: (() => void)[];
+}
+type ListedThread = { threadId: string; title: string };
 
 const pullRequestOutput = z.object({
   state: z.enum(["OPEN", "CLOSED", "MERGED"]),
@@ -67,8 +77,21 @@ export class RepositoryFacts {
   private readonly pullRequests = new Map<string, Entry<PullRequestFact>>();
   private readonly threads = new Map<string, Entry<ThreadFact>>();
   private readonly pending = new Set<Promise<void>>();
-  private readonly waiting: (() => void)[] = [];
-  private running = 0;
+  private readonly factsGate: Gate = {
+    max: concurrent,
+    running: 0,
+    waiting: [],
+  };
+  private readonly listGate: Gate = {
+    max: concurrentLists,
+    running: 0,
+    waiting: [],
+  };
+  /** The last list read, shared by every request while it is fresh. */
+  private listing: {
+    at: number;
+    threads: Promise<ListedThread[] | undefined>;
+  } | null = null;
   private readonly stopping = new AbortController();
 
   constructor(private readonly options: FactsOptions) {}
@@ -140,9 +163,14 @@ export class RepositoryFacts {
    * `listedThreads`; their titles are T3's, unchecked. A project whose list can't be read is left
    * out; undefined when the projects can't be named or none of their lists can be read.
    */
-  async openThreads(): Promise<
-    { threadId: string; title: string }[] | undefined
-  > {
+  openThreads(): Promise<ListedThread[] | undefined> {
+    const now = this.options.now();
+    if (!this.listing || now - this.listing.at >= freshMs)
+      this.listing = { at: now, threads: this.readThreads() };
+    return this.listing.threads;
+  }
+
+  private async readThreads(): Promise<ListedThread[] | undefined> {
     let projects: string[];
     try {
       projects = [...new Set(await this.options.threadProjects())];
@@ -152,7 +180,7 @@ export class RepositoryFacts {
     const { executable, baseDir } = this.options.t3();
     const lists = await Promise.allSettled(
       projects.map((project) =>
-        this.limited(() =>
+        this.limited(this.listGate, () =>
           this.run(
             executable ?? "t3",
             [
@@ -172,14 +200,14 @@ export class RepositoryFacts {
       list.status === "fulfilled" ? [list.value] : [],
     );
     if (projects.length && !read.length) return undefined;
-    const seen = new Set<string>();
-    return read
+    // Newest first, so a thread two lists hold keeps its newest copy.
+    const newest = new Map<string, ListedThread>();
+    for (const thread of read
       .flat()
       .filter((thread) => !thread.settled && !thread.parentThreadId)
-      .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
-      .filter(({ threadId }) => !seen.has(threadId) && !!seen.add(threadId))
-      .slice(0, listedThreads)
-      .map(({ threadId, title }) => ({ threadId, title }));
+      .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)))
+      if (!newest.has(thread.threadId)) newest.set(thread.threadId, thread);
+    return [...newest.values()].slice(0, listedThreads);
   }
 
   /** This machine's T3 environment, which its threads' links name. */
@@ -221,7 +249,7 @@ export class RepositoryFacts {
     if (age >= freshMs && !entry.reading && !this.stopping.signal.aborted) {
       const refreshed = entry;
       refreshed.reading = true;
-      const work = this.limited(read)
+      const work = this.limited(this.factsGate, read)
         .catch(() => unavailable)
         .then((fact) => {
           refreshed.fact = fact;
@@ -234,18 +262,18 @@ export class RepositoryFacts {
     return age < shownMs ? entry.fact : checking;
   }
 
-  /** Runs `work` with at most `concurrent` at once: a long list must not start a command for each task. */
-  private async limited<T>(work: () => Promise<T>): Promise<T> {
-    if (this.running >= concurrent)
-      await new Promise<void>((resolve) => this.waiting.push(resolve));
-    else this.running++;
+  /** Runs `work` with at most `gate.max` at once: a long list must not start a command for each task. */
+  private async limited<T>(gate: Gate, work: () => Promise<T>): Promise<T> {
+    if (gate.running >= gate.max)
+      await new Promise<void>((resolve) => gate.waiting.push(resolve));
+    else gate.running++;
     try {
       return await work();
     } finally {
       // The next one takes this one's place.
-      const next = this.waiting.shift();
+      const next = gate.waiting.shift();
       if (next) next();
-      else this.running--;
+      else gate.running--;
     }
   }
 

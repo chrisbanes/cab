@@ -24,6 +24,7 @@ import {
   assistantRepositoryUpdateSchema,
   assistantT3ThreadListResponseSchema,
   type RepositoryTaskStage,
+  t3IdSchema,
   repositoryTaskChangesSchema,
   repositoryTaskFilesSchema,
   repositoryTaskWaitsForSchema,
@@ -341,7 +342,10 @@ export class Repositories {
   async overview(access: AssistantAccess): Promise<AssistantRepositoryTasks[]> {
     const environmentId = await this.environmentId();
     const excluded = await access.exclusions("");
-    return this.added().map((row) => this.shown(row, excluded, environmentId));
+    const webUrl = this.options.t3WebUrl();
+    return this.added().map((row) =>
+      this.shown(row, excluded, environmentId, webUrl),
+    );
   }
 
   /**
@@ -366,13 +370,18 @@ export class Repositories {
     const environmentId = await this.environmentId();
     if (wait) {
       // Reading it starts the refreshes; the second read below has their results.
-      this.shown(find(), [], environmentId);
+      this.shown(find(), [], environmentId, undefined);
       await this.options.facts.settled(factsWaitMs);
     }
     const excluded = await access.exclusions("");
     const row = find();
     const questions = await this.options.questions(row.id, access);
-    const repository = this.shown(find(), excluded, environmentId);
+    const repository = this.shown(
+      find(),
+      excluded,
+      environmentId,
+      this.options.t3WebUrl(),
+    );
     const listed = new Set(repository.tasks.map((task) => task.id));
     return validated(assistantRepositoryTasksResponseSchema, {
       apiVersion: assistantApiVersion,
@@ -408,8 +417,8 @@ export class Repositories {
       apiVersion: assistantApiVersion,
       available: true,
       threads: threads.flatMap(({ threadId, title }) =>
-        assistantRepositoryUpdateSchema.shape.leadThread.safeParse(threadId)
-          .success && this.links(threadId, excluded, environmentId, webUrl)
+        t3IdSchema.safeParse(threadId).success &&
+        this.links(threadId, excluded, environmentId, webUrl)
           ? [{ threadId, title: listedTitle(title, threadId, excluded) }]
           : [],
       ),
@@ -472,6 +481,7 @@ export class Repositories {
         this.repository(row).name,
         excluded,
         environmentId,
+        this.options.t3WebUrl(),
       ),
     });
   }
@@ -532,6 +542,7 @@ export class Repositories {
     row: RepositoryRow,
     excluded: readonly string[] | undefined,
     environmentId: string | undefined,
+    webUrl: string | undefined,
   ): AssistantRepositoryTasks {
     const { db, now, facts } = this.options;
     const tasks = db
@@ -558,10 +569,10 @@ export class Repositories {
             )
           : "idle",
         lastActiveAt: lead?.lastActiveAt ?? null,
-        links: this.links(row.leadThread, excluded, environmentId),
+        links: this.links(row.leadThread, excluded, environmentId, webUrl),
       },
       tasks: tasks.map((task) =>
-        this.shownTask(task, row.name, excluded, environmentId),
+        this.shownTask(task, row.name, excluded, environmentId, webUrl),
       ),
     };
   }
@@ -571,6 +582,7 @@ export class Repositories {
     repository: string,
     excluded: readonly string[] | undefined,
     environmentId: string | undefined,
+    webUrl: string | undefined,
   ): AssistantRepositoryTask {
     const { db, facts } = this.options;
     const shown = (text: string) => safe(text, excluded);
@@ -606,7 +618,7 @@ export class Repositories {
       threadLinks:
         task.thread === null
           ? null
-          : this.links(task.thread, excluded, environmentId),
+          : this.links(task.thread, excluded, environmentId, webUrl),
       threadFact:
         task.thread === null || finished(task.stage)
           ? null
@@ -651,7 +663,7 @@ export class Repositories {
     threadId: string,
     excluded: readonly string[] | undefined,
     environmentId: string | undefined,
-    webUrl = this.options.t3WebUrl(),
+    webUrl: string | undefined,
   ) {
     if (environmentId === undefined) return null;
     const { links } = shownSource(
@@ -673,16 +685,18 @@ function safe(text: string, excluded: readonly string[] | undefined): string {
 }
 
 /**
- * A T3 thread's title as Settings may show it: on one line, without control or bidi-control
- * characters, redacted, and cut as a thread's title is. The cut comes after redaction, so it can't
- * leave part of a secret that redaction would no longer recognize.
+ * A T3 thread's title as Settings may show it: redacted, on one line without control or bidi-control
+ * characters, and cut as a thread's title is. The cut comes after redaction, so it can't leave part
+ * of a secret that redaction would no longer recognize.
  */
 function listedTitle(
   title: string,
   threadId: string,
   excluded: readonly string[],
 ): string {
-  const plain = title
+  // Redacted as T3 gave it, then again once cleaned, as a secret split by a stripped character is whole
+  // again only then.
+  const plain = safe(title, excluded)
     .replace(/\p{Bidi_Control}/gu, "")
     .replace(/[\p{Cc}\s]+/gu, " ")
     .trim();

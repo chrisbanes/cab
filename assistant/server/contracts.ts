@@ -152,6 +152,8 @@ const t3Id = z
   .string()
   .regex(/^[A-Za-z0-9._:%-]{1,256}$/)
   .refine((id) => !/^(?:\.|%2e){1,2}$/i.test(id), "must name a thread");
+/** A T3 thread or environment id, as a repository's lead and an outside ask's source take it. */
+export const t3IdSchema = t3Id;
 /** Where an outside ask came from: the app and what cab needs to open it (and later reply). */
 const sourceSchema = (url: typeof secureUrl | typeof acceptedUrl) =>
   z.discriminatedUnion("app", [
@@ -514,7 +516,8 @@ export const assistantRepositoryListResponseSchema = z
   .strict();
 /**
  * This machine's open T3 threads a repository's lead may be, newest first, for Settings. `available`
- * is false, with no threads, while `t3` or T3's environment id can't be read.
+ * is false, with no threads, when T3's environment id or the secrets to redact can't be read, the
+ * lead projects can't be named, or no lead project's list can be read.
  */
 export const assistantT3ThreadListResponseSchema = z
   .object({

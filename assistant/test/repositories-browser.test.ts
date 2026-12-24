@@ -452,8 +452,9 @@ test("Settings offers open T3 threads as a repository's lead, and a pasted link 
   await pasted.fill("garden-lead");
   assert.equal(await pasted.inputValue(), "garden-lead");
 
-  // The list can't be read: only the field, as before the list.
-  await tools.lose("list-garden");
+  // The list can't be read, here as T3's environment id is gone (a list read is shared for a while):
+  // only the field, as before the list.
+  await tools.loseEnvironment();
   await page.reload();
   await add.getByLabel("GitHub repository").fill("octo/gamma");
   await add
