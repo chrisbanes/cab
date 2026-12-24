@@ -24,8 +24,9 @@ Call `cab_list_tasks` with the repository (`owner/repo`). It is everything you n
 - `tasks`: each with its stage, note, issue, `pr`, `waitsFor`, `files`, `thread` and history.
 - `questions`: what was asked about them, and the answers.
 
-If the repository is not in cab, ask the operator to add it in Settings. You cannot add it, or
-change its lead, slots or merge setting.
+If the repository is not in cab, ask the operator to add it, in Settings or with
+`cab-assistant repository add` on the cab machine. Adding it, and changing its lead, slots or merge
+setting, is the operator's to do, not yours.
 
 Then go on from the record: act on new answers, check each task under way, and fill free slots.
 
@@ -92,6 +93,13 @@ Merge, check on GitHub that it merged, then set the task to `done`. Tidy up its 
 
 Ask with `cab_ask`, always with `task`, then end your turn. Ask when the choice is the operator's:
 scope, cost, risk, or something hard to undo. Decide the rest and put it in the task's note.
+
+Give your T3 thread as `source`, `{app: "t3", environmentId, threadId}`: it lets cab send the answer
+back and resume you. If the ask is refused with `source-not-allowed`, ask again without `source`, and
+the answer will not wake you. Before you end your turn, tell the operator this in the question's
+`context` and in your thread: how to continue ("after answering, send any message in the lead's
+thread") and how to fix it (in cab's Settings › Connected agents, let this credential name T3). When
+you next wake, read the answer with `cab_wait` by its question id before you act on it.
 
 ## When cab can't be reached
 
