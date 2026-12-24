@@ -6,7 +6,7 @@ import {
   type AssistantRepositoryTasks,
   underWayStages,
 } from "../../server/contracts.js";
-import { When } from "./components.js";
+import { InlineText, When } from "./components.js";
 import { cardTitle, sourceLink } from "./decision-presentation.js";
 import { onIos } from "./platform.js";
 import {
@@ -154,7 +154,9 @@ export function TaskRow({
         aria-current={current || undefined}
         onClick={onFollow}
       >
-        <span className="today-row-title">{task.title}</span>{" "}
+        <span className="today-row-title">
+          <InlineText text={task.title} />
+        </span>{" "}
         <TaskProgressLine task={task} repository={repository} />
       </a>
     </li>
@@ -180,7 +182,14 @@ export function TaskDetail({
   const thread = threadNote(task, Date.now());
   const details: [string, ReactNode][] = [
     ["Stage", stageLabels[task.stage]],
-    ...(task.note ? [["Note", task.note] as [string, ReactNode]] : []),
+    ...(task.note
+      ? [
+          ["Note", <InlineText key="note" text={task.note} />] as [
+            string,
+            ReactNode,
+          ],
+        ]
+      : []),
     ...(task.issue !== null
       ? [
           [
@@ -231,7 +240,8 @@ export function TaskDetail({
             <ul key="waits" className="task-values">
               {task.waitsFor.map(({ id, title, stage }) => (
                 <li key={id}>
-                  {title} <span className="muted">({stageLabels[stage]})</span>
+                  <InlineText text={title} />{" "}
+                  <span className="muted">({stageLabels[stage]})</span>
                 </li>
               ))}
             </ul>,
@@ -266,7 +276,7 @@ export function TaskDetail({
         {repository} · Updated <When at={task.updatedAt} />
       </p>
       <h2 id={headingId} className="decision-question decision-title">
-        {task.title}
+        <InlineText text={task.title} />
       </h2>
       {questions.length > 0 && (
         <ul className="task-values" aria-label="Open questions">
@@ -274,7 +284,7 @@ export function TaskDetail({
             <li key={question.id} className="body">
               Needs you:{" "}
               <a className="task-link" href={`/today/${question.id}`}>
-                {cardTitle(question)}
+                <InlineText text={cardTitle(question)} />
               </a>
             </li>
           ))}
@@ -307,7 +317,9 @@ export function TaskDetail({
         {task.history.toReversed().map((event, index) => (
           // biome-ignore lint/suspicious/noArrayIndexKey: entries are only ever added at the end.
           <li key={task.history.length - index}>
-            <span className="body">{changesNote(event.changes)}</span>
+            <span className="body">
+              <InlineText text={changesNote(event.changes)} />
+            </span>
             <span className="metadata muted">
               {event.by} · <When at={event.at} />
             </span>

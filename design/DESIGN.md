@@ -195,6 +195,10 @@ amber is kept for a thread with a decision at risk, which the list does not yet 
 Thread titles are not underlined at rest, and underline on hover; keyboard focus keeps
 its outline.
 
+Inline Markdown in agent-written text keeps the size, colour and wrapping of the text around it:
+bold is 600, emphasis italic, and a code span Geist Mono at 0.92em on `--sunken` with a 4px radius
+and 0.25em side padding, without a border.
+
 Spacing follows a 4px rhythm (4, 8, 12, 16, 20, 24, 32). Status icons supplement
 visible state words; treat them as decorative when adjacent text conveys the
 meaning.

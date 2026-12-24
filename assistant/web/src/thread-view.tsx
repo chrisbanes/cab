@@ -12,7 +12,13 @@ import type {
 } from "../../server/contracts.js";
 import type { Session } from "../../server/contracts.js";
 import type { AssistantClient } from "./assistant-api.js";
-import { Button, ResourceStatus, StatusBadge, When } from "./components.js";
+import {
+  Button,
+  InlineText,
+  ResourceStatus,
+  StatusBadge,
+  When,
+} from "./components.js";
 import { cardTitle } from "./decision-presentation.js";
 import { useResource } from "./resource.js";
 import { ThreadComposer } from "./thread-composer.js";
@@ -461,6 +467,12 @@ export function ThreadView({
   const taskLink = (taskId: string) => (
     <a href={`/threads/${thread.id}?task=${taskId}`}>{taskName(taskId)}</a>
   );
+  // An operator's own words stay as typed. An agent wrote its replies and a created task's
+  // first message, though that is stored as a request.
+  const agentWrote = (message: (typeof thread.messages)[number]) =>
+    message.author !== "operator" ||
+    (starters.get(message.taskId)?.id === message.id &&
+      !!tasks.get(message.taskId)?.origin);
   const archive = (action: "archive" | "restore") =>
     attention.run(
       (commandId) =>
@@ -593,7 +605,13 @@ export function ThreadView({
                   Withheld: cab can't show this message safely.
                 </p>
               ) : (
-                <p className="body thread-message-text">{message.text}</p>
+                <p className="body thread-message-text">
+                  {agentWrote(message) ? (
+                    <InlineText text={message.text} />
+                  ) : (
+                    message.text
+                  )}
+                </p>
               )}
               {message.nextSteps && (
                 <NextSteps
@@ -623,7 +641,8 @@ export function ThreadView({
           {thread.tasks.map((task) => {
             const status = shownStatus(task, now);
             const notice = stopNotices.get(task.id);
-            const text = starters.get(task.id)?.text;
+            const starter = starters.get(task.id);
+            const text = starter?.text;
             const stop = stops(task.id);
             // An outside task has no starter message: its question names it, and its decision's frame who asked.
             const outside = thread.decisions.find(
@@ -641,11 +660,15 @@ export function ThreadView({
                   {taskName(task.id)}
                 </h3>
                 <p className="body task-request">
-                  {outside
-                    ? firstLine(cardTitle(outside))
-                    : text == null
-                      ? "Withheld: cab can't show this message safely."
-                      : firstLine(text)}
+                  {outside ? (
+                    <InlineText text={firstLine(cardTitle(outside))} />
+                  ) : text == null ? (
+                    "Withheld: cab can't show this message safely."
+                  ) : starter && agentWrote(starter) ? (
+                    <InlineText text={firstLine(text)} />
+                  ) : (
+                    firstLine(text)
+                  )}
                 </p>
                 <p className="metadata task-meta">
                   <StatusBadge tone={status.tone}>{status.label}</StatusBadge>

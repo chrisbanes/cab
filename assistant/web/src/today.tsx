@@ -44,7 +44,8 @@ import { ClientError } from "./api.js";
 import { AgentAvatar } from "./agent-glyphs.js";
 import type { AssistantClient } from "./assistant-api.js";
 import { randomUUID } from "./browser-crypto.js";
-import { Button, ResourceStatus, When } from "./components.js";
+import { Button, InlineText, ResourceStatus, When } from "./components.js";
+import { plainText } from "./inline-markdown.js";
 import { shortDate } from "./date-presentation.js";
 import {
   aboutTask,
@@ -164,6 +165,23 @@ function keptDraft(
     return null;
   }
 }
+
+/** The form with plain option labels, for the Undo bar, which shows the operator's words as typed. */
+const plainLabels = (form: QuestionForm): QuestionForm => ({
+  ...form,
+  questions: form.questions.map((q) =>
+    q.kind === "free-text"
+      ? q
+      : {
+          ...q,
+          options: q.options.map((o) => ({ ...o, label: plainText(o.label) })),
+        },
+  ),
+});
+
+/** What the operator typed in an answer, which shows as typed wherever it is repeated. */
+const typedWords = (answers: QuestionAnswers | null | undefined) =>
+  Object.values(answers ?? {}).map(({ text }) => text);
 
 type Settled = "answered" | "dismissed";
 
@@ -574,7 +592,9 @@ function Blocks({
         {stopped && (
           <div>
             <dt>Stopped</dt>
-            <dd>{stopped}</dd>
+            <dd>
+              <InlineText text={stopped} />
+            </dd>
           </div>
         )}
         {holdsUp && (
@@ -582,7 +602,9 @@ function Blocks({
             <dt>Holds up</dt>
             {holdsUp.map((item, index) => (
               // biome-ignore lint/suspicious/noArrayIndexKey: a fixed list of text the agent may repeat.
-              <dd key={index}>{item}</dd>
+              <dd key={index}>
+                <InlineText text={item} />
+              </dd>
             ))}
           </div>
         )}
@@ -600,9 +622,11 @@ function FactsTable({ facts }: { facts: Fact[] }) {
           {facts.map((item, index) => (
             // biome-ignore lint/suspicious/noArrayIndexKey: a fixed list of text the agent may repeat.
             <tr key={index} data-status={item.status}>
-              <th scope="row">{item.label}</th>
+              <th scope="row">
+                <InlineText text={item.label} />
+              </th>
               <td>
-                {item.value}
+                <InlineText text={item.value} />
                 <FactStatus item={item} />
               </td>
             </tr>
@@ -623,8 +647,12 @@ function OtherEvidence({ rest }: { rest: Evidence }) {
             return (
               // biome-ignore lint/suspicious/noArrayIndexKey: a fixed list of text the agent may repeat.
               <li key={index} data-status={item.status}>
-                <span className="decision-check-label">{item.label}</span>{" "}
-                <span>{item.value}</span>
+                <span className="decision-check-label">
+                  <InlineText text={item.label} />
+                </span>{" "}
+                <span>
+                  <InlineText text={item.value} />
+                </span>
                 <FactStatus item={item} />
               </li>
             );
@@ -634,12 +662,18 @@ function OtherEvidence({ rest }: { rest: Evidence }) {
             <li key={index}>
               {href ? (
                 <a href={href} target="_blank" rel="noopener noreferrer">
-                  {item.label}
+                  <InlineText text={item.label} />
                 </a>
               ) : (
-                <span className="decision-check-label">{item.label}</span>
+                <span className="decision-check-label">
+                  <InlineText text={item.label} />
+                </span>
               )}
-              {item.quote && <blockquote>{item.quote}</blockquote>}
+              {item.quote && (
+                <blockquote>
+                  <InlineText text={item.quote} />
+                </blockquote>
+              )}
             </li>
           );
         })}
@@ -896,7 +930,7 @@ export function DecisionCard({
     if (
       !answerWith(
         { ...answers, [tap.id]: { optionIds: [optionId], text: "" } },
-        option.label,
+        plainText(option.label),
       )
     )
       setChosen(null);
@@ -933,7 +967,7 @@ export function DecisionCard({
   };
   const answerSelected = () => {
     if (!form || settling) return;
-    const { lines, missing } = answerSummary(form, answers);
+    const { lines, missing } = answerSummary(plainLabels(form), answers);
     if (missing.length > 0) {
       setNotice({
         text: refusalCopy["invalid-input"]!,
@@ -945,7 +979,7 @@ export function DecisionCard({
   };
   const title = cardTitle(decision);
   const dismiss = () =>
-    begin({ kind: "dismiss", label: dismissingLabel(title) });
+    begin({ kind: "dismiss", label: dismissingLabel(plainText(title)) });
   const snoozeFor = (until: number) =>
     begin({
       kind: "snooze",
@@ -1173,7 +1207,7 @@ export function DecisionCard({
           className="decision-row-link metadata"
           href={`/today/${decision.repositoryTask.id}`}
         >
-          {about}
+          {about && <InlineText text={about} />}
           <ChevronRight aria-hidden="true" size={16} />
         </a>
       )}
@@ -1182,7 +1216,10 @@ export function DecisionCard({
           className="decision-row-link metadata"
           href={`/threads/${decision.follows.threadId}?decision=${decision.follows.decisionId}`}
         >
-          {lineageNote(decision, shownDay)}
+          <InlineText
+            text={lineageNote(decision, shownDay) ?? ""}
+            typed={typedWords(decision.follows.answers)}
+          />
           <ChevronRight aria-hidden="true" size={16} />
         </a>
       )}
@@ -1293,7 +1330,11 @@ export function DecisionCard({
       })}
       {recorded.length > 0 && (
         <p className="body decision-recorded">
-          Recorded answer: {recorded.join("; ")}
+          Recorded answer:{" "}
+          <InlineText
+            text={recorded.join("; ")}
+            typed={typedWords(decision.answers)}
+          />
         </p>
       )}
     </form>
@@ -1325,7 +1366,7 @@ export function DecisionCard({
             }
             label={
               barQuestion.kind === "free-text"
-                ? barQuestion.label
+                ? plainText(barQuestion.label)
                 : "Your own words"
             }
             placeholder={
@@ -1362,7 +1403,7 @@ export function DecisionCard({
       {toolbar}
       {headerTools}
       <Heading id={headingId} className="decision-question decision-title">
-        {title}
+        <InlineText text={title} />
       </Heading>
       {decision.earlier && (
         <a
@@ -1370,7 +1411,10 @@ export function DecisionCard({
           href={`/threads/${decision.threadId}?decision=${decision.earlier.decisionId}`}
         >
           <span>
-            {earlierNote(decision.earlier)}{" "}
+            <InlineText
+              text={earlierNote(decision.earlier)}
+              typed={typedWords(decision.earlier.answers)}
+            />{" "}
             <span className="decision-earlier-day">
               {shownDay(decision.earlier.disposedAt)}
             </span>
@@ -1389,7 +1433,7 @@ export function DecisionCard({
           id={`${questionDomId(decision.id, 0)}-evidence`}
           className="decision-context"
         >
-          {context}
+          <InlineText text={context} />
         </p>
       )}
       <FactsTable facts={facts} />
@@ -1437,7 +1481,10 @@ export function DecisionCard({
         // Settled, it is one line until opened; a link to it opens it.
         <details className="decision-settled" open={highlighted || undefined}>
           <summary className="metadata">
-            {settledNote(decision)}{" "}
+            <InlineText
+              text={settledNote(decision)}
+              typed={typedWords(decision.answers)}
+            />{" "}
             {decision.disposedAt !== null && <When at={decision.disposedAt} />}
           </summary>
           {questionView}
@@ -1616,7 +1663,7 @@ function Question({
 }) {
   const description = showDescription && q.description && (
     <p id={`${id}-evidence`} className="body decision-evidence">
-      {q.description}
+      <InlineText text={q.description} />
     </p>
   );
   const describedBy =
@@ -1625,7 +1672,7 @@ function Question({
     return (
       <div className="decision-field">
         <label className="field body" htmlFor={id}>
-          {q.label}
+          <InlineText text={q.label} />
           <Textarea
             id={id}
             autoGrow
@@ -1652,7 +1699,7 @@ function Question({
         </span>
       )}
       <span id={`${optionId}-label`} className="body decision-option-label">
-        {option.label}
+        <InlineText text={option.label} />
         {q.recommended?.includes(option.id) && (
           <span className="decision-recommended"> Recommended</span>
         )}
@@ -1662,7 +1709,7 @@ function Question({
           id={`${optionId}-consequence`}
           className="metadata muted decision-consequence"
         >
-          {option.description}
+          <InlineText text={option.description} />
         </span>
       )}
     </>
@@ -1670,7 +1717,7 @@ function Question({
   return (
     <fieldset className="decision-field" aria-describedby={describedBy}>
       <legend className="body" data-hidden={labelHidden || undefined}>
-        {q.label}
+        <InlineText text={q.label} />
       </legend>
       {description}
       {q.options.map((option, index) => {
@@ -1808,10 +1855,12 @@ function SnoozedDecision({
         )}
       />
       <h2 id={headingId} className="decision-question decision-title">
-        {cardTitle(decision)}
+        <InlineText text={cardTitle(decision)} />
       </h2>
       {contextLine(decision) && (
-        <p className="decision-context">{contextLine(decision)}</p>
+        <p className="decision-context">
+          <InlineText text={contextLine(decision)!} />
+        </p>
       )}
       <p className="metadata">
         <a href={`/threads/${decision.threadId}?decision=${decision.id}`}>
@@ -1894,9 +1943,14 @@ function UndeliveredReply({
         chip={decisionChip(decision, Date.now(), null)}
       />
       <h2 id={headingId} className="decision-question decision-title">
-        {cardTitle(decision)}
+        <InlineText text={cardTitle(decision)} />
       </h2>
-      <p className="body decision-recorded">{recordedAnswer(decision)}</p>
+      <p className="body decision-recorded">
+        <InlineText
+          text={recordedAnswer(decision)}
+          typed={typedWords(decision.answers)}
+        />
+      </p>
       <p className="decision-context decision-failure">{replyNote(decision)}</p>
       <p className="metadata decision-links">
         {source?.href && (
@@ -2016,13 +2070,15 @@ function TodayRow({
           <span className="decision-asked">{frame.asked}</span>
         </span>
         <span className="today-row-title">
-          {item.kind === "reading"
-            ? item.reading.title
-            : cardTitle(item.decision)}
+          {item.kind === "reading" ? (
+            item.reading.title
+          ) : (
+            <InlineText text={cardTitle(item.decision)} />
+          )}
         </span>
         {item.kind === "reading" && (
           <span className="today-row-excerpt metadata muted">
-            {item.reading.text}
+            <InlineText text={item.reading.text} />
           </span>
         )}
         {item.kind === "sent" && (
@@ -2031,7 +2087,9 @@ function TodayRow({
           </span>
         )}
         {about && (
-          <span className="today-row-excerpt metadata muted">{about}</span>
+          <span className="today-row-excerpt metadata muted">
+            <InlineText text={about} />
+          </span>
         )}
       </a>
     </li>
@@ -2047,7 +2105,9 @@ function AnsweredLine({ decision }: { decision: AssistantDecision }) {
   return (
     <>
       {ticked && <Check aria-hidden="true" size={14} />}
-      <span className="answered-words">{words}</span>
+      <span className="answered-words">
+        <InlineText text={words} typed={typedWords(decision.answers)} />
+      </span>
       {at !== null && (
         <span className="answered-time">
           {delivered ? " · delivered " : " · "}
@@ -2085,7 +2145,9 @@ function ReadingDetail({
       <h2 id={headingId} className="decision-question decision-title">
         <a href={`/threads/${item.threadId}`}>{item.title}</a>
       </h2>
-      <p className="body thread-message-text">{item.text}</p>
+      <p className="body thread-message-text">
+        <InlineText text={item.text} />
+      </p>
       {item.nextSteps && (
         <NextSteps
           steps={item.nextSteps}
@@ -2433,7 +2495,10 @@ export function Today({
             if (current.status === "answered") refusedHere.add(current.id);
             leftNote.current = {
               id: current.id,
-              text: settledElsewhereNote(current),
+              text: plainText(
+                settledElsewhereNote(current),
+                typedWords(current.answers),
+              ),
             };
             setElsewhere(current);
             setClosed((ids) => new Set(ids).add(current.id));
@@ -2770,7 +2835,12 @@ export function Today({
         {/* Its Answered row, when open, shows it already. */}
         {elsewhere && selected?.id !== elsewhere.id && (
           <div className="decision-elsewhere">
-            <p className="body">{settledElsewhereNote(elsewhere)}</p>
+            <p className="body">
+              <InlineText
+                text={settledElsewhereNote(elsewhere)}
+                typed={typedWords(elsewhere.answers)}
+              />
+            </p>
             <DecisionCard
               key={`${elsewhere.id}:${elsewhere.revision}`}
               decision={elsewhere}

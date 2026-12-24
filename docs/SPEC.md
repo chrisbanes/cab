@@ -3732,6 +3732,22 @@ expire sends no reply. Its poster can read, list, update and withdraw it through
 outside-decision routes, as it can a decision; no other credential can through them.
 The rules are in [assistant API v1](design/assistant-api.md#notices).
 
+The web app formats inline Markdown in text an agent wrote: `` `code` ``, `**bold**` or `__bold__`,
+and `*emphasis*` or `_emphasis_`. This covers question, Notice and task titles, context, option
+labels and descriptions, evidence, what a question says it blocks, task notes and history, next
+steps and an agent's thread messages, in Today and on a thread's page.
+
+A marker opens before a non-space and closes after one on the same line, never inside a word, and
+pairs with the nearest opener of its kind. So `a * b`, `snake_case` and a lone backtick show as
+typed. Nothing is formatted inside a code span or a bare web address. A run of stars beside a
+slash and no word, as in the path glob `**/*.ts`, is never a marker. Links, images, HTML and block
+syntax such as lists, headings and fences stay as typed.
+
+Places that show only plain text, such as the Undo bar and accessible names, drop the recognised
+markers. Page titles and push notifications carry no agent text. What the operator typed, in a
+message or an answer, shows as typed, as do thread titles and the thread list's search excerpts.
+Stored text and what agents read back do not change.
+
 Snoozing a `cab-assistant` decision, or ending its snooze, changes neither its status, answers nor
 revision. Its snooze has a revision of its own that moves on every applied change. The web app sends
 the revision it showed when the operator chose, on every attempt and replay, so an unconfirmed or

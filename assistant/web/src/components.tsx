@@ -7,6 +7,7 @@ import {
 } from "lucide-react";
 import { type ButtonHTMLAttributes, forwardRef, type ReactNode } from "react";
 import { fullDate, shortDate } from "./date-presentation.js";
+import { type InlineSegment, parseInline } from "./inline-markdown.js";
 import { cn } from "./lib/utils.js";
 import type { ResourceState } from "./resource.js";
 import { Alert, AlertDescription } from "./ui/alert.js";
@@ -119,4 +120,37 @@ export function ResourceStatus<T>({
       </AlertDescription>
     </Alert>
   );
+}
+
+// biome-ignore-start lint/suspicious/noArrayIndexKey: parts of one fixed string.
+const inlineNodes = (parts: readonly InlineSegment[]): ReactNode[] =>
+  parts.map((part, key) => {
+    if ("parts" in part) {
+      const Tag = part.kind;
+      return <Tag key={key}>{inlineNodes(part.parts)}</Tag>;
+    }
+    return part.kind === "code" ? (
+      <code key={key}>{part.text}</code>
+    ) : (
+      part.text
+    );
+  });
+
+// biome-ignore-end lint/suspicious/noArrayIndexKey: parts of one fixed string.
+
+/**
+ * Agent-written text with its inline Markdown, as React elements only. `typed`: the operator's
+ * own words within it, which show as typed.
+ */
+export function InlineText({
+  text,
+  typed,
+}: {
+  text: string;
+  typed?: readonly string[];
+}) {
+  const parts = parseInline(text, typed);
+  if (parts.every((part) => part.kind === "text")) return text;
+  // One wrapper, so a flex, grid or line-clamped container still holds one run of text.
+  return <span className="inline-text">{inlineNodes(parts)}</span>;
 }
