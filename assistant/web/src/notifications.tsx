@@ -322,14 +322,30 @@ function AlertsBell({
   useEffect(() => {
     if (notice || state === "stopped") setOpen(true);
   }, [notice, state]);
-  // Escape closes it wherever focus is: a press disables the bell, which drops its focus.
+  const button = useRef<HTMLButtonElement>(null);
+  /** Set when the bubble closes, so focus returns to the bell once it is enabled. */
+  const refocus = useRef(false);
+  const close = () => {
+    setOpen(false);
+    refocus.current = true;
+  };
+  useEffect(() => {
+    if (busy || !refocus.current) return;
+    refocus.current = false;
+    button.current?.focus();
+  });
+  // Escape closes it wherever focus is (a press disables the bell, which drops its focus), and
+  // before anything else takes it: caught first and marked handled, so Undo and the menu skip it.
   useEffect(() => {
     if (!open) return;
-    const close = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(false);
+    const pressed = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      event.preventDefault();
+      setOpen(false);
+      refocus.current = true;
     };
-    document.addEventListener("keydown", close);
-    return () => document.removeEventListener("keydown", close);
+    document.addEventListener("keydown", pressed, true);
+    return () => document.removeEventListener("keydown", pressed, true);
   }, [open]);
   // Unconfigured, the bell only turns off alerts cab still sends to; the setup help is in Settings.
   if (!configured && state !== "on") return null;
@@ -344,6 +360,7 @@ function AlertsBell({
   return (
     <div className="alerts-bell">
       <IconButton
+        ref={button}
         type="button"
         variant="ghost"
         size="icon"
@@ -378,7 +395,7 @@ function AlertsBell({
             size="icon"
             aria-label="Close"
             title="Close"
-            onClick={() => setOpen(false)}
+            onClick={close}
           >
             <X aria-hidden="true" />
           </IconButton>

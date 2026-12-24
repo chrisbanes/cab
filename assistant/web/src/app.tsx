@@ -521,7 +521,12 @@ export function App() {
               className="shell-nav dark"
               aria-label="Main"
               onKeyDown={(event) => {
-                if (event.key !== "Escape" || !menuOpen) return;
+                if (
+                  event.key !== "Escape" ||
+                  event.defaultPrevented ||
+                  !menuOpen
+                )
+                  return;
                 // Closing the menu is all Escape does: no Undo as well.
                 event.preventDefault();
                 setMenuOpen(false);

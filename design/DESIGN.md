@@ -219,7 +219,7 @@ fixed application dimensions.
   the top edge of every page, and in-page links and focused fields scroll clear of it.
 - **Alerts bell:** an icon button named "Alerts" that turns this browser's alerts on and
   off: `Bell` and pressed while they are on, `BellOff` otherwise, its tooltip saying which
-  ("Alerts on", "Alerts off", "Alerts stopped for this browser"). A failure, alerts found
+  ("Alerts on", "Alerts off", "Alerts stopped for this browser", "Couldn't check alerts"). A failure, alerts found
   stopped, or a press while alerts couldn't be checked opens a small popover bubble under
   it with the reason; the next press, its Close icon button or Escape closes it. Where
   alerts can't be turned on here (an unsupported browser, or cab without a contact

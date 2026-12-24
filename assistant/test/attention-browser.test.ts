@@ -506,6 +506,37 @@ test("a failed subscription lookup shows that alerts couldn't be checked", async
   assert.equal(active(a.rows()), 0);
 });
 
+test("Escape closes the alerts bubble before it undoes, and Close returns focus to the bell", async (t, browser) => {
+  const a = await alertsPage(t, browser);
+  const { decisionId } = await askedOnce(a.f);
+  await a.page.evaluate(() => localStorage.setItem("stub-push-reject", "1"));
+  await a.page.reload();
+  const snoozes = await intercept(a.page, /\/decisions\/[^/]+\/snooze$/, []);
+  await a.page
+    .locator(`#decision-${decisionId}`)
+    .locator('summary[aria-label="Snooze decision"]')
+    .click();
+  await a.page.getByRole("menuitem", { name: "For 1 hour" }).click();
+  const undo = a.page.locator(".undo-bar[data-shown]");
+  await undo.waitFor();
+  const unchecked = a.page
+    .getByRole("alert")
+    .getByText("Couldn't check alerts. Reload to try again.");
+  await bell(a.page, false).click();
+  await unchecked.waitFor();
+  await a.page.keyboard.press("Escape");
+  await unchecked.waitFor({ state: "detached" });
+  // The snooze is not undone: its window runs on and it is sent.
+  assert.equal(await undo.count(), 1);
+  await until(() => snoozes.length === 1, 10_000);
+  await bell(a.page, false).click();
+  await a.page.getByRole("button", { name: "Close" }).click();
+  await unchecked.waitFor({ state: "detached" });
+  await until(() =>
+    bell(a.page, false).evaluate((el) => el === document.activeElement),
+  );
+});
+
 test("an unconfirmed snooze keeps Retry when a poll moves its decision to Snoozed, and Retry resends the same command", async (t, browser) => {
   const { f, page } = await signedInPage(t, browser);
   const { decisionId } = await askedOnce(f);
