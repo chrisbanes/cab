@@ -493,6 +493,8 @@ export const assistantRepositorySchema = z
     id: uuid,
     name: z.string(),
     ...repositorySettings,
+    /** A shown value: the withheld text is not a thread id. */
+    leadThread: z.string(),
     createdAt: timestamp,
     updatedAt: timestamp,
   })
