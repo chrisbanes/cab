@@ -160,10 +160,8 @@ export class Repositories {
     return validated(assistantRepositoryListResponseSchema, {
       apiVersion: assistantApiVersion,
       repositories: this.added().map((row) => ({
-        ...shownRepository(row),
+        ...shownRepository(row, excluded),
         leadThread: safe(row.leadThread, excluded),
-        t3Project:
-          row.t3Project === null ? null : safe(row.t3Project, excluded),
       })),
     });
   }
@@ -402,10 +400,6 @@ export class Repositories {
   }
 
   /**
-   * The open T3 threads Settings offers as a repository's lead, with titles safe to show; one whose
-   * id or link holds a secret, or whose id isn't one a lead may be, is left out.
-   */
-  /**
    * The open threads of the T3 project holding `project`, a folder on this machine, that Settings
    * offers as a repository's lead, with titles safe to show; one whose id or link holds a secret, or
    * whose id isn't one a lead may be, is left out.
@@ -485,7 +479,11 @@ export class Repositories {
     if (!row) throw new ApiError(404, "not-found");
     return validated(assistantRepositoryResponseSchema, {
       apiVersion: assistantApiVersion,
-      repository: shownRepository(row),
+      // The folder was checked as it was saved; one saved earlier is shown as every read shows it.
+      repository: shownRepository(
+        row,
+        row.t3Project === null ? undefined : this.options.exclusions(),
+      ),
     });
   }
 
@@ -585,7 +583,7 @@ export class Repositories {
     // An idle lead is normal, so nothing is asked about it.
     const lead = underWay.length ? facts.thread(row.leadThread) : null;
     return {
-      ...shownRepository(row),
+      ...shownRepository(row, excluded),
       leadThread: safe(row.leadThread, excluded),
       lead: {
         status: lead
@@ -785,14 +783,18 @@ function stored(row: TaskRow) {
   } satisfies z.infer<typeof assistantRepositoryTaskUpdateSchema>;
 }
 
-function shownRepository(row: RepositoryRow): AssistantRepository {
+/** A repository as reads show it; its T3 project folder redacted, or withheld without exclusions. */
+function shownRepository(
+  row: RepositoryRow,
+  excluded: readonly string[] | undefined,
+): AssistantRepository {
   return {
     id: row.id,
     name: row.name,
     leadThread: row.leadThread,
     slots: row.slots,
     mergeWithoutAsking: row.mergeWithoutAsking === 1,
-    t3Project: row.t3Project,
+    t3Project: row.t3Project === null ? null : safe(row.t3Project, excluded),
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };

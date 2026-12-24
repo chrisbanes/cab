@@ -9,7 +9,7 @@ const concurrent = 4;
 /** How long a fact is used before it is read again, and before it is too old to show meanwhile. */
 const freshMs = 30_000;
 const shownMs = 2 * 60_000;
-/** The most threads a list for Settings holds, across every project. */
+/** The most threads a list for Settings holds. */
 const listedThreads = 200;
 /** A project's whole thread list, settled threads included, is far longer and slower than a fact. */
 const listLimits = { timeoutMs: 30_000, maxBytes: 16 * 1024 * 1024 };

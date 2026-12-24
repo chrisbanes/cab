@@ -673,7 +673,7 @@ test("upgrading a database from before T3 project folders keeps each repository,
 });
 
 test("a repository keeps the T3 project folder the operator gave, shown safely, and refuses one that isn't a path or holds a secret", async (t) => {
-  const { f, operator, repository } = await started(t);
+  const { f, list, operator, repository, today } = await started(t);
   const added = await repository("octo/alpha", {
     t3Project: "/work/garden",
   });
@@ -705,9 +705,24 @@ test("a repository keeps the T3 project folder the operator gave, shown safely, 
     ((await refused.json()) as { error: { code: string } }).error.code,
     "invalid-input",
   );
-  // One saved before it became a secret is withheld.
+  // One saved before it became a secret is redacted wherever repositories are read, an agent's read
+  // and Today included, and withheld while the secrets can't be read.
+  const read = async () => [
+    ...(await listed()),
+    (await list()).repository.t3Project,
+    (await today()).repositories![0]!.t3Project,
+  ];
   await f.secret("garden");
-  assert.deepEqual(await listed(), ["/work/[redacted]", null]);
+  assert.deepEqual(await read(), [
+    "/work/[redacted]",
+    null,
+    "/work/[redacted]",
+    "/work/[redacted]",
+  ]);
+  await f.secret("x".repeat(64 * 1024 + 1));
+  const withheld = "(withheld: it can't be shown safely)";
+  assert.deepEqual(await read(), [withheld, null, withheld, withheld]);
+  await f.secret("garden");
   assert.equal((await save(null)).status, 200);
   assert.deepEqual(await listed(), [null, null]);
 });

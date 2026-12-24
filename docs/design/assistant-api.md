@@ -93,7 +93,7 @@ and `/api/logout`.
 | `GET /repositories` | no query | `200` with `{apiVersion: 1, repositories}`; see [Repositories](#repositories) |
 | `POST /repositories` | `{name, leadThread, slots?, mergeWithoutAsking?, t3Project?}`; browser session only | `200` with `{apiVersion: 1, repository}`, added or brought back; `409 conflict` when it is in cab already |
 | `GET /repositories/t3-threads` | `project` only: an absolute folder path; browser session only | `200` with `{apiVersion: 1, available, reason?, threads}`: the T3 threads a lead may be; see [Repositories](#repositories) |
-| `POST /repositories/{id}` | `{leadThread, slots, mergeWithoutAsking, t3Project?}`; browser session only | `200` with the repository |
+| `POST /repositories/{id}` | `{leadThread, slots, mergeWithoutAsking, t3Project?}`; browser session only; an omitted `t3Project` clears the folder, as `null` does | `200` with the repository |
 | `POST /repositories/{id}/remove` | `{}`; browser session only | `200` with the repository, hidden with its tasks |
 | `GET /repository-tasks` | `repository` only: `owner/repo` | `200` with `{apiVersion: 1, repository, questions}`: its settings, its lead's state, its tasks and the questions about them |
 | `POST /repository-tasks` | `{commandId, repository, title, stage?, note?, issue?, pr?, waitsFor?, files?, thread?, caller?}`; bearer only | `201` with `{apiVersion: 1, task}`; `200` with it on a replay |
