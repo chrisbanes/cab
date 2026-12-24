@@ -9,9 +9,12 @@ const css = readFileSync("assistant/web/src/tokens.css", "utf8");
 const destructiveOutline = /destructive:\s*"border-\(--([\w-]+)\)/.exec(
   readFileSync("assistant/web/src/ui/button.tsx", "utf8"),
 )?.[1];
-// The token placeholder text takes, as the global rule names it.
-const placeholder = /::placeholder\s*\{[^}]*?\bcolor:\s*var\(--([\w-]+)\)/.exec(
+// The global placeholder rule: the token it names, and that it is not faded.
+const placeholderRule = /::placeholder\s*\{([^}]*)\}/.exec(
   readFileSync("assistant/web/src/styles.css", "utf8"),
+)?.[1];
+const placeholder = /\bcolor:\s*var\(--([\w-]+)\)/.exec(
+  placeholderRule ?? "",
 )?.[1];
 const themes = ["light", "dark"] as const;
 
@@ -93,6 +96,7 @@ for (const theme of themes)
     assert.ok(glyphs.length > 0);
     assert.ok(destructiveOutline);
     assert.ok(placeholder);
+    assert.match(placeholderRule!, /\bopacity:\s*1\s*;/);
     for (const name of grounds) {
       const ground = token(name, theme);
       for (const text of ["fg", "fg-2", "fg-3", "accent-text", placeholder])
