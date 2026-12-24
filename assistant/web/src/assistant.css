@@ -2302,11 +2302,6 @@ kbd {
   --tw-ring-shadow: 0 0 #0000;
 }
 
-.message-bar > textarea::placeholder {
-  color: var(--fg-3);
-  opacity: 1;
-}
-
 .message-send {
   display: grid;
   flex: none;

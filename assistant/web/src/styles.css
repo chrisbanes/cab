@@ -14,6 +14,12 @@ html {
   accent-color: var(--fg);
 }
 
+/* Tailwind's default is half the text colour, which is below 4.5:1. */
+::placeholder {
+  color: var(--fg-3);
+  opacity: 1;
+}
+
 body {
   margin: 0;
   background: var(--background);
