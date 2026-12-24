@@ -169,6 +169,25 @@ test("the thread list collapses, stays collapsed across a reload and is shown ag
   await heading(page, "Renew the passport").waitFor();
   const collapse = page.getByRole("button", { name: "Collapse thread list" });
   assert.equal(await collapse.getAttribute("aria-expanded"), "true");
+  // Icon buttons draw one small size; keyboard focus outlines them.
+  const pin = list.getByRole("button", { name: "Pin Renew the passport" });
+  const pinBox = await pin.boundingBox();
+  const collapseBox = await collapse.boundingBox();
+  assert.ok(pinBox && collapseBox && pinBox.width <= 28 && pinBox.height <= 28);
+  assert.deepEqual(
+    [pinBox.width, pinBox.height],
+    [collapseBox.width, collapseBox.height],
+  );
+  await list.getByRole("link", { name: "Renew the passport" }).focus();
+  await page.keyboard.press("Tab");
+  assert.ok(await focused(pin));
+  assert.equal(
+    await pin.evaluate((e) => {
+      const style = getComputedStyle(e);
+      return `${style.outlineStyle} ${style.outlineWidth}`;
+    }),
+    "solid 2px",
+  );
   const controls = await collapse.getAttribute("aria-controls");
   assert.ok(controls);
   assert.equal(
@@ -213,7 +232,7 @@ test("on a narrow screen the list and a thread show one at a time, and Back retu
   await target.scrollIntoViewIfNeeded();
   const offset = await page.evaluate(() => window.scrollY);
   assert.ok(offset > 0);
-  // Search and pins are at least 44px tall to touch.
+  // Search is at least 44px tall to touch, and pins 44px square though they draw small.
   for (const control of [
     list.getByRole("searchbox", { name: "Search threads" }),
     list.getByRole("button", { name: `Pin ${title}`, exact: true }),

@@ -671,13 +671,17 @@ html,
 }
 
 @media (max-width: 676px) {
-  .thread-search,
-  .thread-pin {
+  .thread-search {
     min-height: 44px;
   }
+}
 
-  .thread-pin {
+/* Icon buttons draw small; on touch or a phone their tap target grows to 44px, still transparent. */
+@media (pointer: coarse), (max-width: 676px) {
+  .thread-pin,
+  .thread-workspace-bar > [data-slot="button"] {
     min-width: 44px;
+    min-height: 44px;
   }
 }
 
@@ -1846,6 +1850,20 @@ input:checked + .decision-check {
   touch-action: manipulation;
 }
 
+/* Back keeps its larger chevron beside the word "Today". */
+.tool:not(.today-back) > svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* An icon-only tool draws the house icon button: 28px square. */
+.tool:where(:not(:has(.tool-label), .today-back)) {
+  justify-content: center;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0;
+}
+
 .tool::-webkit-details-marker {
   display: none;
 }
@@ -1874,6 +1892,14 @@ input:checked + .decision-check {
 @media (max-width: 1099px) {
   .decision-tools .tool-label {
     display: none;
+  }
+
+  /* Their labels hidden, the toolbar's tools are icon-only too. */
+  .decision-tools .tool {
+    justify-content: center;
+    min-width: 28px;
+    min-height: 28px;
+    padding: 0;
   }
 }
 
@@ -2498,7 +2524,6 @@ kbd {
   .decision .decision-option,
   .decision-settled > summary,
   .menu-item,
-  .tool,
   .shell-nav [data-slot="button"],
   .nav-link {
     min-height: 44px;
@@ -2513,6 +2538,16 @@ kbd {
   .task-link,
   .today-outside,
   .today-filter > select {
+    min-height: 44px;
+  }
+}
+
+/* On touch or a phone, a tool's tap target is at least 44px square while it draws small. Last in
+   the file, so no base rule undoes it. */
+@media (pointer: coarse), (max-width: 676px) {
+  .tool,
+  .decision-tools .tool {
+    min-width: 44px;
     min-height: 44px;
   }
 }

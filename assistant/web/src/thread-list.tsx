@@ -21,6 +21,7 @@ import { Button, ResourceStatus } from "./components.js";
 import { useResource } from "./resource.js";
 import { InboxRow } from "./thread-inbox.js";
 import { Alert } from "./ui/alert.js";
+import { Button as IconButton } from "./ui/button.js";
 import { useChanges } from "./changes.js";
 import "./assistant.css";
 
@@ -295,9 +296,10 @@ export function ThreadList({
         {excerpt && (
           <p className="metadata muted thread-row-excerpt">{excerpt}</p>
         )}
-        <Button
+        <IconButton
           type="button"
-          variant="secondary"
+          variant="ghost"
+          size="icon"
           className="thread-pin"
           aria-pressed={isPinned}
           aria-label={`${isPinned ? "Unpin" : "Pin"} ${row.title}`}
@@ -314,7 +316,7 @@ export function ThreadList({
           ) : (
             <Pin aria-hidden="true" />
           )}
-        </Button>
+        </IconButton>
       </InboxRow>
     );
   };
