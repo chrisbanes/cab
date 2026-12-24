@@ -1,6 +1,7 @@
 import {
   type AssistantRepositoryTask,
   type AssistantRepositoryTasks,
+  type AssistantT3ThreadList,
   type RepositoryTaskStage,
   underWayStages,
 } from "../../server/contracts.js";
@@ -168,6 +169,24 @@ export function threadIdFrom(pasted: string): string {
   }
 }
 
+/** Where listing a T3 project's threads for the lead stands: under way, refused as no folder, or done. */
+export type ThreadListing = AssistantT3ThreadList | "loading" | "invalid";
+
+/** What Settings says under the T3 project folder about its threads; null once there are some. */
+export function threadListNote(listing: ThreadListing | null): string | null {
+  if (listing === null) return null;
+  if (listing === "loading") return "Reading that project's threads…";
+  if (listing === "invalid")
+    return "Give the folder's full path, starting with /.";
+  if (!listing.available)
+    return listing.reason === "no-project"
+      ? "No T3 project contains that folder."
+      : "Couldn't read that project's threads. Paste a thread ID or link instead.";
+  return listing.threads.length
+    ? null
+    : "That project has no open threads. Paste a thread ID or link instead.";
+}
+
 /** Why adding, saving or removing a repository was refused. */
 export function repositoryRefusal(
   action: "add" | "save" | "remove",
@@ -182,7 +201,9 @@ export function repositoryRefusal(
         ? "Give the lead's T3 thread: its id, or a link copied from T3 Code."
         : fields.includes("slots")
           ? "Slots are a number from 1 to 20."
-          : "Review the fields and try again.";
+          : fields.includes("t3Project")
+            ? "Give the T3 project folder's full path, starting with /."
+            : "Review the fields and try again.";
   if (code === "not-found")
     return "That repository is no longer in cab. Add it again.";
   if (code === "command-outcome-unknown")

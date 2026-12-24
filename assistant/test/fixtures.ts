@@ -241,8 +241,6 @@ export async function createFixture(
       ...(now ? { now } : {}),
       pushTransport,
       ...(clients ? { clients } : {}),
-      // Read when listed, so a test may set them after the service opens.
-      threadProjects: () => fixture.threadProjects(),
     });
     if (recover) service.start();
     return service;
@@ -252,8 +250,6 @@ export async function createFixture(
     dataDir,
     password,
     runtime,
-    /** The T3 projects Settings lists lead threads from; none until a test sets them. */
-    threadProjects: async (): Promise<string[]> => [],
     service: await open(),
     /** The data directory's database, as the service has it open. */
     get db() {
@@ -410,10 +406,14 @@ export async function fakeRepositoryTools(t: Pick<TestContext, "after">) {
   };
   // gh pr view NUMBER --repo OWNER/REPO …
   const gh = await command("gh", `cat "${dir}/pr-$(basename "$5")-$3"`);
-  // t3 thread show … -- ID, or t3 thread list … --project=ID --json
+  // t3 thread show … -- ID, or t3 thread list … --project=FOLDER --json, as T3 Code answers a folder
+  // no project holds.
   const t3 = await command(
     "t3",
-    `if [ "$2" = list ]; then for a; do case "$a" in --project=*) p="\${a#--project=}";; esac; done; cat "${dir}/list-$p"; exit; fi
+    `if [ "$2" = list ]; then for a; do case "$a" in --project=*) p="\${a#--project=}";; esac; done
+f="${dir}/list-$(printf %s "$p" | tr / _)"
+[ -e "$f" ] || { echo "No T3 Code project matches '$p'. Pass a project id or a path inside a project." >&2; exit 1; }
+cat "$f"; exit; fi
 for id; do :; done; cat "${dir}/thread-$id"`,
   );
   return {
@@ -448,15 +448,14 @@ for id; do :; done; cat "${dir}/thread-$id"`,
           messages: [],
         }),
       ),
-    /** What `t3 thread list` prints for a project: its threads, or other text. */
-    threadList: (project: string, threads: object[] | string) =>
+    /** What `t3 thread list` prints for the project holding `folder`: its threads, or other text. */
+    threadList: (folder: string, threads: object[] | string) =>
       writeFile(
-        join(dir, `list-${project}`),
+        join(dir, `list-${folder.replaceAll("/", "_")}`),
         typeof threads === "string" ? threads : JSON.stringify(threads),
       ),
-    /** The pull request, thread or list can no longer be read. */
-    lose: (file: `pr-${string}` | `thread-${string}` | `list-${string}`) =>
-      rm(join(dir, file)),
+    /** The pull request or thread can no longer be read. */
+    lose: (file: `pr-${string}` | `thread-${string}`) => rm(join(dir, file)),
     /** T3's environment id can no longer be read. */
     loseEnvironment: () => rm(join(dir, "userdata", "environment-id")),
   };

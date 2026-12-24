@@ -23,6 +23,8 @@ interface Gate {
   waiting: (() => void)[];
 }
 type ListedThread = { threadId: string; title: string };
+/** A project's open threads, or why they can't be listed. */
+export type ThreadListing = ListedThread[] | "no-project" | "unavailable";
 
 const pullRequestOutput = z.object({
   state: z.enum(["OPEN", "CLOSED", "MERGED"]),
@@ -53,8 +55,6 @@ export interface FactsOptions {
   /** `config.json`'s `sources.t3` and `sources.github`. */
   t3: () => T3Settings;
   gh: () => string | undefined;
-  /** The T3 projects whose threads Settings offers as a repository's lead. */
-  threadProjects: () => Promise<string[]>;
 }
 
 interface Entry<T> {
@@ -87,11 +87,11 @@ export class RepositoryFacts {
     running: 0,
     waiting: [],
   };
-  /** The last list read, shared by every request while it is fresh. */
-  private listing: {
-    at: number;
-    threads: Promise<ListedThread[] | undefined>;
-  } | null = null;
+  /** The last list read of each project, shared by every request while it is fresh. */
+  private readonly listings = new Map<
+    string,
+    { at: number; listing: Promise<ThreadListing> }
+  >();
   private readonly stopping = new AbortController();
 
   constructor(private readonly options: FactsOptions) {}
@@ -159,51 +159,54 @@ export class RepositoryFacts {
   }
 
   /**
-   * The open top-level threads of the lead projects, each once, newest first and at most
-   * `listedThreads`; their titles are T3's, unchecked. A project whose list can't be read is left
-   * out; undefined when the projects can't be named or none of their lists can be read.
+   * The open top-level threads of the T3 project holding `project`, a folder on this machine, each
+   * once, newest first and at most `listedThreads`; their titles are T3's, unchecked.
    */
-  openThreads(): Promise<ListedThread[] | undefined> {
+  openThreads(project: string): Promise<ThreadListing> {
     const now = this.options.now();
-    if (!this.listing || now - this.listing.at >= freshMs)
-      this.listing = { at: now, threads: this.readThreads() };
-    return this.listing.threads;
+    // Only fresh reads are kept: the operator types few folders, and each is dropped once stale.
+    for (const [key, { at }] of this.listings)
+      if (now - at >= freshMs) this.listings.delete(key);
+    let entry = this.listings.get(project);
+    if (!entry) {
+      entry = { at: now, listing: this.readThreads(project) };
+      this.listings.set(project, entry);
+    }
+    return entry.listing;
   }
 
-  private async readThreads(): Promise<ListedThread[] | undefined> {
-    let projects: string[];
-    try {
-      projects = [...new Set(await this.options.threadProjects())];
-    } catch {
-      return undefined;
-    }
+  private async readThreads(project: string): Promise<ThreadListing> {
     const { executable, baseDir } = this.options.t3();
-    const lists = await Promise.allSettled(
-      projects.map((project) =>
-        this.limited(this.listGate, () =>
-          this.run(
-            executable ?? "t3",
-            [
-              "thread",
-              "list",
-              ...(baseDir ? ["--base-dir", baseDir] : []),
-              // One value with the flag: a project id starting with "-" must not read as a flag.
-              `--project=${project}`,
-              "--json",
-            ],
-            listLimits,
-          ),
-        ).then((output) => threadListOutput.parse(output)),
-      ),
-    );
-    const read = lists.flatMap((list) =>
-      list.status === "fulfilled" ? [list.value] : [],
-    );
-    if (projects.length && !read.length) return undefined;
-    // Newest first, so a thread two lists hold keeps its newest copy.
+    let output: unknown;
+    try {
+      output = await this.limited(this.listGate, () =>
+        this.run(
+          executable ?? "t3",
+          [
+            "thread",
+            "list",
+            ...(baseDir ? ["--base-dir", baseDir] : []),
+            // One value with the flag: a folder starting with "-" must not read as a flag.
+            `--project=${project}`,
+            "--json",
+          ],
+          listLimits,
+        ),
+      );
+    } catch (error) {
+      // shortcut: t3 exits 1 for every failure, so its message tells a folder outside every project
+      // apart; match an exit code instead once the CLI has one.
+      return String((error as { stderr?: unknown }).stderr).includes(
+        "No T3 Code project matches",
+      )
+        ? "no-project"
+        : "unavailable";
+    }
+    const threads = threadListOutput.safeParse(output);
+    if (!threads.success) return "unavailable";
+    // Newest first, so a thread listed twice keeps its newest copy.
     const newest = new Map<string, ListedThread>();
-    for (const thread of read
-      .flat()
+    for (const thread of threads.data
       .filter((thread) => !thread.settled && !thread.parentThreadId)
       .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)))
       if (!newest.has(thread.threadId)) newest.set(thread.threadId, thread);
@@ -293,8 +296,9 @@ export class RepositoryFacts {
           // Repositories are github.com's, whatever host the environment prefers.
           env: { ...process.env, GH_HOST: "github.com" },
         },
-        (error, stdout) => {
-          if (error) return reject(error);
+        (error, stdout, stderr) => {
+          // Kept with the error for a caller that tells failures apart; never shown or logged.
+          if (error) return reject(Object.assign(error, { stderr }));
           try {
             resolve(JSON.parse(stdout));
           } catch (cause) {

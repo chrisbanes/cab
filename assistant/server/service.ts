@@ -166,8 +166,6 @@ export interface ServiceOptions {
   pushTransport?: PushTransport;
   /** How Settings runs coding agents' CLIs on this host; tests pass a throwaway HOME and fakes. */
   clients?: Pick<ClientOptions, "home" | "resolve" | "run">;
-  /** The T3 projects whose threads Settings offers as a repository's lead; tests pass their own. */
-  threadProjects?: () => Promise<string[]>;
 }
 
 /** The assistant service (ADR-1042): its own data directory, database and runtimes. */
@@ -224,14 +222,13 @@ export class AssistantService {
       now,
       t3: () => this.config()?.sources?.t3 ?? {},
       gh: () => this.config()?.sources?.github?.executable,
-      // cab-2361: project source pending operator decision
-      threadProjects: options.threadProjects ?? (async () => []),
     });
     this.repositories = new Repositories({
       db,
       now,
       facts: this.facts,
       t3WebUrl: () => this.config()?.sources?.t3?.webUrl,
+      exclusions: () => this.exclusions(),
       questions: (id, access) => this.assistant.repositoryQuestions(id, access),
     });
     this.runner = new Runner({

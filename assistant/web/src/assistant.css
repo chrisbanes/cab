@@ -835,6 +835,19 @@ html,
   max-width: 360px;
 }
 
+/* List threads beside what listing the folder found. */
+.repository-project-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8) var(--space-12);
+  margin-bottom: var(--space-12);
+}
+
+.repository-project-list > p {
+  margin: 0;
+}
+
 .settings-issued {
   padding: var(--space-16);
   border: 1px solid var(--line);

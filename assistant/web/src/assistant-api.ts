@@ -576,11 +576,11 @@ export class AssistantClient {
     );
   }
 
-  /** Settings: the T3 threads a repository's lead may be. */
-  readT3Threads(signal?: AbortSignal) {
+  /** Settings: the open threads of the T3 project holding `folder`, which a repository's lead may be. */
+  readT3Threads(folder: string, signal?: AbortSignal) {
     return this.request(
       assistantT3ThreadListResponseSchema,
-      `${assistantApiPrefix}/repositories/t3-threads`,
+      `${assistantApiPrefix}/repositories/t3-threads?project=${encodeURIComponent(folder)}`,
       signal ? { signal } : {},
     );
   }

@@ -18,6 +18,7 @@ import {
   assistantPushKeyResponseSchema,
   assistantSearchQueryLimit,
   sessionSchema,
+  t3ProjectSchema,
   watchFileLimit,
 } from "./contracts.js";
 import { PasswordAuth, type Session, servedOrigins } from "./auth.js";
@@ -670,7 +671,7 @@ export class AssistantHttp {
 
   /**
    * A GET read: one thread, the Inbox (or with `view=archived` or `view=snoozed`, those threads),
-   * Today, a search (`q` only), the repositories, the T3 threads a lead may be, the tasks of one (`repository` only), the watches or one watch, the push key, the daily looks, or
+   * Today, a search (`q` only), the repositories, the T3 threads a lead may be (`project` only), the tasks of one (`repository` only), the watches or one watch, the push key, the daily looks, or
    * `credentialId`'s outside decisions (its list's filters) or one of them. No other query is
    * accepted.
    */
@@ -700,6 +701,12 @@ export class AssistantHttp {
         service.access(),
       );
     }
+    if (path === T3_THREADS) {
+      const project = t3ProjectSchema.safeParse(query.get("project"));
+      if ([...query].length !== 1 || !project.success)
+        throw new ApiError(400, "invalid-input");
+      return service.repositories.t3Threads(project.data, service.access());
+    }
     if (path === REPOSITORY_TASKS) {
       const name = query.get("repository");
       if ([...query].length !== 1 || !name)
@@ -720,8 +727,6 @@ export class AssistantHttp {
     if ([...query].length && !listed) throw new ApiError(400, "invalid-input");
     if (path === REPOSITORIES)
       return service.repositories.list(service.access());
-    if (path === T3_THREADS)
-      return service.repositories.t3Threads(service.access());
     if (path === LOOKS) return readLooks(service.db, service.assistant.now);
     if (path === CHECK_INS) return service.checkInSettings();
     if (path === CREDENTIALS)

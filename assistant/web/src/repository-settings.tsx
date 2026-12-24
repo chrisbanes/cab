@@ -1,15 +1,26 @@
-import { type FormEvent, useCallback, useId, useState } from "react";
+import {
+  type FormEvent,
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import {
   type AssistantRepository,
   type AssistantRepositoryUpdate,
-  type AssistantT3ThreadList,
   repositorySlotLimits,
   type Session,
 } from "../../server/contracts.js";
 import { ClientError } from "./api.js";
 import type { AssistantClient } from "./assistant-api.js";
 import { Button, ResourceStatus } from "./components.js";
-import { repositoryRefusal, threadIdFrom } from "./repository-presentation.js";
+import {
+  repositoryRefusal,
+  type ThreadListing,
+  threadIdFrom,
+  threadListNote,
+} from "./repository-presentation.js";
 import { useResource } from "./resource.js";
 import { Alert } from "./ui/alert.js";
 
@@ -17,6 +28,7 @@ const defaults: AssistantRepositoryUpdate = {
   leadThread: "",
   slots: repositorySlotLimits.default,
   mergeWithoutAsking: false,
+  t3Project: null,
 };
 
 /** Runs one request at a time and says why it was refused; a sign-in that ended is the app's to handle. */
@@ -50,23 +62,66 @@ function useRequest(action: "add" | "save" | "remove") {
   };
 }
 
-type ListedThreads = AssistantT3ThreadList["threads"];
 /** The thread list's last option; parentheses never appear in a thread id. */
 const pasteOption = "(paste)";
 
 /** A repository's settings, as Add and each repository's own form take them. */
 function RepositoryFields({
   settings,
-  threads,
+  client,
   onChange,
 }: {
   settings: AssistantRepositoryUpdate;
-  /** The threads to choose the lead from; none while the list is unavailable or empty. */
-  threads: ListedThreads | undefined;
+  client: AssistantClient;
   onChange: (settings: AssistantRepositoryUpdate) => void;
 }) {
   const id = useId();
   const [pasteChosen, setPasteChosen] = useState(false);
+  const [listing, setListing] = useState<ThreadListing | null>(null);
+  const listingRequest = useRef<AbortController | null>(null);
+  const list = useCallback(
+    async (folder: string) => {
+      listingRequest.current?.abort();
+      const request = new AbortController();
+      listingRequest.current = request;
+      setListing("loading");
+      try {
+        const listed = await client.readT3Threads(folder, request.signal);
+        if (!request.signal.aborted) setListing(listed);
+      } catch (error) {
+        if (request.signal.aborted) return;
+        const code = error instanceof ClientError ? error.code : "unavailable";
+        setListing(
+          code === "unauthenticated"
+            ? null
+            : code === "invalid-input"
+              ? "invalid"
+              : {
+                  apiVersion: 1,
+                  available: false,
+                  reason: "unavailable",
+                  threads: [],
+                },
+        );
+      }
+    },
+    [client],
+  );
+  // A saved folder lists its threads as the form opens.
+  const savedFolder = useRef(settings.t3Project);
+  useEffect(() => {
+    if (savedFolder.current) void list(savedFolder.current);
+    return () => listingRequest.current?.abort();
+  }, [list]);
+  const folder = settings.t3Project?.trim() ?? "";
+  const listFolder = () => {
+    if (folder) void list(folder);
+  };
+  const note = threadListNote(listing);
+  const threads =
+    typeof listing === "object" && listing?.available
+      ? listing.threads
+      : undefined;
   const listed = threads?.length ? threads : undefined;
   // A lead not in the list, such as one saved earlier, is shown pasted.
   const pasting =
@@ -75,6 +130,43 @@ function RepositoryFields({
       !listed?.some(({ threadId }) => threadId === settings.leadThread));
   return (
     <>
+      <label className="field body" htmlFor={`${id}-project`}>
+        T3 project folder
+        <input
+          id={`${id}-project`}
+          data-slot="input"
+          value={settings.t3Project ?? ""}
+          placeholder="/path/to/checkout"
+          autoCapitalize="none"
+          autoComplete="off"
+          spellCheck={false}
+          onChange={(event) =>
+            onChange({ ...settings, t3Project: event.target.value || null })
+          }
+          onKeyDown={(event) => {
+            // Enter lists the folder's threads rather than submitting the form.
+            if (event.key === "Enter") {
+              event.preventDefault();
+              listFolder();
+            }
+          }}
+        />
+      </label>
+      <div className="repository-project-list">
+        <Button
+          type="button"
+          variant="secondary"
+          disabled={!folder || listing === "loading"}
+          onClick={listFolder}
+        >
+          List threads
+        </Button>
+        {note && (
+          <p className="body muted" role="status">
+            {note}
+          </p>
+        )}
+      </div>
       {listed && (
         <label className="field body" htmlFor={`${id}-lead-list`}>
           Lead's T3 thread
@@ -154,6 +246,7 @@ function RepositoryFields({
 const sent = (settings: AssistantRepositoryUpdate) => ({
   ...settings,
   leadThread: threadIdFrom(settings.leadThread),
+  t3Project: settings.t3Project?.trim() || null,
 });
 
 /** Settings › Repositories: the repositories whose agents keep their tasks in cab. */
@@ -172,17 +265,6 @@ export function RepositorySettings({
     `${session.csrfToken}:repositories`,
     loader,
   );
-  // Read once a visit: each read runs `t3`.
-  const threadsLoader = useCallback(
-    (signal: AbortSignal) => client.readT3Threads(signal),
-    [client],
-  );
-  const { state: threadState } = useResource(
-    `${session.csrfToken}:t3-threads`,
-    threadsLoader,
-  );
-  // An unavailable list has no threads.
-  const threads = threadState.data?.threads;
   const [name, setName] = useState("");
   const [settings, setSettings] = useState(defaults);
   const [removed, setRemoved] = useState<string | null>(null);
@@ -250,7 +332,6 @@ export function RepositorySettings({
               client={client}
               session={session}
               refresh={refresh}
-              threads={threads}
               onRemoved={() => setRemoved(repository.name)}
             />
           ))}
@@ -280,7 +361,7 @@ export function RepositorySettings({
           <RepositoryFields
             key={addKey}
             settings={settings}
-            threads={threads}
+            client={client}
             onChange={setSettings}
           />
         </fieldset>
@@ -300,20 +381,19 @@ function RepositoryItem({
   client,
   session,
   refresh,
-  threads,
   onRemoved,
 }: {
   repository: AssistantRepository;
   client: AssistantClient;
   session: Session;
   refresh: () => Promise<void>;
-  threads: ListedThreads | undefined;
   onRemoved: () => void;
 }) {
   const saved = {
     leadThread: repository.leadThread,
     slots: repository.slots,
     mergeWithoutAsking: repository.mergeWithoutAsking,
+    t3Project: repository.t3Project,
   };
   const [settings, setSettings] = useState<AssistantRepositoryUpdate>(saved);
   const saving = useRequest("save");
@@ -345,7 +425,7 @@ function RepositoryItem({
         <fieldset className="settings-fields" disabled={busy}>
           <RepositoryFields
             settings={settings}
-            threads={threads}
+            client={client}
             onChange={setSettings}
           />
         </fieldset>
