@@ -98,6 +98,48 @@ export interface RepositoriesOptions {
   ) => Promise<AssistantDecision[]>;
 }
 
+function named(db: Database, name: string): RepositoryRow | undefined {
+  return db.prepare("SELECT * FROM repositories WHERE name = ?").get(name) as
+    | RepositoryRow
+    | undefined;
+}
+
+/**
+ * Adds a repository and gives its id; one removed earlier comes back with its tasks and these
+ * settings. The operator's, from Settings or the local CLI.
+ */
+export function addRepository(
+  db: Database,
+  now: () => number,
+  request: z.output<typeof assistantRepositoryCreateSchema>,
+  authorized: () => void = () => {},
+): string {
+  return transaction(db, () => {
+    authorized();
+    const prior = named(db, request.name);
+    if (prior && prior.removedAt === null)
+      throw new ApiError(409, "conflict", `${prior.name} is already in cab.`);
+    const id = prior?.id ?? randomUUID(),
+      at = now();
+    db.prepare(
+      `INSERT INTO repositories (id, name, leadThread, slots, mergeWithoutAsking, removedAt, createdAt, updatedAt)
+        VALUES (?, ?, ?, ?, ?, NULL, ?, ?)
+        ON CONFLICT (id) DO UPDATE SET name = excluded.name, leadThread = excluded.leadThread,
+          slots = excluded.slots, mergeWithoutAsking = excluded.mergeWithoutAsking,
+          removedAt = NULL, updatedAt = excluded.updatedAt`,
+    ).run(
+      id,
+      request.name,
+      request.leadThread,
+      request.slots,
+      request.mergeWithoutAsking ? 1 : 0,
+      at,
+      at,
+    );
+    return id;
+  });
+}
+
 /**
  * The repositories the operator added and the record agents keep of their tasks (CONTEXT.md,
  * Repository task). cab runs none of them: it stores what agents report, and reads pull requests
@@ -117,40 +159,10 @@ export class Repositories {
     });
   }
 
-  /** Adds a repository; one removed earlier comes back with its tasks and these settings. */
   add(input: unknown, authorized: () => void) {
     const request = assistantRepositoryCreateSchema.parse(input);
     const { db, now } = this.options;
-    return this.response(
-      transaction(db, () => {
-        authorized();
-        const prior = this.named(request.name);
-        if (prior && prior.removedAt === null)
-          throw new ApiError(
-            409,
-            "conflict",
-            `${prior.name} is already in cab.`,
-          );
-        const id = prior?.id ?? randomUUID(),
-          at = now();
-        db.prepare(
-          `INSERT INTO repositories (id, name, leadThread, slots, mergeWithoutAsking, removedAt, createdAt, updatedAt)
-            VALUES (?, ?, ?, ?, ?, NULL, ?, ?)
-            ON CONFLICT (id) DO UPDATE SET name = excluded.name, leadThread = excluded.leadThread,
-              slots = excluded.slots, mergeWithoutAsking = excluded.mergeWithoutAsking,
-              removedAt = NULL, updatedAt = excluded.updatedAt`,
-        ).run(
-          id,
-          request.name,
-          request.leadThread,
-          request.slots,
-          request.mergeWithoutAsking ? 1 : 0,
-          at,
-          at,
-        );
-        return id;
-      }),
-    );
+    return this.response(addRepository(db, now, request, authorized));
   }
 
   update(id: string, input: unknown, authorized: () => void) {
@@ -382,9 +394,7 @@ export class Repositories {
   }
 
   private named(name: string): RepositoryRow | undefined {
-    return this.options.db
-      .prepare("SELECT * FROM repositories WHERE name = ?")
-      .get(name) as RepositoryRow | undefined;
+    return named(this.options.db, name);
   }
 
   private repository(task: TaskRow): RepositoryRow {

@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
+import { fileURLToPath } from "node:url";
 import {
   assistantDecisionResponseSchema,
   type AssistantRepositoryTask,
@@ -23,6 +25,7 @@ import {
 } from "./fixtures.js";
 
 const api = "/api/assistant/v1";
+const cli = fileURLToPath(new URL("../server/cli.js", import.meta.url));
 const minute = 60_000;
 const lead = "lead-thread";
 
@@ -155,6 +158,39 @@ test("a repository is added once by name, whatever its case, and only as owner/r
       status,
       name,
     );
+});
+
+test("the local CLI adds a repository that the running service lists at once", async (t) => {
+  const { f, operator } = await started(t);
+  const run = (...args: string[]) =>
+    spawnSync(
+      process.execPath,
+      [cli, "repository", "add", ...args, "--data-dir", f.dataDir],
+      { encoding: "utf8" },
+    );
+  const listed = async () =>
+    assistantRepositoryListResponseSchema
+      .parse(await (await operator.get(`${api}/repositories`)).json())
+      .repositories.map(({ name, slots, mergeWithoutAsking }) => ({
+        name,
+        slots,
+        mergeWithoutAsking,
+      }));
+  const before = f.service.changeKey();
+  assert.equal(run("octo/alpha", "--lead", lead).status, 0);
+  assert.notEqual(f.service.changeKey(), before);
+  const flags = ["--merge-without-asking", "--slots", "5"];
+  assert.equal(run("octo/beta", "--lead", lead, ...flags).status, 0);
+  for (const [args, status] of [
+    [["OCTO/Alpha", "--lead", lead], 1],
+    [["octo/gamma", "--lead", lead, "--slots", "x"], 1],
+    [["octo/gamma"], 2],
+  ] as const)
+    assert.equal(run(...args).status, status, args.join(" "));
+  assert.deepEqual(await listed(), [
+    { name: "octo/alpha", slots: 3, mergeWithoutAsking: false },
+    { name: "octo/beta", slots: 5, mergeWithoutAsking: true },
+  ]);
 });
 
 test("removing a repository hides its tasks, and adding it again brings them back", async (t) => {

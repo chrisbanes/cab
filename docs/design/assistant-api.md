@@ -483,9 +483,12 @@ cab keeps the record of the tasks agents work on in the repositories the operato
 none of them: agents report, cab stores. These tasks are apart from the tasks in a thread, which
 cab's own runtime works.
 
-**The operator's part.** Only a browser session adds, changes or removes a repository; a bearer
-credential may read them and gets `403 forbidden` for the rest, so an agent cannot name itself lead
-or change the slots or merge setting.
+**The operator's part.** A browser session or the operator's local
+`cab-assistant repository add OWNER/REPO --lead THREAD [--slots N] [--merge-without-asking]` adds a
+repository, under the same rules; changing and removing stay in Settings. A bearer credential may
+read them and gets `403 forbidden` for the rest, and no MCP tool adds one, so an agent cannot name
+itself lead or change the slots or merge setting through cab's API or tools. A process with a shell
+on the cab machine can run the command, as it can already issue credentials.
 
 ```ts
 repository = {

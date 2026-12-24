@@ -8,10 +8,12 @@ import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { ApiError } from "./assistant.js";
 import { PasswordAuth, servedOrigins } from "./auth.js";
 import {
   type AssistantDecision,
   assistantApiVersion,
+  assistantRepositoryCreateSchema,
   CREDENTIAL_TOKEN_PATTERN,
   type OutsideSource,
   outsideSourceAsSentSchema,
@@ -38,6 +40,7 @@ import {
   withdrawDecision,
 } from "./outside-client.js";
 import { type Evidence, evidenceSchema, refusalIssues } from "./questions.js";
+import { addRepository } from "./repositories.js";
 import { AssistantService, acquire, readConfig } from "./service.js";
 import {
   installedJob,
@@ -80,6 +83,8 @@ Commands:
   credential issue --name NAME --scope read|read-write [--app t3|github|web]...
                                     --app: an app its asks may name with ask --from
   credential revoke --id ID
+  repository add OWNER/REPO --lead THREAD [--slots N] [--merge-without-asking]
+                                    Add a repository, as Settings does (3 slots, asks before merging)
   watch import FILE [--active]      Add the watch FILE describes, paused unless --active
   watch export ID                   Print a watch as a watch file (see docs/watch-files.md)
   service install [--port N] [--origin URL]... [--label LABEL]
@@ -179,6 +184,9 @@ const parse = (argv: string[]) =>
       scope: { type: "string" },
       app: { type: "string", multiple: true },
       id: { type: "string" },
+      lead: { type: "string" },
+      slots: { type: "string" },
+      "merge-without-asking": { type: "boolean" },
       label: { type: "string" },
       version: { type: "boolean" },
       active: { type: "boolean" },
@@ -243,7 +251,7 @@ async function main(argv: string[]): Promise<number> {
   const [command, action] = positionals;
   // Maintenance commands touch only what they change: never the runner or its recovery,
   // so they are safe while `serve` runs. The one exception is a pending schema migration,
-  // which `credential` and `watch` apply only while holding the data-directory lock.
+  // which `credential`, `repository` and `watch` apply only while holding the data-directory lock.
   if (command === "password") {
     await mkdir(dataDir, { recursive: true, mode: 0o700 });
     const authFile = join(dataDir, "auth.json");
@@ -418,6 +426,35 @@ async function main(argv: string[]): Promise<number> {
         console.error("No such credential.");
         return 1;
       }
+      return 0;
+    });
+  }
+  if (command === "repository" && action === "add") {
+    const [, , name, ...extra] = positionals;
+    if (!name || extra.length || values.lead === undefined) {
+      console.error(usage);
+      return 2;
+    }
+    const request = assistantRepositoryCreateSchema.safeParse({
+      name,
+      leadThread: values.lead,
+      slots: values.slots === undefined ? undefined : Number(values.slots),
+      mergeWithoutAsking: values["merge-without-asking"],
+    });
+    if (!request.success) {
+      console.error(
+        refusalIssues(request.error.issues)
+          .map((issue) => `${issue.path.join(".")}: ${issue.message}`)
+          .join("; "),
+      );
+      return 1;
+    }
+    const { leadThread, slots, mergeWithoutAsking } = request.data;
+    return withDatabase(dataDir, (db) => {
+      addRepository(db, Date.now, request.data);
+      console.log(
+        `Added ${request.data.name}: lead ${leadThread}, ${slots} slots, merge without asking ${mergeWithoutAsking ? "on" : "off"}.`,
+      );
       return 0;
     });
   }
@@ -1027,7 +1064,13 @@ main(process.argv.slice(2)).then(
     process.exitCode = code;
   },
   (error: unknown) => {
-    console.error(error instanceof Error ? error.message : String(error));
+    console.error(
+      error instanceof ApiError && error.detail
+        ? error.detail
+        : error instanceof Error
+          ? error.message
+          : String(error),
+    );
     process.exitCode = 1;
   },
 );

@@ -58,6 +58,7 @@ other developers, after a two-week own-use pilot
   never changes an alert.
 - **Repository tasks
   ([#2327](https://github.com/chrisbanes/cab/issues/2327)).** Add a GitHub repository in Settings,
+  or with `cab-assistant repository add` on the cab machine,
   with the T3 Code thread that leads it, its slots and whether it merges without asking. Agents then
   keep its tasks in cab with the `cab_add_task`, `cab_update_task` and `cab_list_tasks`
   [tools](docs/mcp.md#repository-tasks), following the `cab-lead` and `cab-task`
@@ -267,6 +268,13 @@ npm run assistant -- credential issue --name NAME --scope read-write
 
 A script or agent that holds a `read-write` credential can ask you a decision in Today
 and wait for your answer with `cab-assistant ask` ([asking from outside cab](docs/ask.md)).
+
+Add a repository from the cab machine, as Settings does (`--slots` and
+`--merge-without-asking` are optional):
+
+```sh
+npm run assistant -- repository add OWNER/REPO --lead THREAD
+```
 
 Share or back up a watch, part of the frozen execution, as a file with `watch export` and
 `watch import` ([watch files](docs/watch-files.md)).

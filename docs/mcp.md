@@ -384,10 +384,11 @@ its questions without seeing your decisions or threads.
 
 ### Repository tasks
 
-These keep the record of an agent's work in a repository you added in Settings › Repositories.
+These keep the record of an agent's work in a repository you added in Settings › Repositories or
+with `cab-assistant repository add` on the cab machine.
 cab stores what agents report and runs nothing. The rules, fields and what cab checks for itself are
-in [assistant API v1](design/assistant-api.md#repositories). An agent cannot add a repository, or
-change its lead, slots or merge setting.
+in [assistant API v1](design/assistant-api.md#repositories). No tool or credential adds a repository,
+or changes its lead, slots or merge setting.
 
 | Tool              | Takes                                                                    |
 | ----------------- | ------------------------------------------------------------------------ |
