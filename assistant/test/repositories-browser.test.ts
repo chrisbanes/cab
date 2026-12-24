@@ -262,6 +262,36 @@ test("on a phone a task opens from the list, goes back to it, and nothing runs o
   await row.waitFor();
 });
 
+test("on a phone an opened task takes focus without an outline, and its controls keep theirs", async (t, browser) => {
+  const { page, working } = await twoRepositories(t, browser);
+  await page.setViewportSize({ width: 375, height: 740 });
+  const focused = () =>
+    page.evaluate(() => {
+      const element = document.activeElement!;
+      return {
+        id: element.id,
+        inPane: element.closest(".today-detail > .decision") !== null,
+        outline: getComputedStyle(element).outlineStyle,
+      };
+    });
+  await page.locator(`#today-row-${working.id}`).press("Enter");
+  await page.locator(`#task-${working.id}:focus`).waitFor();
+  assert.equal((await focused()).outline, "none");
+  await page.keyboard.press("Tab");
+  const control = await focused();
+  assert.notEqual(control.id, `task-${working.id}`);
+  assert.ok(control.inPane);
+  assert.notEqual(control.outline, "none");
+  // The two-column layout keeps the pane's outline.
+  await page.setViewportSize({ width: 1200, height: 740 });
+  await page.locator(`#task-${working.id}`).focus();
+  assert.deepEqual(await focused(), {
+    id: `task-${working.id}`,
+    inPane: true,
+    outline: "solid",
+  });
+});
+
 test("Settings adds, changes, removes and restores a repository, and Today without one looks as before", async (t, browser) => {
   const { page, web } = await signedInPage(t, browser, "/settings");
   const section = page.getByRole("region", { name: "Repositories" });

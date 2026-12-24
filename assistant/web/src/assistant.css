@@ -1698,6 +1698,11 @@ input:checked + .decision-check {
     padding-block: var(--space-12);
   }
 
+  /* The pane takes focus from code; the controls inside keep their outline. */
+  .today-detail > .decision:focus-visible {
+    outline: none;
+  }
+
   .today-row-title {
     font-size: 15px;
     white-space: normal;
