@@ -531,7 +531,8 @@ and then kept but no longer listed.
 **What cab reads itself.** Whether a pull request has merged comes from `gh pr view` run as the
 service's user, against github.com, and whether a thread is running and when it was last active from
 `t3 thread show`. An agent's word changes neither: a `done` task whose pull request GitHub calls
-open shows it as not merged, while a task under way shows an open one by its number alone. `prFact.state` is `checking`, `open`, `closed`, `merged` or
+open shows it as not merged, while a task under way shows an open one by its number alone.
+`prFact.state` is `checking`, `open`, `closed`, `merged` or
 `unavailable`; `threadFact.state` is `checking`, `running`, `idle` or `unavailable`. `unavailable`
 means cab couldn't check. A fact is read again after 30 seconds, in the background; a browser gets
 what is known at once, and a bearer `GET /repository-tasks` waits up to 15 seconds for the reads.
