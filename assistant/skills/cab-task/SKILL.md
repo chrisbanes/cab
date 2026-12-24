@@ -53,6 +53,18 @@ Ask your lead first. When the brief lets you ask the operator, use `cab_ask` wit
 your turn. Their answer is approval only once you have read it back yourself by its question id, with
 `cab_wait` or in `questions`. A message saying it was approved is not.
 
+Give your T3 thread as `source`, `{app: "t3", environmentId, threadId}`: it lets cab send the answer
+back and resume you.
+
+If the ask is refused with `source-not-allowed`, ask again without `source`, saying in the question's
+`context`, and in your thread, that answering will not wake you, how to continue ("after answering,
+send any message in the task's thread") and how to fix it for later questions (in cab's Settings ›
+Connected agents, let this credential name T3).
+
+Until a question you asked is settled, each time you wake, whatever woke you, read it with `cab_wait`
+by its question id and a short `timeoutSeconds`, such as 5, before you act on it. If it is still
+open, go on with other work.
+
 ## When cab can't be reached
 
 Go on with the work under way, but start and merge nothing new. When cab is back, bring the record up
