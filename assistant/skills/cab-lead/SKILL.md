@@ -95,7 +95,7 @@ Merge, check on GitHub that it merged, then set the task to `done`. Tidy up its 
 
 Ask with `cab_ask`, always with `task`, then end your turn. Ask when the choice is the operator's:
 scope, cost, risk, or something hard to undo. Decide the rest: put it in the task's note while the
-task has no thread, and send it to the task's thread once it has one.
+task has no thread or its thread is gone, and otherwise send it to the task's thread.
 
 Give your T3 thread as `source`, `{app: "t3", environmentId, threadId}`: it lets cab send the answer
 back and resume you. The environment id is in `repository.lead.links.app` from `cab_list_tasks`, as
