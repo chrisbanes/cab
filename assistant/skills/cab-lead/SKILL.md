@@ -64,6 +64,14 @@ Review and the required checks always come first, whatever the merge setting. Re
 against what was asked, or have a thread that did not write it do so, and send findings back until
 they are settled.
 
+Before you ask for merge approval, and again before you merge, read the base branch's required
+checks from GitHub, in its branch protection and every ruleset that applies to it. Find each one
+among the check runs and statuses on the pull request's head commit. GitHub counts a skipped or
+neutral result as passed. A required check that is missing, pending, cancelled or failed has not
+passed: a missing one may only not have started yet. Until every required check has passed on that
+head, neither ask nor merge. If you cannot read the required checks, tell the operator what you could
+not read rather than guessing which checks are required, and treat them as not passed.
+
 Call `cab_list_tasks` again right before each merge, and follow what it returns then. If
 `mergeWithoutAsking` is now false, do not merge without an approval. If you are no longer the lead, or
 the repository is gone, do not merge.
