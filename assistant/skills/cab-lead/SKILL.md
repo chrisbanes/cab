@@ -55,9 +55,11 @@ operator tells you to start it, in this thread or in an answer in cab; then move
    that title before you launch: an earlier launch may not have been recorded.
 3. Set the task's `thread` and stage with `cab_update_task`.
 
-The task's own agent then keeps its stage, note and pull request up to date. Correct the record when
-you see it is wrong, and set `stopped` with the reason when a task cannot go on. Small work you do
-yourself follows `cab-task` too.
+The task's own agent then keeps its stage, note and pull request up to date, and the note is its
+alone. Write the note before the task has a thread, and after that only to stop or hold the task,
+with the reason, or when its thread is gone. Correct other fields when you see they are wrong, and
+send your later decisions about the task to its thread as a message. Small work you do yourself
+follows `cab-task` too, and its note is yours.
 
 ## Review and merge
 
@@ -92,7 +94,8 @@ Merge, check on GitHub that it merged, then set the task to `done`. Tidy up its 
 ## Asking
 
 Ask with `cab_ask`, always with `task`, then end your turn. Ask when the choice is the operator's:
-scope, cost, risk, or something hard to undo. Decide the rest and put it in the task's note.
+scope, cost, risk, or something hard to undo. Decide the rest: put it in the task's note while the
+task has no thread, and send it to the task's thread once it has one.
 
 Give your T3 thread as `source`, `{app: "t3", environmentId, threadId}`: it lets cab send the answer
 back and resume you. The environment id is in `repository.lead.links.app` from `cab_list_tasks`, as
