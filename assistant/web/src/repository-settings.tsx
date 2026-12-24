@@ -1,4 +1,11 @@
-import { type FormEvent, useCallback, useId, useState } from "react";
+import {
+  type FormEvent,
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import {
   type AssistantRepository,
   type AssistantRepositoryUpdate,
@@ -8,7 +15,12 @@ import {
 import { ClientError } from "./api.js";
 import type { AssistantClient } from "./assistant-api.js";
 import { Button, ResourceStatus } from "./components.js";
-import { repositoryRefusal, threadIdFrom } from "./repository-presentation.js";
+import {
+  repositoryRefusal,
+  type ThreadListing,
+  threadIdFrom,
+  threadListNote,
+} from "./repository-presentation.js";
 import { useResource } from "./resource.js";
 import { Alert } from "./ui/alert.js";
 
@@ -16,6 +28,7 @@ const defaults: AssistantRepositoryUpdate = {
   leadThread: "",
   slots: repositorySlotLimits.default,
   mergeWithoutAsking: false,
+  t3Project: null,
 };
 
 /** Runs one request at a time and says why it was refused; a sign-in that ended is the app's to handle. */
@@ -49,31 +62,157 @@ function useRequest(action: "add" | "save" | "remove") {
   };
 }
 
+/** The thread list's last option; parentheses never appear in a thread id. */
+const pasteOption = "(paste)";
+
 /** A repository's settings, as Add and each repository's own form take them. */
 function RepositoryFields({
   settings,
+  client,
   onChange,
 }: {
   settings: AssistantRepositoryUpdate;
+  client: AssistantClient;
   onChange: (settings: AssistantRepositoryUpdate) => void;
 }) {
   const id = useId();
+  const [pasteChosen, setPasteChosen] = useState(false);
+  const [listing, setListing] = useState<ThreadListing | null>(null);
+  const listingRequest = useRef<AbortController | null>(null);
+  const list = useCallback(
+    async (folder: string) => {
+      listingRequest.current?.abort();
+      const request = new AbortController();
+      listingRequest.current = request;
+      setListing("loading");
+      try {
+        const listed = await client.readT3Threads(folder, request.signal);
+        if (!request.signal.aborted) setListing(listed);
+      } catch (error) {
+        if (request.signal.aborted) return;
+        const code = error instanceof ClientError ? error.code : "unavailable";
+        setListing(
+          code === "unauthenticated"
+            ? null
+            : code === "invalid-input"
+              ? "invalid"
+              : {
+                  apiVersion: 1,
+                  available: false,
+                  reason: "unavailable",
+                  threads: [],
+                },
+        );
+      }
+    },
+    [client],
+  );
+  // A saved folder lists its threads as the form opens.
+  const savedFolder = useRef(settings.t3Project);
+  useEffect(() => {
+    if (savedFolder.current) void list(savedFolder.current);
+    return () => listingRequest.current?.abort();
+  }, [list]);
+  const folder = settings.t3Project?.trim() ?? "";
+  const listFolder = () => {
+    if (folder) void list(folder);
+  };
+  const note = threadListNote(listing);
+  const threads =
+    typeof listing === "object" && listing?.available
+      ? listing.threads
+      : undefined;
+  const listed = threads?.length ? threads : undefined;
+  // A lead not in the list, such as one saved earlier, is shown pasted.
+  const pasting =
+    pasteChosen ||
+    (settings.leadThread !== "" &&
+      !listed?.some(({ threadId }) => threadId === settings.leadThread));
   return (
     <>
-      <label className="field body" htmlFor={`${id}-lead`}>
-        Lead's T3 thread
+      <label className="field body" htmlFor={`${id}-project`}>
+        T3 project folder
         <input
-          id={`${id}-lead`}
+          id={`${id}-project`}
           data-slot="input"
-          value={settings.leadThread}
-          placeholder="Thread ID or T3 Code link"
+          value={settings.t3Project ?? ""}
+          placeholder="/path/to/checkout"
+          autoCapitalize="none"
           autoComplete="off"
+          spellCheck={false}
           onChange={(event) =>
-            onChange({ ...settings, leadThread: event.target.value })
+            onChange({ ...settings, t3Project: event.target.value || null })
           }
-          required
+          onKeyDown={(event) => {
+            // Enter lists the folder's threads rather than submitting the form.
+            if (event.key === "Enter") {
+              event.preventDefault();
+              listFolder();
+            }
+          }}
         />
       </label>
+      <div className="repository-project-list">
+        <Button
+          type="button"
+          variant="secondary"
+          disabled={!folder || listing === "loading"}
+          onClick={listFolder}
+        >
+          List threads
+        </Button>
+        {note && (
+          <p className="body muted" role="status">
+            {note}
+          </p>
+        )}
+      </div>
+      {listed && (
+        <label className="field body" htmlFor={`${id}-lead-list`}>
+          Lead's T3 thread
+          <select
+            id={`${id}-lead-list`}
+            data-slot="native-select"
+            value={pasting ? pasteOption : settings.leadThread}
+            onChange={(event) => {
+              const chosen = event.target.value;
+              setPasteChosen(chosen === pasteOption);
+              if (chosen !== pasteOption)
+                onChange({ ...settings, leadThread: chosen });
+            }}
+            required
+          >
+            <option value="" disabled>
+              Choose a thread
+            </option>
+            {listed.map(({ threadId, title }) => (
+              <option key={threadId} value={threadId}>
+                {title}
+              </option>
+            ))}
+            <option value={pasteOption}>Paste a thread ID or link</option>
+          </select>
+        </label>
+      )}
+      {/* Kept mounted when the list arrives, so typing in it is never interrupted. */}
+      {(!listed || pasting) && (
+        <label className="field body" htmlFor={`${id}-lead`}>
+          {listed ? "Thread ID or link" : "Lead's T3 thread"}
+          <input
+            id={`${id}-lead`}
+            data-slot="input"
+            value={settings.leadThread}
+            placeholder="Thread ID or T3 Code link"
+            autoComplete="off"
+            onChange={(event) => {
+              // Typed here, it stays here until a thread is chosen from the list.
+              setPasteChosen(true);
+              onChange({ ...settings, leadThread: event.target.value });
+            }}
+            required
+          />
+        </label>
+      )}
       <label className="field body" htmlFor={`${id}-slots`}>
         Slots
         <input
@@ -107,6 +246,7 @@ function RepositoryFields({
 const sent = (settings: AssistantRepositoryUpdate) => ({
   ...settings,
   leadThread: threadIdFrom(settings.leadThread),
+  t3Project: settings.t3Project?.trim() || null,
 });
 
 /** Settings › Repositories: the repositories whose agents keep their tasks in cab. */
@@ -128,6 +268,8 @@ export function RepositorySettings({
   const [name, setName] = useState("");
   const [settings, setSettings] = useState(defaults);
   const [removed, setRemoved] = useState<string | null>(null);
+  // Starts Add's fields again once a repository is added, the thread list's choice too.
+  const [addKey, setAddKey] = useState(0);
   const adding = useRequest("add");
   const nameId = useId();
   const add = (event: FormEvent) => {
@@ -140,6 +282,7 @@ export function RepositorySettings({
         );
         setName("");
         setSettings(defaults);
+        setAddKey((key) => key + 1);
         setRemoved(null);
       } finally {
         // After any outcome: one whose response was lost may still have added it.
@@ -215,7 +358,12 @@ export function RepositorySettings({
               required
             />
           </label>
-          <RepositoryFields settings={settings} onChange={setSettings} />
+          <RepositoryFields
+            key={addKey}
+            settings={settings}
+            client={client}
+            onChange={setSettings}
+          />
         </fieldset>
         {adding.notice}
         <div className="decision-actions">
@@ -245,6 +393,7 @@ function RepositoryItem({
     leadThread: repository.leadThread,
     slots: repository.slots,
     mergeWithoutAsking: repository.mergeWithoutAsking,
+    t3Project: repository.t3Project,
   };
   const [settings, setSettings] = useState<AssistantRepositoryUpdate>(saved);
   const saving = useRequest("save");
@@ -274,7 +423,11 @@ function RepositoryItem({
       >
         <h3>{repository.name}</h3>
         <fieldset className="settings-fields" disabled={busy}>
-          <RepositoryFields settings={settings} onChange={setSettings} />
+          <RepositoryFields
+            settings={settings}
+            client={client}
+            onChange={setSettings}
+          />
         </fieldset>
         {saving.notice}
         {removing.notice}

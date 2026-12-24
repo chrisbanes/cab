@@ -4,6 +4,7 @@ import {
   ApiError,
   type AssistantAccess,
   receipted,
+  threadTitle,
   validated,
 } from "./assistant.js";
 import {
@@ -21,7 +22,9 @@ import {
   assistantRepositoryTasksResponseSchema,
   assistantRepositoryTaskUpdateSchema,
   assistantRepositoryUpdateSchema,
+  assistantT3ThreadListResponseSchema,
   type RepositoryTaskStage,
+  t3IdSchema,
   repositoryTaskChangesSchema,
   repositoryTaskFilesSchema,
   repositoryTaskWaitsForSchema,
@@ -48,6 +51,7 @@ interface RepositoryRow {
   leadThread: string;
   slots: number;
   mergeWithoutAsking: 0 | 1;
+  t3Project: string | null;
   removedAt: number | null;
   createdAt: number;
   updatedAt: number;
@@ -91,6 +95,8 @@ export interface RepositoriesOptions {
   facts: RepositoryFacts;
   /** `config.json`'s `sources.t3.webUrl`. */
   t3WebUrl: () => string | undefined;
+  /** The configured secret values; undefined while they cannot be read. */
+  exclusions: () => readonly string[] | undefined;
   /** The questions about a repository's tasks. */
   questions: (
     repositoryId: string,
@@ -122,17 +128,18 @@ export function addRepository(
     const id = prior?.id ?? randomUUID(),
       at = now();
     db.prepare(
-      `INSERT INTO repositories (id, name, leadThread, slots, mergeWithoutAsking, removedAt, createdAt, updatedAt)
-        VALUES (?, ?, ?, ?, ?, NULL, ?, ?)
+      `INSERT INTO repositories (id, name, leadThread, slots, mergeWithoutAsking, t3Project, removedAt, createdAt, updatedAt)
+        VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?)
         ON CONFLICT (id) DO UPDATE SET name = excluded.name, leadThread = excluded.leadThread,
           slots = excluded.slots, mergeWithoutAsking = excluded.mergeWithoutAsking,
-          removedAt = NULL, updatedAt = excluded.updatedAt`,
+          t3Project = excluded.t3Project, removedAt = NULL, updatedAt = excluded.updatedAt`,
     ).run(
       id,
       request.name,
       request.leadThread,
       request.slots,
       request.mergeWithoutAsking ? 1 : 0,
+      request.t3Project,
       at,
       at,
     );
@@ -153,7 +160,7 @@ export class Repositories {
     return validated(assistantRepositoryListResponseSchema, {
       apiVersion: assistantApiVersion,
       repositories: this.added().map((row) => ({
-        ...shownRepository(row),
+        ...shownRepository(row, excluded),
         leadThread: safe(row.leadThread, excluded),
       })),
     });
@@ -161,23 +168,26 @@ export class Repositories {
 
   add(input: unknown, authorized: () => void) {
     const request = assistantRepositoryCreateSchema.parse(input);
+    this.checkProject(request.t3Project);
     const { db, now } = this.options;
     return this.response(addRepository(db, now, request, authorized));
   }
 
   update(id: string, input: unknown, authorized: () => void) {
     const request = assistantRepositoryUpdateSchema.parse(input);
+    this.checkProject(request.t3Project);
     const { db, now } = this.options;
     transaction(db, () => {
       authorized();
       const { changes } = db
         .prepare(
-          "UPDATE repositories SET leadThread = ?, slots = ?, mergeWithoutAsking = ?, updatedAt = ? WHERE id = ? AND removedAt IS NULL",
+          "UPDATE repositories SET leadThread = ?, slots = ?, mergeWithoutAsking = ?, t3Project = ?, updatedAt = ? WHERE id = ? AND removedAt IS NULL",
         )
         .run(
           request.leadThread,
           request.slots,
           request.mergeWithoutAsking ? 1 : 0,
+          request.t3Project,
           now(),
           id,
         );
@@ -339,7 +349,10 @@ export class Repositories {
   async overview(access: AssistantAccess): Promise<AssistantRepositoryTasks[]> {
     const environmentId = await this.environmentId();
     const excluded = await access.exclusions("");
-    return this.added().map((row) => this.shown(row, excluded, environmentId));
+    const webUrl = this.options.t3WebUrl();
+    return this.added().map((row) =>
+      this.shown(row, excluded, environmentId, webUrl),
+    );
   }
 
   /**
@@ -364,13 +377,18 @@ export class Repositories {
     const environmentId = await this.environmentId();
     if (wait) {
       // Reading it starts the refreshes; the second read below has their results.
-      this.shown(find(), [], environmentId);
+      this.shown(find(), [], environmentId, undefined);
       await this.options.facts.settled(factsWaitMs);
     }
     const excluded = await access.exclusions("");
     const row = find();
     const questions = await this.options.questions(row.id, access);
-    const repository = this.shown(find(), excluded, environmentId);
+    const repository = this.shown(
+      find(),
+      excluded,
+      environmentId,
+      this.options.t3WebUrl(),
+    );
     const listed = new Set(repository.tasks.map((task) => task.id));
     return validated(assistantRepositoryTasksResponseSchema, {
       apiVersion: assistantApiVersion,
@@ -379,6 +397,57 @@ export class Repositories {
         (q) => q.repositoryTask && listed.has(q.repositoryTask.id),
       ),
     });
+  }
+
+  /**
+   * The open threads of the T3 project holding `project`, a folder on this machine, that Settings
+   * offers as a repository's lead, with titles safe to show; one whose id or link holds a secret, or
+   * whose id isn't one a lead may be, is left out.
+   */
+  async t3Threads(project: string, access: AssistantAccess) {
+    const [environmentId, listing] = await Promise.all([
+      this.environmentId(),
+      this.options.facts.openThreads(project),
+    ]);
+    const unavailable = (reason: "no-project" | "unavailable") =>
+      validated(assistantT3ThreadListResponseSchema, {
+        apiVersion: assistantApiVersion,
+        available: false,
+        reason,
+        threads: [],
+      });
+    if (listing === "no-project") return unavailable(listing);
+    // Without the exclusions no title or link can be checked, so none is offered.
+    const excluded =
+      environmentId !== undefined && listing !== "unavailable"
+        ? await access.exclusions("")
+        : undefined;
+    if (!excluded || typeof listing === "string")
+      return unavailable("unavailable");
+    const webUrl = this.options.t3WebUrl();
+    return validated(assistantT3ThreadListResponseSchema, {
+      apiVersion: assistantApiVersion,
+      available: true,
+      threads: listing.flatMap(({ threadId, title }) =>
+        t3IdSchema.safeParse(threadId).success &&
+        this.links(threadId, excluded, environmentId, webUrl)
+          ? [{ threadId, title: listedTitle(title, threadId, excluded) }]
+          : [],
+      ),
+    });
+  }
+
+  /** Refuses a T3 project folder holding a secret, as a task's text is refused. */
+  private checkProject(project: string | null): void {
+    if (project === null) return;
+    const excluded = this.options.exclusions();
+    if (!excluded) throw new ApiError(503, "unavailable");
+    if (!intact([project], excluded))
+      throw new ApiError(
+        400,
+        "invalid-input",
+        "A repository's T3 project folder may not hold a secret.",
+      );
   }
 
   private environmentId() {
@@ -410,7 +479,11 @@ export class Repositories {
     if (!row) throw new ApiError(404, "not-found");
     return validated(assistantRepositoryResponseSchema, {
       apiVersion: assistantApiVersion,
-      repository: shownRepository(row),
+      // The folder was checked as it was saved; one saved earlier is shown as every read shows it.
+      repository: shownRepository(
+        row,
+        row.t3Project === null ? undefined : this.options.exclusions(),
+      ),
     });
   }
 
@@ -437,6 +510,7 @@ export class Repositories {
         this.repository(row).name,
         excluded,
         environmentId,
+        this.options.t3WebUrl(),
       ),
     });
   }
@@ -497,6 +571,7 @@ export class Repositories {
     row: RepositoryRow,
     excluded: readonly string[] | undefined,
     environmentId: string | undefined,
+    webUrl: string | undefined,
   ): AssistantRepositoryTasks {
     const { db, now, facts } = this.options;
     const tasks = db
@@ -508,7 +583,7 @@ export class Repositories {
     // An idle lead is normal, so nothing is asked about it.
     const lead = underWay.length ? facts.thread(row.leadThread) : null;
     return {
-      ...shownRepository(row),
+      ...shownRepository(row, excluded),
       leadThread: safe(row.leadThread, excluded),
       lead: {
         status: lead
@@ -523,10 +598,10 @@ export class Repositories {
             )
           : "idle",
         lastActiveAt: lead?.lastActiveAt ?? null,
-        links: this.links(row.leadThread, excluded, environmentId),
+        links: this.links(row.leadThread, excluded, environmentId, webUrl),
       },
       tasks: tasks.map((task) =>
-        this.shownTask(task, row.name, excluded, environmentId),
+        this.shownTask(task, row.name, excluded, environmentId, webUrl),
       ),
     };
   }
@@ -536,6 +611,7 @@ export class Repositories {
     repository: string,
     excluded: readonly string[] | undefined,
     environmentId: string | undefined,
+    webUrl: string | undefined,
   ): AssistantRepositoryTask {
     const { db, facts } = this.options;
     const shown = (text: string) => safe(text, excluded);
@@ -571,7 +647,7 @@ export class Repositories {
       threadLinks:
         task.thread === null
           ? null
-          : this.links(task.thread, excluded, environmentId),
+          : this.links(task.thread, excluded, environmentId, webUrl),
       threadFact:
         task.thread === null || finished(task.stage)
           ? null
@@ -616,11 +692,12 @@ export class Repositories {
     threadId: string,
     excluded: readonly string[] | undefined,
     environmentId: string | undefined,
+    webUrl: string | undefined,
   ) {
     if (environmentId === undefined) return null;
     const { links } = shownSource(
       { app: "t3", environmentId, threadId },
-      this.options.t3WebUrl(),
+      webUrl,
     );
     return intact(
       [threadId, links.app, links.web].filter((link) => link !== null),
@@ -634,6 +711,25 @@ export class Repositories {
 /** Stored text as it may be shown, against the exclusions; none read means none of it may. */
 function safe(text: string, excluded: readonly string[] | undefined): string {
   return (excluded && sanitizeText(text, excluded)) ?? withheld;
+}
+
+/**
+ * A T3 thread's title as Settings may show it: redacted, on one line without control or bidi-control
+ * characters, and cut as a thread's title is. The cut comes after redaction, so it can't leave part
+ * of a secret that redaction would no longer recognize.
+ */
+function listedTitle(
+  title: string,
+  threadId: string,
+  excluded: readonly string[],
+): string {
+  // Redacted as T3 gave it, then again once cleaned, as a secret split by a stripped character is whole
+  // again only then.
+  const plain = safe(title, excluded)
+    .replace(/\p{Bidi_Control}/gu, "")
+    .replace(/[\p{Cc}\s]+/gu, " ")
+    .trim();
+  return threadTitle(safe(plain || threadId, excluded));
 }
 
 /**
@@ -687,13 +783,18 @@ function stored(row: TaskRow) {
   } satisfies z.infer<typeof assistantRepositoryTaskUpdateSchema>;
 }
 
-function shownRepository(row: RepositoryRow): AssistantRepository {
+/** A repository as reads show it; its T3 project folder redacted, or withheld without exclusions. */
+function shownRepository(
+  row: RepositoryRow,
+  excluded: readonly string[] | undefined,
+): AssistantRepository {
   return {
     id: row.id,
     name: row.name,
     leadThread: row.leadThread,
     slots: row.slots,
     mergeWithoutAsking: row.mergeWithoutAsking === 1,
+    t3Project: row.t3Project === null ? null : safe(row.t3Project, excluded),
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };

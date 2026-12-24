@@ -228,6 +228,7 @@ export class AssistantService {
       now,
       facts: this.facts,
       t3WebUrl: () => this.config()?.sources?.t3?.webUrl,
+      exclusions: () => this.exclusions(),
       questions: (id, access) => this.assistant.repositoryQuestions(id, access),
     });
     this.runner = new Runner({

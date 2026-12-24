@@ -152,6 +152,8 @@ const t3Id = z
   .string()
   .regex(/^[A-Za-z0-9._:%-]{1,256}$/)
   .refine((id) => !/^(?:\.|%2e){1,2}$/i.test(id), "must name a thread");
+/** A T3 thread or environment id, as a repository's lead and an outside ask's source take it. */
+export const t3IdSchema = t3Id;
 /** Where an outside ask came from: the app and what cab needs to open it (and later reply). */
 const sourceSchema = (url: typeof secureUrl | typeof acceptedUrl) =>
   z.discriminatedUnion("app", [
@@ -457,6 +459,12 @@ export const repositoryNameSchema = z
     "must be owner/repo",
   );
 export const repositorySlotLimits = { min: 1, max: 20, default: 3 } as const;
+/** A folder on the cab machine, inside the T3 project whose threads a lead is chosen from. */
+export const t3ProjectSchema = z
+  .string()
+  .max(1024)
+  .refine((path) => path.startsWith("/"), "must be an absolute path")
+  .refine((path) => !/\p{Cc}/u.test(path), "must hold no control characters");
 const repositorySettings = {
   /** The T3 thread that leads it. */
   leadThread: t3Id,
@@ -468,6 +476,8 @@ const repositorySettings = {
     .max(repositorySlotLimits.max),
   /** Whether approving a task's start also covers its merge. */
   mergeWithoutAsking: z.boolean(),
+  /** The folder Settings lists the lead's thread from; null for none. */
+  t3Project: t3ProjectSchema.nullable().default(null),
 };
 /** The operator adds a repository, or brings a removed one back with its tasks. */
 export const assistantRepositoryCreateSchema = z
@@ -493,8 +503,9 @@ export const assistantRepositorySchema = z
     id: uuid,
     name: z.string(),
     ...repositorySettings,
-    /** A shown value: the withheld text is not a thread id. */
+    /** Shown values: the withheld text is not a thread id or a path. */
     leadThread: z.string(),
+    t3Project: z.string().nullable(),
     createdAt: timestamp,
     updatedAt: timestamp,
   })
@@ -512,6 +523,34 @@ export const assistantRepositoryListResponseSchema = z
     repositories: z.array(assistantRepositorySchema),
   })
   .strict();
+/**
+ * The open T3 threads of the project holding a folder on this machine, newest first, for Settings to
+ * offer as a repository's lead. Unavailable, with no threads, for `no-project` when no T3 project holds
+ * the folder, and `unavailable` when T3's list, its environment id or the secrets to redact can't be read.
+ */
+const listedThreadSchema = z
+  .object({ threadId: t3Id, title: z.string() })
+  .strict();
+export const assistantT3ThreadListResponseSchema = z.union([
+  z
+    .object({
+      apiVersion: z.literal(assistantApiVersion),
+      available: z.literal(true),
+      threads: z.array(listedThreadSchema),
+    })
+    .strict(),
+  z
+    .object({
+      apiVersion: z.literal(assistantApiVersion),
+      available: z.literal(false),
+      reason: z.enum(["no-project", "unavailable"]),
+      threads: z.array(listedThreadSchema).max(0),
+    })
+    .strict(),
+]);
+export type AssistantT3ThreadList = z.infer<
+  typeof assistantT3ThreadListResponseSchema
+>;
 
 /** Where a repository task stands, as the agent working it last said. */
 export const repositoryTaskStageSchema = z.enum([

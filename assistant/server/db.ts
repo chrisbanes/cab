@@ -421,6 +421,8 @@ export const migrations: readonly string[] = [
   -- The repository task an outside question is about; null for one asked without.
   ALTER TABLE outside_tasks ADD COLUMN repositoryTaskId TEXT REFERENCES repository_tasks(id);
   CREATE INDEX outside_tasks_repository_task ON outside_tasks(repositoryTaskId);`,
+  // The folder on the cab machine whose T3 project Settings lists a repository's lead threads from.
+  `ALTER TABLE repositories ADD COLUMN t3Project TEXT;`,
 ];
 
 /** The newest schema this build writes. */

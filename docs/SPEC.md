@@ -3716,8 +3716,10 @@ folded, and the browser remembers each choice. Keyboard movement and the questio
 itself skip folded items; opening an item's address unfolds its section.
 
 The operator can add GitHub repositories, each with the T3 thread that leads it, its slots and whether
-it merges without asking. Outside agents then keep those repositories' tasks in cab. Today shows the
-open questions no snooze hides in one Needs you section, in the order above, and every task in one
+it merges without asking. Settings lists the open threads of the T3 project holding a folder the
+operator names for a repository, to choose its lead from, and takes a pasted thread id or link
+instead. Outside agents then keep those repositories' tasks in cab. Today shows the open questions
+no snooze hides in one Needs you section, in the order above, and every task in one
 Tasks panel: those under way, stopped, up next, held, then finished today. Each task's row says its
 stage, repository, pull request and time. A filter keeps to one repository. A question about a task
 names it, while it waits and once it is answered. Opening a task shows its progress, details, the

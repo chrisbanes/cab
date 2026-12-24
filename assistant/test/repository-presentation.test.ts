@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { AssistantRepositoryTask } from "../server/contracts.js";
+import type {
+  AssistantRepositoryTask,
+  AssistantT3ThreadList,
+} from "../server/contracts.js";
 import {
   changesNote,
   leadNote,
@@ -8,6 +11,7 @@ import {
   repositoryRefusal,
   taskFacts,
   threadIdFrom,
+  threadListNote,
   threadNote,
 } from "../web/src/repository-presentation.js";
 
@@ -140,5 +144,42 @@ test("a refused repository says which field to fix", () => {
   assert.equal(
     repositoryRefusal("save", "unavailable"),
     "Couldn't save the repository. Try again.",
+  );
+});
+
+test("listing a T3 project folder's threads says what came of it, and nothing once threads are listed", () => {
+  const unavailable = (
+    reason: "no-project" | "unavailable",
+  ): AssistantT3ThreadList => ({
+    apiVersion: 1,
+    available: false,
+    reason,
+    threads: [],
+  });
+  const listed = (
+    threads: { threadId: string; title: string }[],
+  ): AssistantT3ThreadList => ({ apiVersion: 1, available: true, threads });
+  assert.equal(threadListNote(null), null);
+  assert.equal(threadListNote("loading"), "Reading that project's threads…");
+  assert.equal(
+    threadListNote("invalid"),
+    "Give the folder's full path, starting with /.",
+  );
+  assert.equal(
+    threadListNote(unavailable("no-project")),
+    "No T3 project contains that folder.",
+  );
+  assert.equal(
+    threadListNote(unavailable("unavailable")),
+    "Couldn't read that project's threads. Paste a thread ID or link instead.",
+  );
+  assert.equal(
+    threadListNote(listed([])),
+    "That project has no open threads. Paste a thread ID or link instead.",
+  );
+  assert.equal(threadListNote(listed([{ threadId: "t", title: "T" }])), null);
+  assert.equal(
+    repositoryRefusal("save", "invalid-input", ["t3Project"]),
+    "Give the T3 project folder's full path, starting with /.",
   );
 });

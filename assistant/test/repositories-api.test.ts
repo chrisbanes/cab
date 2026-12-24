@@ -14,6 +14,7 @@ import {
   assistantRepositoryResponseSchema,
   assistantRepositoryTaskResponseSchema,
   assistantRepositoryTasksResponseSchema,
+  assistantT3ThreadListResponseSchema,
   assistantTodayResponseSchema,
 } from "../server/contracts.js";
 import { migrations, openDatabase, schemaVersion } from "../server/db.js";
@@ -634,5 +635,239 @@ test("upgrading an older database keeps every row and adds no repositories", asy
   assert.equal(
     db.prepare("SELECT count(*) AS n FROM repositories").get()!.n,
     0,
+  );
+});
+
+test("upgrading a database from before T3 project folders keeps each repository, without one", async (t) => {
+  const dataDir = await mkdtemp(join(tmpdir(), "cab-assistant-"));
+  t.after(() => rm(dataDir, { recursive: true, force: true }));
+  const file = join(dataDir, "assistant.sqlite");
+  const level = migrations.findIndex((sql) => sql.includes("t3Project"));
+  const old = new DatabaseSync(file);
+  for (const migration of migrations.slice(0, level)) old.exec(migration);
+  old.exec(`
+    INSERT INTO repositories (id, name, leadThread, slots, mergeWithoutAsking, createdAt, updatedAt)
+      VALUES ('re', 'octo/alpha', 'lead-thread', 2, 1, 1, 1);
+    PRAGMA user_version = ${level};`);
+  old.close();
+  const db = openDatabase(file);
+  t.after(() => db.close());
+  assert.equal(
+    db.prepare("PRAGMA user_version").get()!.user_version,
+    schemaVersion,
+  );
+  assert.deepEqual(
+    { ...db.prepare("SELECT * FROM repositories").get() },
+    {
+      id: "re",
+      name: "octo/alpha",
+      leadThread: "lead-thread",
+      slots: 2,
+      mergeWithoutAsking: 1,
+      removedAt: null,
+      createdAt: 1,
+      updatedAt: 1,
+      t3Project: null,
+    },
+  );
+});
+
+test("a repository keeps the T3 project folder the operator gave, shown safely, and refuses one that isn't a path or holds a secret", async (t) => {
+  const { f, list, operator, repository, today } = await started(t);
+  const added = await repository("octo/alpha", {
+    t3Project: "/work/garden",
+  });
+  assert.equal(added.t3Project, "/work/garden");
+  // The CLI and an older form name none.
+  assert.equal((await repository("octo/beta")).t3Project, null);
+  const listed = async () =>
+    assistantRepositoryListResponseSchema
+      .parse(await (await operator.get(`${api}/repositories`)).json())
+      .repositories.map((r) => r.t3Project);
+  assert.deepEqual(await listed(), ["/work/garden", null]);
+  const save = (t3Project: unknown) =>
+    operator.post(`${api}/repositories/${added.id}`, {
+      leadThread: lead,
+      slots: 3,
+      mergeWithoutAsking: false,
+      t3Project,
+    });
+  for (const bad of [
+    "work/garden",
+    "/work/\u0000garden",
+    `/${"a".repeat(1024)}`,
+  ])
+    assert.equal((await save(bad)).status, 400);
+  await f.secret("hush-folder");
+  const refused = await save("/work/hush-folder");
+  assert.equal(refused.status, 400);
+  assert.equal(
+    ((await refused.json()) as { error: { code: string } }).error.code,
+    "invalid-input",
+  );
+  // One saved before it became a secret is redacted wherever repositories are read, an agent's read
+  // and Today included, and withheld while the secrets can't be read.
+  const read = async () => [
+    ...(await listed()),
+    (await list()).repository.t3Project,
+    (await today()).repositories![0]!.t3Project,
+  ];
+  await f.secret("garden");
+  assert.deepEqual(await read(), [
+    "/work/[redacted]",
+    null,
+    "/work/[redacted]",
+    "/work/[redacted]",
+  ]);
+  await f.secret("x".repeat(64 * 1024 + 1));
+  const withheld = "(withheld: it can't be shown safely)";
+  assert.deepEqual(await read(), [withheld, null, withheld, withheld]);
+  await f.secret("garden");
+  assert.equal((await save(null)).status, 200);
+  assert.deepEqual(await listed(), [null, null]);
+});
+
+test("the operator's browser lists the open threads of a folder's T3 project safely; an agent may not, and T3 says why when it can't", async (t) => {
+  const { advance, agent, f, operator, tools } = await started(t);
+  const folder = "/work/garden";
+  const at = (minutes: number) =>
+    new Date(Date.UTC(2026, 11, 1, 10, minutes)).toISOString();
+  const thread = (
+    threadId: string,
+    title: string,
+    minutes: number,
+    more = {},
+  ) => ({
+    threadId,
+    title,
+    projectId: "proj-a",
+    updatedAt: at(minutes),
+    settled: false,
+    parentThreadId: null,
+    status: "idle",
+    ...more,
+  });
+  await tools.threadList(folder, [
+    thread("garden", "Garden planner lead", 1),
+    thread("done", "Settled one", 9, { settled: true }),
+    thread("child", "A subagent", 8, { parentThreadId: "garden" }),
+    thread("leaky", "Deploy with token=abc123 now", 5),
+    thread("spoofed", `\u202Eevil\u202C\nsecond   line\t${"x".repeat(200)}`, 3),
+    thread("vault-7731-thread", "Holds a secret id", 7),
+    thread("bad id", "Not an id cab takes", 6),
+    thread("weather", "Weather widget about vault-7731", 4),
+    // A thread listed twice is offered once, as its newest copy.
+    thread("garden", "Garden planner lead (older)", 0),
+  ]);
+  await f.secret("vault-7731");
+  const get = (query: string) =>
+    operator.get(`${api}/repositories/t3-threads${query}`);
+  const read = async (project = folder) => {
+    // Past the time a list read is shared, so each one reads T3 again.
+    advance(minute);
+    const response = await get(`?project=${encodeURIComponent(project)}`);
+    assert.equal(response.status, 200);
+    return assistantT3ThreadListResponseSchema.parse(await response.json());
+  };
+  const listed = await read();
+  assert.ok(listed.available);
+  // Newest first and each once; settled, subagent, secret-id and invalid-id threads left out.
+  assert.deepEqual(
+    listed.threads.map((t) => t.threadId),
+    ["leaky", "weather", "spoofed", "garden"],
+  );
+  const titles = Object.fromEntries(
+    listed.threads.map((t) => [t.threadId, t.title]),
+  );
+  assert.equal(titles.leaky, "Deploy with token=[redacted] now");
+  assert.equal(titles.weather, "Weather widget about [redacted]");
+  assert.equal(titles.garden, "Garden planner lead");
+  assert.ok(titles.spoofed!.startsWith("evil second line x"));
+  assert.equal([...titles.spoofed!].length, 120);
+  assert.ok(titles.spoofed!.endsWith("…"));
+  assert.ok(!JSON.stringify(listed).includes("vault-7731"));
+  // At most 200, the newest.
+  await tools.threadList(
+    "/work/busy",
+    Array.from({ length: 205 }, (_, i) => thread(`busy-${i}`, `Busy ${i}`, i)),
+  );
+  const busy = await read("/work/busy");
+  assert.equal(busy.threads.length, 200);
+  assert.equal(busy.threads[0]!.threadId, "busy-204");
+
+  // A credential, even an agent's that may read repositories, may not list them.
+  assert.equal(
+    (
+      await agent.get(
+        `${api}/repositories/t3-threads?project=${encodeURIComponent(folder)}`,
+      )
+    ).status,
+    403,
+  );
+  // Exactly one folder, as an absolute path without control characters.
+  for (const query of [
+    "",
+    "?project=",
+    "?project=work%2Fgarden",
+    "?project=%2Fwork%2F%01garden",
+    `?project=%2F${"a".repeat(1024)}`,
+    "?project=%2Fwork&project=%2Fother",
+    "?project=%2Fwork&view=x",
+  ])
+    assert.equal((await get(query)).status, 400, query);
+
+  // A folder no T3 project holds says so; any other failure says only that T3 couldn't be read.
+  const noProject = {
+    apiVersion: 1,
+    available: false,
+    reason: "no-project",
+    threads: [],
+  };
+  const unavailable = { ...noProject, reason: "unavailable" };
+  assert.deepEqual(await read("/elsewhere"), noProject);
+  await tools.threadList(folder, "not json");
+  assert.deepEqual(await read(), unavailable);
+  await tools.threadList(folder, [{ threadId: "weather" }]);
+  assert.deepEqual(await read(), unavailable);
+  await tools.threadList(folder, []);
+  assert.deepEqual(await read(), {
+    apiVersion: 1,
+    available: true,
+    threads: [],
+  });
+  await f.secret("x".repeat(64 * 1024 + 1));
+  assert.deepEqual(await read(), unavailable);
+  await f.secret("vault-7731");
+  await tools.loseEnvironment();
+  assert.deepEqual(await read(), unavailable);
+});
+
+test("a lead thread's title is redacted before it is cleaned, so a secret holding spaces, a line break or a bidi character never shows", async (t) => {
+  const { f, operator, tools } = await started(t);
+  const thread = (threadId: string, title: string, minutes: number) => ({
+    threadId,
+    title,
+    projectId: "proj",
+    updatedAt: new Date(Date.UTC(2026, 11, 1, 10, minutes)).toISOString(),
+    settled: false,
+    parentThreadId: null,
+  });
+  await tools.threadList("/work/garden", [
+    thread("spaced", "Deploy pass  phrase now", 4),
+    thread("tabbed", "Deploy a\tb now", 3),
+    thread("lines", "Deploy line1\nline2 now", 2),
+    // Whole only once the bidi character is stripped.
+    thread("split", "Deploy hush\u200Fkey now", 1),
+  ]);
+  await f.secret("pass  phrase", "a\tb", "line1\nline2", "hushkey");
+  const response = await operator.get(
+    `${api}/repositories/t3-threads?project=%2Fwork%2Fgarden`,
+  );
+  const { threads } = assistantT3ThreadListResponseSchema.parse(
+    await response.json(),
+  );
+  assert.deepEqual(
+    threads.map((t) => t.title),
+    Array(4).fill("Deploy [redacted] now"),
   );
 });

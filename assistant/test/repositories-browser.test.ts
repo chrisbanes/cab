@@ -377,3 +377,72 @@ test("Settings adds, changes, removes and restores a repository, and Today witho
   await addAlpha();
   await alpha.waitFor();
 });
+
+test("Settings lists a folder's T3 threads to choose the lead from, again once saved, and takes a pasted link when no project holds the folder", async (t, browser) => {
+  const tools = await fakeRepositoryTools(t);
+  const thread = (threadId: string, title: string, minute: number) => ({
+    threadId,
+    title,
+    projectId: "garden",
+    updatedAt: new Date(Date.UTC(2026, 11, 1, 10, minute)).toISOString(),
+    settled: false,
+    parentThreadId: null,
+  });
+  await tools.threadList("/work/garden", [
+    thread("weather-lead", "Weather widget lead", 2),
+    thread("garden-lead", "Garden planner lead", 1),
+  ]);
+  const { page } = await signedInPage(t, browser, "/settings", {
+    agent: { runtime: "claude" },
+    sources: tools.sources,
+  });
+  const section = page.getByRole("region", { name: "Repositories" });
+  const add = section.getByRole("form", { name: "Add a repository" });
+  const folder = add.getByLabel("T3 project folder");
+  const lead = add.getByLabel("Lead's T3 thread");
+  const pasted = add.getByLabel("Thread ID or link", { exact: true });
+  await section.getByText("No repositories yet.").waitFor();
+  // Enter in the folder lists its threads rather than adding the repository.
+  await folder.fill("/work/garden");
+  await folder.press("Enter");
+  await lead
+    .locator("option", { hasText: "Garden planner lead" })
+    .waitFor({ state: "attached" });
+  assert.equal(await section.getByRole("form").count(), 1);
+  // Emptied, or holding an id the list has, the pasted field stays while it is typed in.
+  await lead.selectOption({ label: "Paste a thread ID or link" });
+  await pasted.fill("");
+  await pasted.fill("garden-lead");
+  assert.equal(await pasted.inputValue(), "garden-lead");
+  await add.getByLabel("GitHub repository").fill("octo/alpha");
+  await lead.selectOption({ label: "Garden planner lead" });
+  await add.getByRole("button", { name: "Add repository" }).click();
+
+  // Its own form lists the saved folder's threads as it opens, the lead chosen.
+  const alpha = section.getByRole("form", { name: "octo/alpha" });
+  const alphaLead = alpha.getByLabel("Lead's T3 thread");
+  await alphaLead
+    .locator("option", { hasText: "Weather widget lead" })
+    .waitFor({ state: "attached" });
+  assert.equal(await alphaLead.inputValue(), "garden-lead");
+  assert.equal(
+    await alpha.getByLabel("T3 project folder").inputValue(),
+    "/work/garden",
+  );
+  // Add starts again, without the folder or its list.
+  assert.equal(await folder.inputValue(), "");
+
+  // A folder no project holds says so, and a pasted link still adds.
+  await add.getByLabel("GitHub repository").fill("octo/beta");
+  await folder.fill("/elsewhere");
+  await add.getByRole("button", { name: "List threads" }).click();
+  await add.getByText("No T3 project contains that folder.").waitFor();
+  await lead.fill("t3-thread://v2/env-1/other-lead");
+  await add.getByRole("button", { name: "Add repository" }).click();
+  const beta = section.getByRole("form", { name: "octo/beta" });
+  await beta.getByText("No T3 project contains that folder.").waitFor();
+  assert.equal(
+    await beta.getByLabel("Lead's T3 thread").inputValue(),
+    "other-lead",
+  );
+});

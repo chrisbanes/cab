@@ -18,6 +18,7 @@ import {
   assistantPushKeyResponseSchema,
   assistantSearchQueryLimit,
   sessionSchema,
+  t3ProjectSchema,
   watchFileLimit,
 } from "./contracts.js";
 import { PasswordAuth, type Session, servedOrigins } from "./auth.js";
@@ -113,6 +114,8 @@ const STANDING_INSTRUCTION_WITHDRAW = new RegExp(
 );
 /** Repositories: any reader may list them; only the operator's browser adds, changes or removes one. */
 const REPOSITORIES = `${assistantApiPrefix}/repositories`;
+/** The T3 threads a repository's lead may be: the operator's browser only, to choose one. */
+const T3_THREADS = `${REPOSITORIES}/t3-threads`;
 const REPOSITORY = new RegExp(`^${REPOSITORIES}/([^/]+)$`);
 const REPOSITORY_REMOVE = new RegExp(`^${REPOSITORIES}/([^/]+)/remove$`);
 /** A repository's tasks: any reader may list them; agents add and update them. */
@@ -600,6 +603,8 @@ export class AssistantHttp {
       return method === "POST"
         ? { method: "POST", kind: "command", path, sessionOnly: true }
         : { method: "GET", kind: "read", path };
+    if (path === T3_THREADS)
+      return { method: "GET", kind: "read", path, sessionOnly: true };
     if (REPOSITORY.test(path) || REPOSITORY_REMOVE.test(path))
       return { method: "POST", kind: "command", path, sessionOnly: true };
     if (path === REPOSITORY_TASKS)
@@ -666,7 +671,7 @@ export class AssistantHttp {
 
   /**
    * A GET read: one thread, the Inbox (or with `view=archived` or `view=snoozed`, those threads),
-   * Today, a search (`q` only), the repositories, the tasks of one (`repository` only), the watches or one watch, the push key, the daily looks, or
+   * Today, a search (`q` only), the repositories, the T3 threads a lead may be (`project` only), the tasks of one (`repository` only), the watches or one watch, the push key, the daily looks, or
    * `credentialId`'s outside decisions (its list's filters) or one of them. No other query is
    * accepted.
    */
@@ -695,6 +700,12 @@ export class AssistantHttp {
         Object.fromEntries(query),
         service.access(),
       );
+    }
+    if (path === T3_THREADS) {
+      const project = t3ProjectSchema.safeParse(query.get("project"));
+      if ([...query].length !== 1 || !project.success)
+        throw new ApiError(400, "invalid-input");
+      return service.repositories.t3Threads(project.data, service.access());
     }
     if (path === REPOSITORY_TASKS) {
       const name = query.get("repository");
