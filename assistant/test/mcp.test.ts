@@ -91,12 +91,16 @@ async function started(t: TestContext, config?: Config) {
   return { fixture, web, issued, connect };
 }
 
-const resultOf = (text: string) =>
-  JSON.parse(text.split("\n")[0]!) as {
+/** A single-decision tool result, checked to leave out cab's internal task ID. */
+const resultOf = (text: string) => {
+  const result = JSON.parse(text.split("\n")[0]!) as {
     apiVersion: number;
-    decision: AssistantDecision | null;
+    decision: Omit<AssistantDecision, "taskId"> | null;
     timedOut?: boolean;
   };
+  assert.equal("taskId" in (result.decision ?? {}), false);
+  return result;
+};
 
 test("mcp lists its tools", async (t) => {
   const { connect } = await started(t);
@@ -259,7 +263,6 @@ test("cab_ask asks at once and cab_wait returns the operator's answer", async (t
   const { apiVersion, decision } = resultOf(asked.text);
   assert.equal(apiVersion, 1);
   assert.ok(decision);
-  assert.equal("taskId" in decision, false);
   assert.equal(decision.status, "open");
   assert.equal(decision.deadline, Date.parse(deadline));
   assert.equal(decision.preparationMinutes, 30);
@@ -484,7 +487,9 @@ test("a cancelled cab_wait stops reading the decision", async (t) => {
   const stub = createServer((_request, response) => {
     reads++;
     response.writeHead(200, { "content-type": "application/json" });
-    response.end(JSON.stringify({ apiVersion: 1, decision: open }));
+    // The API's decision has the `taskId` the tool result left out.
+    const decision = { ...open, taskId: randomUUID() };
+    response.end(JSON.stringify({ apiVersion: 1, decision }));
   });
   stub.listen(0, "127.0.0.1");
   await once(stub, "listening");

@@ -41,6 +41,15 @@ const text = (value: string, isError = false) => ({
 /** A decision as an agent sees it: without `taskId`, cab's own task ID, which no tool accepts. */
 const forAgent = ({ taskId: _, ...decision }: AssistantDecision) => decision;
 
+/** The result of a tool that returns one decision. */
+const decisionResult = (decision: AssistantDecision) =>
+  text(
+    JSON.stringify({
+      apiVersion: assistantApiVersion,
+      decision: forAgent(decision),
+    }),
+  );
+
 /** What a decision asks, as `cab_ask` and `cab_update` take it. */
 const contentFields = {
   question: z
@@ -219,12 +228,7 @@ export async function serveMcp(
       if (typeof request === "string") return text(request, true);
       try {
         const decision = await askDecision(outside(signal), request);
-        return text(
-          JSON.stringify({
-            apiVersion: assistantApiVersion,
-            decision: forAgent(decision),
-          }),
-        );
+        return decisionResult(decision);
       } catch (error) {
         if (!(error instanceof OutsideClientError)) throw error;
         const unknown = error.status === undefined || error.status >= 500;
@@ -290,12 +294,7 @@ export async function serveMcp(
           decisionId === undefined
             ? await askDecision(outside(signal), request)
             : await updateDecision(outside(signal), decisionId, request);
-        return text(
-          JSON.stringify({
-            apiVersion: assistantApiVersion,
-            decision: forAgent(decision),
-          }),
-        );
+        return decisionResult(decision);
       } catch (error) {
         if (!(error instanceof OutsideClientError)) throw error;
         const unknown = error.status === undefined || error.status >= 500;
@@ -387,12 +386,7 @@ export async function serveMcp(
           decisionId,
           request,
         );
-        return text(
-          JSON.stringify({
-            apiVersion: assistantApiVersion,
-            decision: forAgent(decision),
-          }),
-        );
+        return decisionResult(decision);
       } catch (error) {
         if (!(error instanceof OutsideClientError)) throw error;
         const unknown = error.status === undefined || error.status >= 500;
@@ -437,12 +431,7 @@ export async function serveMcp(
           commandId,
           reason,
         });
-        return text(
-          JSON.stringify({
-            apiVersion: assistantApiVersion,
-            decision: forAgent(decision),
-          }),
-        );
+        return decisionResult(decision);
       } catch (error) {
         if (!(error instanceof OutsideClientError)) throw error;
         const unknown = error.status === undefined || error.status >= 500;
