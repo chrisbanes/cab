@@ -1850,13 +1850,14 @@ input:checked + .decision-check {
   touch-action: manipulation;
 }
 
-.tool > svg {
+/* Back keeps its larger chevron beside the word "Today". */
+.tool:not(.today-back) > svg {
   width: 16px;
   height: 16px;
 }
 
 /* An icon-only tool draws the house icon button: 28px square. */
-.tool:where(:not(:has(.tool-label))) {
+.tool:where(:not(:has(.tool-label), .today-back)) {
   justify-content: center;
   min-width: 28px;
   min-height: 28px;
@@ -1893,6 +1894,7 @@ input:checked + .decision-check {
     display: none;
   }
 
+  /* Their labels hidden, the toolbar's tools are icon-only too. */
   .decision-tools .tool {
     justify-content: center;
     min-width: 28px;

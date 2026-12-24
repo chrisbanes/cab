@@ -277,11 +277,12 @@ fixed application dimensions.
 - **Today keys:** in Today and on the thread page, an open decision's toolbar sits above
   the question: the frame, then "Open in ‹source›" when the source opens on this device,
   "Open in thread" in Today, Snooze (or End snooze) and Dismiss, as icon buttons (28px)
-  that grow to 36px with their names beside them from 1100px (`aria-label` always). On a phone in Today they move
-  into the ink header instead: Back (to the list) on the left, Snooze and a "⋯" More menu
-  (Dismiss, Open in ‹source›, Open in thread) on the right. Menus are
-  `role="menu"` popovers with `menuitem`s, arrow keys and Escape (focus returns to their
-  button), closed by a click outside; on a phone they are sheets from the bottom over a scrim.
+  that grow to 36px with their names beside them from 1100px (`aria-label` always). On a
+  phone in Today they move into the ink header instead: Back (to the list) on the left,
+  Snooze and a "⋯" More menu (Dismiss, Open in ‹source›, Open in thread) on the right.
+  Menus are `role="menu"` popovers with `menuitem`s, arrow keys and Escape (focus returns
+  to their button), closed by a click outside; on a phone they are sheets from the bottom
+  over a scrim.
   A lone single-choice question is answered by tapping an option: each option is a button,
   the recommended one marked "Recommended", and a tap starts the action at once. A lone
   free-text question, or a lone single-choice question that takes custom text, has a message
