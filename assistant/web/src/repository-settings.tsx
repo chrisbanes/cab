@@ -73,59 +73,52 @@ function RepositoryFields({
     pasteChosen ||
     (settings.leadThread !== "" &&
       !listed?.some(({ threadId }) => threadId === settings.leadThread));
-  const leadInput = (
-    <input
-      id={`${id}-lead`}
-      data-slot="input"
-      value={settings.leadThread}
-      placeholder="Thread ID or T3 Code link"
-      autoComplete="off"
-      onChange={(event) =>
-        onChange({ ...settings, leadThread: event.target.value })
-      }
-      required
-    />
-  );
   return (
     <>
-      {listed ? (
-        <>
-          <label className="field body" htmlFor={`${id}-lead-list`}>
-            Lead's T3 thread
-            <select
-              id={`${id}-lead-list`}
-              data-slot="native-select"
-              value={pasting ? pasteOption : settings.leadThread}
-              onChange={(event) => {
-                const chosen = event.target.value;
-                setPasteChosen(chosen === pasteOption);
-                if (chosen !== pasteOption)
-                  onChange({ ...settings, leadThread: chosen });
-              }}
-              required
-            >
-              <option value="" disabled>
-                Choose a thread
-              </option>
-              {listed.map(({ threadId, title }) => (
-                <option key={threadId} value={threadId}>
-                  {title}
-                </option>
-              ))}
-              <option value={pasteOption}>Paste a thread ID or link</option>
-            </select>
-          </label>
-          {pasting && (
-            <label className="field body" htmlFor={`${id}-lead`}>
-              Thread ID or link
-              {leadInput}
-            </label>
-          )}
-        </>
-      ) : (
-        <label className="field body" htmlFor={`${id}-lead`}>
+      {listed && (
+        <label className="field body" htmlFor={`${id}-lead-list`}>
           Lead's T3 thread
-          {leadInput}
+          <select
+            id={`${id}-lead-list`}
+            data-slot="native-select"
+            value={pasting ? pasteOption : settings.leadThread}
+            onChange={(event) => {
+              const chosen = event.target.value;
+              setPasteChosen(chosen === pasteOption);
+              if (chosen !== pasteOption)
+                onChange({ ...settings, leadThread: chosen });
+            }}
+            required
+          >
+            <option value="" disabled>
+              Choose a thread
+            </option>
+            {listed.map(({ threadId, title }) => (
+              <option key={threadId} value={threadId}>
+                {title}
+              </option>
+            ))}
+            <option value={pasteOption}>Paste a thread ID or link</option>
+          </select>
+        </label>
+      )}
+      {/* Kept mounted when the list arrives, so typing in it is never interrupted. */}
+      {(!listed || pasting) && (
+        <label className="field body" htmlFor={`${id}-lead`}>
+          {listed ? "Thread ID or link" : "Lead's T3 thread"}
+          <input
+            id={`${id}-lead`}
+            data-slot="input"
+            value={settings.leadThread}
+            placeholder="Thread ID or T3 Code link"
+            autoComplete="off"
+            onChange={(event) => {
+              // Typed here, it stays here until a thread is chosen from the list.
+              setPasteChosen(true);
+              onChange({ ...settings, leadThread: event.target.value });
+            }}
+            required
+          />
         </label>
       )}
       <label className="field body" htmlFor={`${id}-slots`}>
@@ -188,9 +181,8 @@ export function RepositorySettings({
     `${session.csrfToken}:t3-threads`,
     threadsLoader,
   );
-  const threads = threadState.data?.available
-    ? threadState.data.threads
-    : undefined;
+  // An unavailable list has no threads.
+  const threads = threadState.data?.threads;
   const [name, setName] = useState("");
   const [settings, setSettings] = useState(defaults);
   const [removed, setRemoved] = useState<string | null>(null);

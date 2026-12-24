@@ -11,6 +11,8 @@ const freshMs = 30_000;
 const shownMs = 2 * 60_000;
 /** The most threads a list for Settings holds, across every project. */
 const listedThreads = 200;
+/** A project's whole thread list, settled threads included, is far longer and slower than a fact. */
+const listLimits = { timeoutMs: 30_000, maxBytes: 16 * 1024 * 1024 };
 
 const pullRequestOutput = z.object({
   state: z.enum(["OPEN", "CLOSED", "MERGED"]),
@@ -35,10 +37,6 @@ const threadListOutput = z.array(
     parentThreadId: z.string().nullish(),
   }),
 );
-export type ListedThread = Pick<
-  z.infer<typeof threadListOutput>[number],
-  "threadId" | "title"
->;
 
 export interface FactsOptions {
   now: () => number;
@@ -138,36 +136,50 @@ export class RepositoryFacts {
   }
 
   /**
-   * The open top-level threads of the lead projects, newest first and at most `listedThreads`; their
-   * titles are T3's, unchecked. Undefined when a project's list can't be read.
+   * The open top-level threads of the lead projects, each once, newest first and at most
+   * `listedThreads`; their titles are T3's, unchecked. A project whose list can't be read is left
+   * out; undefined when the projects can't be named or none of their lists can be read.
    */
-  async openThreads(): Promise<ListedThread[] | undefined> {
+  async openThreads(): Promise<
+    { threadId: string; title: string }[] | undefined
+  > {
+    let projects: string[];
     try {
-      const projects = await this.options.threadProjects();
-      const { executable, baseDir } = this.options.t3();
-      const lists = await Promise.all(
-        projects.map((project) =>
-          this.limited(() =>
-            this.run(executable ?? "t3", [
+      projects = [...new Set(await this.options.threadProjects())];
+    } catch {
+      return undefined;
+    }
+    const { executable, baseDir } = this.options.t3();
+    const lists = await Promise.allSettled(
+      projects.map((project) =>
+        this.limited(() =>
+          this.run(
+            executable ?? "t3",
+            [
               "thread",
               "list",
               ...(baseDir ? ["--base-dir", baseDir] : []),
               // One value with the flag: a project id starting with "-" must not read as a flag.
               `--project=${project}`,
               "--json",
-            ]),
-          ).then((output) => threadListOutput.parse(output)),
-        ),
-      );
-      return lists
-        .flat()
-        .filter((thread) => !thread.settled && !thread.parentThreadId)
-        .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
-        .slice(0, listedThreads)
-        .map(({ threadId, title }) => ({ threadId, title }));
-    } catch {
-      return undefined;
-    }
+            ],
+            listLimits,
+          ),
+        ).then((output) => threadListOutput.parse(output)),
+      ),
+    );
+    const read = lists.flatMap((list) =>
+      list.status === "fulfilled" ? [list.value] : [],
+    );
+    if (projects.length && !read.length) return undefined;
+    const seen = new Set<string>();
+    return read
+      .flat()
+      .filter((thread) => !thread.settled && !thread.parentThreadId)
+      .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
+      .filter(({ threadId }) => !seen.has(threadId) && !!seen.add(threadId))
+      .slice(0, listedThreads)
+      .map(({ threadId, title }) => ({ threadId, title }));
   }
 
   /** This machine's T3 environment, which its threads' links name. */
@@ -237,14 +249,18 @@ export class RepositoryFacts {
     }
   }
 
-  private run(executable: string, args: string[]): Promise<unknown> {
+  private run(
+    executable: string,
+    args: string[],
+    limits = { timeoutMs, maxBytes },
+  ): Promise<unknown> {
     return new Promise((resolve, reject) => {
       execFile(
         executable,
         args,
         {
-          timeout: timeoutMs,
-          maxBuffer: maxBytes,
+          timeout: limits.timeoutMs,
+          maxBuffer: limits.maxBytes,
           signal: this.stopping.signal,
           // Repositories are github.com's, whatever host the environment prefers.
           env: { ...process.env, GH_HOST: "github.com" },

@@ -503,12 +503,14 @@ repository = {
 
 **Choosing the lead.** `GET /repositories/t3-threads` lists, for Settings, the threads of this
 machine's T3 projects that are open and not a subagent's, newest first and at most 200, as
-`{threadId, title}`. cab runs `t3 thread list --project=ID --json` for each lead project, under the
-same time, size and concurrency limits as its other `t3` reads. A title is T3's, so cab shows it on one
-line, without control or bidi-override characters, redacted as other thread text is, and cut to 120
-characters; a thread whose id or link holds a secret, or whose id isn't one a lead may be, is left out.
-`available` is false, with no threads, when `t3` is missing, fails, times out or prints something else,
-or when T3's environment id can't be read; Settings then takes a pasted thread id or link alone. A
+`{threadId, title}`, each once. cab runs `t3 thread list --project=ID --json` for each lead project,
+four at once, allowing each 30 seconds and 16 MiB, since a busy project's list holds every settled
+thread too. A project whose list `t3` can't give, in time or as a thread list, is left out. A title is
+T3's, so cab shows it on one line, without control or bidi-control characters, redacted as other thread
+text is, and cut to 120 characters; a thread whose id or link holds a secret, or whose id isn't one a
+lead may be, is left out. `available` is false, with no threads, when every lead project's list fails,
+or when T3's environment id or the secrets to redact can't be read; Settings then takes a pasted thread
+id or link alone, as it does when the list is empty. A
 bearer credential gets `403 forbidden`. Which T3 projects are lead projects is still to be decided;
 until then the list is empty.
 

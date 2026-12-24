@@ -220,8 +220,6 @@ export async function createFixture(
   pushTransport: PushTransport = async () => undefined,
   /** How Settings runs coding agents' CLIs on the host; by default the real ones. */
   clients?: ServiceOptions["clients"],
-  /** The T3 projects Settings lists lead threads from; by default none. */
-  threadProjects?: ServiceOptions["threadProjects"],
 ) {
   const dataDir = await mkdtemp(join(tmpdir(), "cab-assistant-"));
   const password = randomBytes(12).toString("base64url");
@@ -243,7 +241,8 @@ export async function createFixture(
       ...(now ? { now } : {}),
       pushTransport,
       ...(clients ? { clients } : {}),
-      ...(threadProjects ? { threadProjects } : {}),
+      // Read when listed, so a test may set them after the service opens.
+      threadProjects: () => fixture.threadProjects(),
     });
     if (recover) service.start();
     return service;
@@ -253,6 +252,8 @@ export async function createFixture(
     dataDir,
     password,
     runtime,
+    /** The T3 projects Settings lists lead threads from; none until a test sets them. */
+    threadProjects: async (): Promise<string[]> => [],
     service: await open(),
     /** The data directory's database, as the service has it open. */
     get db() {

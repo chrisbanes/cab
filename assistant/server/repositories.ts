@@ -4,6 +4,7 @@ import {
   ApiError,
   type AssistantAccess,
   receipted,
+  threadTitle,
   validated,
 } from "./assistant.js";
 import {
@@ -42,8 +43,6 @@ const finishedListedMs = 7 * 24 * 60 * 60_000;
 const factsWaitMs = 15_000;
 
 const withheld = "(withheld: it can't be shown safely)";
-/** The longest thread title Settings shows. */
-const titleLimit = 120;
 
 interface RepositoryRow {
   id: string;
@@ -393,19 +392,27 @@ export class Repositories {
       this.environmentId(),
       this.options.facts.openThreads(),
     ]);
-    const available = environmentId !== undefined && threads !== undefined;
-    const excluded = available ? await access.exclusions("") : undefined;
+    // Without the exclusions no title or link can be checked, so none is offered.
+    const excluded =
+      environmentId !== undefined && threads !== undefined
+        ? await access.exclusions("")
+        : undefined;
+    if (!excluded || !threads)
+      return validated(assistantT3ThreadListResponseSchema, {
+        apiVersion: assistantApiVersion,
+        available: false,
+        threads: [],
+      });
+    const webUrl = this.options.t3WebUrl();
     return validated(assistantT3ThreadListResponseSchema, {
       apiVersion: assistantApiVersion,
-      available,
-      threads: available
-        ? threads.flatMap(({ threadId, title }) =>
-            assistantRepositoryUpdateSchema.shape.leadThread.safeParse(threadId)
-              .success && this.links(threadId, excluded, environmentId)
-              ? [{ threadId, title: shownTitle(title, threadId, excluded) }]
-              : [],
-          )
-        : [],
+      available: true,
+      threads: threads.flatMap(({ threadId, title }) =>
+        assistantRepositoryUpdateSchema.shape.leadThread.safeParse(threadId)
+          .success && this.links(threadId, excluded, environmentId, webUrl)
+          ? [{ threadId, title: listedTitle(title, threadId, excluded) }]
+          : [],
+      ),
     });
   }
 
@@ -644,11 +651,12 @@ export class Repositories {
     threadId: string,
     excluded: readonly string[] | undefined,
     environmentId: string | undefined,
+    webUrl = this.options.t3WebUrl(),
   ) {
     if (environmentId === undefined) return null;
     const { links } = shownSource(
       { app: "t3", environmentId, threadId },
-      this.options.t3WebUrl(),
+      webUrl,
     );
     return intact(
       [threadId, links.app, links.web].filter((link) => link !== null),
@@ -665,24 +673,20 @@ function safe(text: string, excluded: readonly string[] | undefined): string {
 }
 
 /**
- * A T3 thread's title as Settings may show it: on one line, without control or bidi-override
- * characters, redacted, and cut to `titleLimit`. The cut comes after redaction, so it can't leave
- * part of a secret that redaction would no longer recognize.
+ * A T3 thread's title as Settings may show it: on one line, without control or bidi-control
+ * characters, redacted, and cut as a thread's title is. The cut comes after redaction, so it can't
+ * leave part of a secret that redaction would no longer recognize.
  */
-export function shownTitle(
+function listedTitle(
   title: string,
   threadId: string,
-  excluded: readonly string[] | undefined,
+  excluded: readonly string[],
 ): string {
   const plain = title
-    .replace(/[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g, "")
+    .replace(/\p{Bidi_Control}/gu, "")
     .replace(/[\p{Cc}\s]+/gu, " ")
     .trim();
-  // By code point, so the cut never splits a character in two.
-  const shown = [...safe(plain || threadId, excluded)];
-  return shown.length > titleLimit
-    ? `${shown.slice(0, titleLimit - 1).join("")}…`
-    : shown.join("");
+  return threadTitle(safe(plain || threadId, excluded));
 }
 
 /**

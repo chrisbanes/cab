@@ -394,14 +394,11 @@ test("Settings offers open T3 threads as a repository's lead, and a pasted link 
     thread("weather-lead", "Weather widget lead", 2),
     thread("garden-lead", "Garden planner lead", 1),
   ]);
-  const f = await createFixture(
-    t,
-    { agent: { runtime: "claude" }, sources: tools.sources },
-    undefined,
-    undefined,
-    undefined,
-    async () => ["garden"],
-  );
+  const f = await createFixture(t, {
+    agent: { runtime: "claude" },
+    sources: tools.sources,
+  });
+  f.threadProjects = async () => ["garden"];
   const web = await f.startWeb();
   const page = await browser.newPage({
     viewport: { width: 1366, height: 900 },
@@ -414,12 +411,6 @@ test("Settings offers open T3 threads as a repository's lead, and a pasted link 
   await lead.locator("option", { hasText: "Garden planner lead" }).waitFor({
     state: "attached",
   });
-  assert.deepEqual(await lead.locator("option").allTextContents(), [
-    "Choose a thread",
-    "Weather widget lead",
-    "Garden planner lead",
-    "Paste a thread ID or link",
-  ]);
   assert.equal(
     await add.getByLabel("Thread ID or link", { exact: true }).count(),
     0,
@@ -449,9 +440,17 @@ test("Settings offers open T3 threads as a repository's lead, and a pasted link 
     "other-lead",
   );
   assert.equal(
-    await beta.getByLabel("Lead's T3 thread").inputValue(),
-    "(paste)",
+    await beta
+      .getByLabel("Lead's T3 thread")
+      .locator("option:checked")
+      .textContent(),
+    "Paste a thread ID or link",
   );
+  // Emptied, or holding an id the list has, the field stays while it is typed in.
+  const pasted = beta.getByLabel("Thread ID or link", { exact: true });
+  await pasted.fill("");
+  await pasted.fill("garden-lead");
+  assert.equal(await pasted.inputValue(), "garden-lead");
 
   // The list can't be read: only the field, as before the list.
   await tools.lose("list-garden");

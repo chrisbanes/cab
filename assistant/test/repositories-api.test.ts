@@ -38,10 +38,6 @@ async function started(t: TestContext) {
     t,
     { agent: { runtime: "claude" }, sources: tools.sources },
     () => now,
-    undefined,
-    undefined,
-    // One starts with "-", so it must reach `t3` as a value, not a flag.
-    async () => ["proj-a", "-proj-b"],
   );
   const web = await f.startWeb();
   const operator = await sessionClient(web);
@@ -644,6 +640,9 @@ test("upgrading an older database keeps every row and adds no repositories", asy
 
 test("the operator's browser lists open lead threads safely; an agent may not, and a T3 that can't be read says unavailable", async (t) => {
   const { agent, f, operator, tools } = await started(t);
+  // One starts with "-", so it must reach `t3` as a value, not a flag; one is named twice, and
+  // "gone" has no list to read.
+  f.threadProjects = async () => ["proj-a", "-proj-b", "proj-a", "gone"];
   const at = (minutes: number) =>
     new Date(Date.UTC(2026, 11, 1, 10, minutes)).toISOString();
   const thread = (
@@ -674,6 +673,8 @@ test("the operator's browser lists open lead threads safely; an agent may not, a
     thread("weather", "Weather widget about vault-7731", 4, {
       projectId: "-proj-b",
     }),
+    // A thread both lists hold is offered once.
+    thread("garden", "Garden planner lead", 1, { projectId: "-proj-b" }),
   ]);
   await f.secret("vault-7731");
   const read = async () => {
@@ -683,7 +684,8 @@ test("the operator's browser lists open lead threads safely; an agent may not, a
   };
   const listed = await read();
   assert.equal(listed.available, true);
-  // Newest first, across projects; settled, subagent, secret-id and invalid-id threads left out.
+  // Newest first, across projects and each once; settled, subagent, secret-id and invalid-id threads
+  // left out, and the project whose list can't be read with them.
   assert.deepEqual(
     listed.threads.map((t) => t.threadId),
     ["leaky", "weather", "spoofed", "garden"],
@@ -702,16 +704,23 @@ test("the operator's browser lists open lead threads safely; an agent may not, a
   // A credential, even an agent's that may read repositories, may not list them.
   assert.equal((await agent.get(`${api}/repositories/t3-threads`)).status, 403);
 
-  // Output that isn't a thread list, a failed `t3`, or an unreadable environment: unavailable.
-  const unavailable = { apiVersion: 1, available: false, threads: [] };
+  // A project whose output isn't a thread list, or whose `t3` fails, is left out alone.
+  const ids = async () => (await read()).threads.map((t) => t.threadId);
   await tools.threadList("-proj-b", "not json");
-  assert.deepEqual(await read(), unavailable);
+  assert.deepEqual(await ids(), ["leaky", "spoofed", "garden"]);
   await tools.threadList("-proj-b", [{ threadId: "weather" }]);
-  assert.deepEqual(await read(), unavailable);
-  await tools.lose("list--proj-b");
+  assert.deepEqual(await ids(), ["leaky", "spoofed", "garden"]);
+  // Once no project's list can be read, nor the exclusions, nor T3's environment id: unavailable.
+  const unavailable = { apiVersion: 1, available: false, threads: [] };
+  await tools.lose("list-proj-a");
   assert.deepEqual(await read(), unavailable);
   await tools.threadList("-proj-b", []);
-  assert.equal((await read()).available, true);
+  assert.deepEqual(await read(), { ...unavailable, available: true });
+  f.threadProjects = async () => [];
+  assert.deepEqual(await read(), { ...unavailable, available: true });
+  await f.secret("x".repeat(64 * 1024 + 1));
+  assert.deepEqual(await read(), unavailable);
+  await f.secret("vault-7731");
   await tools.loseEnvironment();
   assert.deepEqual(await read(), unavailable);
 });
