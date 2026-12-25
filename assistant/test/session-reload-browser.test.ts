@@ -770,6 +770,7 @@ test("unsent drafts survive a session that ended elsewhere, and an explicit Sign
   const context = await browser.newContext();
   const page = await context.newPage();
   page.setDefaultTimeout(5000);
+  await pauseTimers(page);
   await signIn(page, web, "/threads/new");
   const newThread = page.getByLabel("Message");
   await newThread.fill("Book a table for Friday");

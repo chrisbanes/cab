@@ -558,11 +558,16 @@ for (const replay of ["unknown", "succeeding"] as const)
     const { f, web, page } = await signedInPage(t, browser);
     const [id] = await asked(f, ["Ship it?"]);
     assert.ok(id);
-    // A keepalive send made while leaving slips past the routes below, so here it never leaves.
+    // A send made while leaving, with keepalive or resent without it, slips past the routes
+    // below, so here it never leaves.
     await page.addInitScript(() => {
       const send = window.fetch.bind(window);
+      let leaving = false;
+      addEventListener("pagehide", () => {
+        leaving = true;
+      });
       window.fetch = (input, init) =>
-        init?.keepalive
+        init?.keepalive || leaving
           ? Promise.reject(new TypeError("Left"))
           : send(input, init);
     });
