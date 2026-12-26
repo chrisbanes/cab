@@ -1753,6 +1753,10 @@ html,
   gap: 4px;
   padding: 0 0 8px;
 }
+/* In line with the row's own text. */
+.today-rows .task-controls {
+  padding-inline: var(--space-8);
+}
 .task-controls [role="status"]:empty {
   display: none;
 }
