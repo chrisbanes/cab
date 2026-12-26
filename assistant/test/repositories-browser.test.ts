@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { TestContext } from "node:test";
-import type { Browser } from "playwright";
+import type { Browser, Page } from "playwright";
 import {
   browserTest as test,
   fakeRepositoryTools,
@@ -62,6 +62,7 @@ async function twoRepositories(t: TestContext, browser: Browser) {
 
 test("Today lists every repository's tasks in one Tasks panel after the questions, and the filter keeps to one", async (t, browser) => {
   const { page, queued, working } = await twoRepositories(t, browser);
+  await page.getByRole("button", { name: "List", exact: true }).click();
   const section = (key: string) => page.locator(`[data-section="${key}"]`);
   const titles = (key: string) =>
     section(key).locator(".today-row-title").allTextContents();
@@ -246,6 +247,7 @@ test("a question names its task while it waits and once answered, and one about 
 
 test("on a phone a task opens from the list, goes back to it, and nothing runs off the side", async (t, browser) => {
   const { add, page } = await twoRepositories(t, browser);
+  await page.getByRole("button", { name: "List", exact: true }).click();
   const long = await add("octo/beta", "a".repeat(200), {
     note: "b".repeat(300),
     files: [`src/${"c".repeat(150)}.ts`],
@@ -318,6 +320,269 @@ test("an opened task or answered question takes focus without an outline on a ph
   assert.equal((await focused()).outline, "none");
 });
 
+/** Each board column's task titles, by the column's heading. */
+const board = (page: Page) =>
+  page
+    .locator(".today-column")
+    .evaluateAll((columns) =>
+      Object.fromEntries(
+        columns.map((column) => [
+          column.querySelector("h3")!.textContent!,
+          [...column.querySelectorAll(".today-row-title, p")].map(
+            (line) => line.textContent!,
+          ),
+        ]),
+      ),
+    );
+const layoutButton = (page: Page, name: "List" | "Board") =>
+  page
+    .getByRole("group", { name: "Layout" })
+    .getByRole("button", { name, exact: true });
+const pressed = async (page: Page, name: "List" | "Board") =>
+  (await layoutButton(page, name).getAttribute("aria-pressed")) === "true";
+
+test("with no layout chosen a desktop opens on the board and a phone on the list, and a choice survives a reload", async (t, browser) => {
+  const { page } = await twoRepositories(t, browser);
+  await page.locator(".today-board").waitFor();
+  assert.ok(await pressed(page, "Board"));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.reload();
+  await page.locator('[data-section="tasks"] .today-rows').waitFor();
+  assert.ok(await pressed(page, "List"));
+  assert.equal(await page.locator(".today-board").count(), 0);
+
+  await layoutButton(page, "Board").click();
+  await page.reload();
+  await page.locator(".today-board").waitFor();
+  await page.setViewportSize({ width: 1366, height: 900 });
+  await layoutButton(page, "List").click();
+  await page.reload();
+  await page.locator('[data-section="tasks"] .today-rows').waitFor();
+  assert.ok(await pressed(page, "List"));
+  assert.equal(await page.locator(".today-board").count(), 0);
+});
+
+test("a task moves across the board's columns as its agents update it, beside the stopped and held ones", async (t, browser) => {
+  const { add, credential, f, page, queued } = await twoRepositories(
+    t,
+    browser,
+  );
+  const update = (id: string, stage: string) =>
+    f.service.repositories.updateTask(
+      id,
+      credential.id,
+      { stage: stage as "working" },
+      f.service.access(),
+      () => {},
+    );
+  await add("octo/alpha", "Wait for paint", { stage: "held" });
+  const stopped = await add("octo/alpha", "Hang the lamp", {
+    stage: "reviewing",
+  });
+  await update(stopped.id, "stopped");
+  await add("octo/beta", "Oil the hinge");
+  await page.locator(".today-column", { hasText: "Wait for paint" }).waitFor();
+  // Both repositories' tasks on one board; held is last in Up next.
+  assert.deepEqual(await board(page), {
+    "Up next 3": ["Paint the door", "Oil the hinge", "Wait for paint"],
+    "Building 1": ["Fix the sign"],
+    "In review 1": ["Hang the lamp"],
+    "Ready 0": ["Nothing ready"],
+    "Finished today 1": ["Ship the font"],
+  });
+  assert.equal(
+    await page.locator(`#today-row-${stopped.id} .task-stage`).textContent(),
+    "Stopped",
+  );
+  // The questions, one about no task among them, stay above the columns.
+  assert.deepEqual(
+    await page
+      .locator('[data-section="needs"] .today-row-title')
+      .allTextContents(),
+    ["Merge the sign fix?", "Which captain?"],
+  );
+  assert.ok(
+    await page.evaluate(
+      () =>
+        document
+          .querySelector('[data-section="needs"]')!
+          .getBoundingClientRect().bottom <=
+        document.querySelector(".today-board")!.getBoundingClientRect().top,
+    ),
+  );
+  for (const [stage, column] of [
+    ["planning", "building"],
+    ["working", "building"],
+    ["reviewing", "review"],
+    ["merging", "ready"],
+    ["done", "finished"],
+  ]) {
+    await update(queued.id, stage!);
+    await page
+      .locator(`[data-column="${column}"] #today-row-${queued.id}`)
+      .getByText(stage![0]!.toUpperCase() + stage!.slice(1))
+      .waitFor({ timeout: 10_000 });
+  }
+
+  // One repository's tasks alone, in either layout.
+  await page
+    .getByLabel("Repository", { exact: true })
+    .selectOption("octo/beta");
+  assert.deepEqual(await board(page), {
+    "Up next 1": ["Oil the hinge"],
+    "Building 0": ["Nothing building"],
+    "In review 0": ["Nothing in review"],
+    "Ready 0": ["Nothing ready"],
+    "Finished today 1": ["Paint the door"],
+  });
+  await layoutButton(page, "List").click();
+  assert.deepEqual(
+    await page
+      .locator('[data-section="tasks"] .today-row-title')
+      .allTextContents(),
+    ["Oil the hinge", "Paint the door"],
+  );
+});
+
+test("the filter and the open task carry over between the layouts", async (t, browser) => {
+  const { page, working } = await twoRepositories(t, browser);
+  const filter = page.getByLabel("Repository", { exact: true });
+  const card = page.locator(`#today-row-${working.id}`);
+  const task = page.locator(`#task-${working.id}`);
+  await filter.selectOption("octo/alpha");
+  await card.click();
+  await task.waitFor();
+  for (const layout of ["List", "Board"] as const) {
+    await layoutButton(page, layout).click();
+    assert.ok(await task.isVisible());
+    assert.equal(await filter.inputValue(), "octo/alpha");
+    assert.equal(await card.getAttribute("aria-current"), "true");
+    assert.ok(page.url().endsWith(`/today/${working.id}`));
+  }
+  // The open task sits beside the board, its card still in view.
+  const [pane, open] = await Promise.all([
+    task.boundingBox(),
+    card.boundingBox(),
+  ]);
+  assert.ok(open!.x + open!.width <= pane!.x);
+});
+
+test("a card opens by keyboard, and closing its task returns focus to it", async (t, browser) => {
+  const { page, working } = await twoRepositories(t, browser);
+  const card = page.locator(`#today-row-${working.id}`);
+  const task = page.locator(`#task-${working.id}`);
+  const tabToCard = async () => {
+    for (let presses = 0; presses < 40; presses++) {
+      await page.keyboard.press("Tab");
+      if (await card.evaluate((e) => e === document.activeElement)) return;
+    }
+    assert.fail("Tab never reached the card");
+  };
+  for (const [width, height] of [
+    [1366, 900],
+    [390, 844],
+  ]) {
+    await page.setViewportSize({ width: width!, height: height! });
+    await page.locator("#today-heading").focus();
+    await tabToCard();
+    await page.keyboard.press("Enter");
+    await page.locator(`#task-${working.id}:focus`).waitFor();
+    await page.goBack();
+    await page.locator(`#today-row-${working.id}:focus`).waitFor();
+  }
+  // A phone's columns scroll inside the board, never the page.
+  const fits = () =>
+    page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    );
+  assert.ok(await fits());
+  assert.ok(
+    await page
+      .locator(".today-board")
+      .evaluate((e) => e.scrollWidth > e.clientWidth),
+  );
+  await card.click();
+  await task.waitFor();
+  const size = await task.boundingBox();
+  assert.ok(size!.width > 340);
+  assert.ok(await fits());
+  await page.getByRole("link", { name: "Today", exact: true }).last().click();
+  await page.locator(`#today-row-${working.id}:focus`).waitFor();
+});
+
+test("J and K go down the filtered board's columns in turn", async (t, browser) => {
+  const { add, credential, f, page } = await twoRepositories(t, browser);
+  await add("octo/alpha", "Wait for paint", { stage: "held" });
+  const stopped = await add("octo/alpha", "Hang the lamp", {
+    stage: "reviewing",
+  });
+  await f.service.repositories.updateTask(
+    stopped.id,
+    credential.id,
+    { stage: "stopped" },
+    f.service.access(),
+    () => {},
+  );
+  await add("octo/alpha", "Tune the bell");
+  await page.locator(`#today-row-${stopped.id}`).getByText("Stopped").waitFor();
+  await page.locator(".today-column", { hasText: "Tune the bell" }).waitFor();
+  await page
+    .getByLabel("Repository", { exact: true })
+    .selectOption("octo/alpha");
+  // The keys are ignored while the filter itself has focus.
+  await page.locator("#today-heading").focus();
+  const cards = await page
+    .locator(".today-board .today-row-title")
+    .allTextContents();
+  // The other repository's task is filtered out, and the held one is last in Up next.
+  assert.deepEqual(cards, [
+    "Tune the bell",
+    "Wait for paint",
+    "Fix the sign",
+    "Hang the lamp",
+    "Ship the font",
+  ]);
+  const open = (title: string) =>
+    page.locator('[aria-current="true"]', { hasText: title }).waitFor();
+  // From the question about this repository, then down each column.
+  await open("Merge the sign fix?");
+  for (const title of cards) {
+    await page.keyboard.press("j");
+    await open(title);
+  }
+  for (const title of cards.slice(0, -1).reverse()) {
+    await page.keyboard.press("k");
+    await open(title);
+  }
+});
+
+test("a focused card keeps focus when its task changes column, unless the operator has left it", async (t, browser) => {
+  const { credential, f, page, working } = await twoRepositories(t, browser);
+  const move = (stage: "reviewing" | "merging") =>
+    f.service.repositories.updateTask(
+      working.id,
+      credential.id,
+      { stage },
+      f.service.access(),
+      () => {},
+    );
+  const card = page.locator(`#today-row-${working.id}`);
+  await card.focus();
+  await move("reviewing");
+  await page
+    .locator(`[data-column="review"] #today-row-${working.id}:focus`)
+    .waitFor({ timeout: 10_000 });
+  await card.blur();
+  await move("merging");
+  await page
+    .locator(`[data-column="ready"] #today-row-${working.id}`)
+    .waitFor({ timeout: 10_000 });
+  assert.equal(
+    await page.evaluate(() => document.activeElement === document.body),
+    true,
+  );
+});
+
 test("Settings adds, changes, removes and restores a repository, and Today without one looks as before", async (t, browser) => {
   const { page, web } = await signedInPage(t, browser, "/settings");
   const section = page.getByRole("region", { name: "Repositories" });
@@ -373,6 +638,7 @@ test("Settings adds, changes, removes and restores a repository, and Today witho
   await page.goto(`${web.origin}/today`);
   await page.getByRole("heading", { name: "Today" }).waitFor();
   assert.equal(await page.getByLabel("Repository", { exact: true }).count(), 0);
+  assert.equal(await page.getByRole("group", { name: "Layout" }).count(), 0);
   await page.goto(`${web.origin}/settings`);
   await addAlpha();
   await alpha.waitFor();

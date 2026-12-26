@@ -29,6 +29,78 @@ export const progressStages = [
   "done",
 ] as const satisfies readonly RepositoryTaskStage[];
 
+/** Today's two layouts of the same tasks. */
+export type TodayLayout = "list" | "board";
+
+/** The layout the operator last chose; with none, the board, or the list in a phone's width. */
+export const todayLayout = (
+  remembered: string | null,
+  narrow: boolean,
+): TodayLayout =>
+  remembered === "list" || remembered === "board"
+    ? remembered
+    : narrow
+      ? "list"
+      : "board";
+
+const columns = [
+  { key: "next", title: "Up next", empty: "Nothing up next" },
+  { key: "building", title: "Building", empty: "Nothing building" },
+  { key: "review", title: "In review", empty: "Nothing in review" },
+  { key: "ready", title: "Ready", empty: "Nothing ready" },
+  { key: "finished", title: "Finished today", empty: "Nothing finished today" },
+] as const;
+
+/** Each stage's column, where it isn't Up next. */
+const stageColumns: Partial<
+  Record<RepositoryTaskStage, (typeof columns)[number]["key"]>
+> = {
+  planning: "building",
+  working: "building",
+  reviewing: "review",
+  merging: "ready",
+  done: "finished",
+  cancelled: "finished",
+};
+
+/** A stopped task is in the column it stopped in, which only its history says. */
+function columnOf({
+  stage,
+  history,
+}: Pick<AssistantRepositoryTask, "stage" | "history">) {
+  const at =
+    stage === "stopped"
+      ? history
+          .map(({ changes }) => changes.stage)
+          // Finished today holds only what is finished, so a stopped task never goes there.
+          .findLast(
+            (s) => s && s !== "stopped" && s !== "done" && s !== "cancelled",
+          )
+      : stage;
+  return (at && stageColumns[at]) ?? "next";
+}
+
+/**
+ * The board's columns over the Tasks section's items: oldest first with held ones at the bottom,
+ * and Finished today in the order given, newest first.
+ */
+export function boardColumns<
+  T extends {
+    task: Pick<AssistantRepositoryTask, "stage" | "createdAt" | "history">;
+  },
+>(items: readonly T[]) {
+  return columns.map((column) => {
+    const inColumn = items.filter(({ task }) => columnOf(task) === column.key);
+    if (column.key !== "finished")
+      inColumn.sort(
+        ({ task: a }, { task: b }) =>
+          Number(a.stage === "held") - Number(b.stage === "held") ||
+          a.createdAt - b.createdAt,
+      );
+    return { ...column, items: inColumn };
+  });
+}
+
 /** What cab calls a repository to the operator; its `owner/repo` stays its identity. */
 export const repositoryLabel = ({
   name,

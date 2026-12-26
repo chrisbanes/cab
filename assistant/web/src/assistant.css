@@ -1435,6 +1435,118 @@ html,
   cursor: pointer;
 }
 
+/* The List and Board switch, beside the repository filter; the pressed one is ink. */
+.today-layout {
+  display: flex;
+  gap: var(--space-4);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.today-layout > [aria-pressed="true"] {
+  border-color: var(--fg);
+  background: var(--fg);
+  color: var(--bg);
+}
+
+/* The board: the Tasks panel's second layout, a column for each stage, scrolling sideways. */
+.today-board {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(200px, 1fr);
+  align-items: start;
+  gap: var(--space-8);
+  min-width: 0;
+  padding: var(--space-4);
+  overflow-x: auto;
+}
+
+.today-board[hidden] {
+  display: none;
+}
+
+.today-column {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: var(--space-8);
+  min-width: 0;
+}
+
+.today-column-heading,
+.today-column > p {
+  margin: 0;
+  padding: 0 var(--space-4);
+}
+
+.today-column-heading {
+  font-size: var(--type-sm);
+  font-weight: var(--weight-semibold);
+}
+
+.today-board .today-rows {
+  gap: var(--space-8);
+}
+
+/* A card is a task's row with its own edge, in place of the hairlines between rows. */
+.today-board .today-rows > li + li::before {
+  content: none;
+}
+
+.today-board .today-row {
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.today-board .today-row:hover {
+  background: var(--raised);
+}
+
+.today-board .today-row[aria-current] {
+  border-color: var(--line-strong);
+  background: var(--overlay);
+}
+
+/* A wide board must scroll inside itself, never widen the list or the page. */
+.today[data-layout="board"] .today-list,
+.today[data-layout="board"] .today-section {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* The board takes the list's whole width; an open item sits beside it. */
+@media (min-width: 720px) {
+  .today[data-layout="board"] {
+    grid-template-columns: minmax(0, 1fr) clamp(320px, 45%, 420px);
+  }
+
+  .today[data-layout="board"]:not([data-detail]) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .today[data-layout="board"]:not([data-detail]) .today-detail {
+    display: none;
+  }
+
+  /* A named card would be drawn outside the board's scroll while a view transition runs. */
+  .today-board .today-row {
+    view-transition-name: none;
+  }
+}
+
+@media (max-width: 719px) {
+  .today-board {
+    grid-auto-columns: 84%;
+    scroll-snap-type: x mandatory;
+    scroll-padding-inline: var(--space-4);
+  }
+
+  .today-column {
+    scroll-snap-align: start;
+  }
+}
+
 .lead-note p {
   margin: 0;
   overflow-wrap: anywhere;

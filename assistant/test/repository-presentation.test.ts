@@ -5,6 +5,7 @@ import type {
   AssistantT3ThreadList,
 } from "../server/contracts.js";
 import {
+  boardColumns,
   changesNote,
   leadNote,
   repositoryLabel,
@@ -14,6 +15,7 @@ import {
   threadIdFrom,
   threadListNote,
   threadNote,
+  todayLayout,
 } from "../web/src/repository-presentation.js";
 
 const now = new Date(2026, 11, 23, 15).getTime();
@@ -204,4 +206,94 @@ test("listing a T3 project folder's threads says what came of it, and nothing on
     repositoryRefusal("save", "invalid-input", ["t3Project"]),
     "Give the T3 project folder's full path, starting with /.",
   );
+});
+
+/** A Tasks section item, its history the stages it went through before `stage`. */
+const item = (
+  name: string,
+  stage: AssistantRepositoryTask["stage"],
+  createdAt: number,
+  ...before: AssistantRepositoryTask["stage"][]
+) => ({
+  name,
+  task: task({
+    stage,
+    createdAt,
+    history: [...before, stage].map((stage) => ({
+      at: createdAt,
+      by: "Lead",
+      thread: null,
+      changes: { stage },
+    })),
+  }),
+});
+const placed = (items: ReturnType<typeof item>[]) =>
+  Object.fromEntries(
+    boardColumns(items).map(({ title, items }) => [
+      title,
+      items.map(({ name }) => name),
+    ]),
+  );
+
+test("the board puts each stage in its column, held tasks under the rest of Up next and finished ones as listed", () => {
+  // The list's order: under way, stopped, up next, held, then finished, newest first.
+  assert.deepEqual(
+    placed([
+      item("merging", "merging", 1),
+      item("reviewing", "reviewing", 2),
+      item("working", "working", 6),
+      item("planning", "planning", 5),
+      item("queued", "queued", 8),
+      item("held", "held", 3),
+      item("done", "done", 4),
+      item("cancelled", "cancelled", 7),
+    ]),
+    {
+      "Up next": ["queued", "held"],
+      Building: ["planning", "working"],
+      "In review": ["reviewing"],
+      Ready: ["merging"],
+      "Finished today": ["done", "cancelled"],
+    },
+  );
+});
+
+test("a stopped task stays in the column it stopped in, and one stopped before it started is up next", () => {
+  assert.deepEqual(
+    placed([
+      item("in review", "stopped", 3, "working", "reviewing", "stopped"),
+      item("never started", "stopped", 2),
+      item("after it finished", "stopped", 4, "merging", "done"),
+      item("queued", "queued", 1),
+      item("held", "held", 0),
+    ]),
+    {
+      "Up next": ["queued", "never started", "held"],
+      Building: [],
+      "In review": ["in review"],
+      Ready: ["after it finished"],
+      "Finished today": [],
+    },
+  );
+});
+
+test("an empty column says so", () => {
+  assert.deepEqual(
+    boardColumns([]).map(({ empty }) => empty),
+    [
+      "Nothing up next",
+      "Nothing building",
+      "Nothing in review",
+      "Nothing ready",
+      "Nothing finished today",
+    ],
+  );
+});
+
+test("with no layout chosen a wide window opens on the board and a phone's on the list", () => {
+  assert.equal(todayLayout(null, false), "board");
+  assert.equal(todayLayout(null, true), "list");
+  assert.equal(todayLayout("list", false), "list");
+  assert.equal(todayLayout("board", true), "board");
+  assert.equal(todayLayout("grid", true), "list");
 });

@@ -1,5 +1,5 @@
 import { ArrowUpRight, TriangleAlert } from "lucide-react";
-import type { MouseEvent, ReactNode } from "react";
+import type { FocusEventHandler, MouseEvent, ReactNode } from "react";
 import {
   type AssistantDecision,
   type AssistantRepositoryTask,
@@ -139,11 +139,15 @@ export function TaskRow({
   label,
   current,
   onFollow,
+  onFocus,
+  onBlur,
 }: {
   task: AssistantRepositoryTask;
   label: string;
   current: boolean;
   onFollow: (event: MouseEvent<HTMLAnchorElement>) => void;
+  onFocus: FocusEventHandler<HTMLAnchorElement>;
+  onBlur: FocusEventHandler<HTMLAnchorElement>;
 }) {
   return (
     <li>
@@ -153,6 +157,8 @@ export function TaskRow({
         href={`/today/${task.id}`}
         aria-current={current || undefined}
         onClick={onFollow}
+        onFocus={onFocus}
+        onBlur={onBlur}
       >
         <span className="today-row-title">
           <InlineText text={task.title} />
