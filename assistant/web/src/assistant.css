@@ -443,15 +443,6 @@ html,
   margin: 0;
 }
 
-.notifications {
-  display: grid;
-  gap: var(--space-4);
-}
-
-.notifications > p {
-  margin: 0;
-}
-
 /* The alerts bell beside the roof sign: the ink column's top row from 1100px, else beside Menu. */
 .alerts-bell {
   position: relative;
@@ -746,115 +737,215 @@ html,
   }
 }
 
-/* Settings: check-ins, notifications and connected agents, in hairline-separated sections. */
+/* Settings: hairline-separated sections, each a heading and description beside its summaries. */
 .settings {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  max-width: 720px;
+  max-width: 1000px;
+}
+
+.page > h1:has(+ .settings) {
+  margin-bottom: var(--space-4);
 }
 
 .settings > .introduction {
-  margin: 0 0 var(--space-24);
+  margin: 0 0 var(--space-16);
+}
+
+.settings p,
+.settings h2,
+.settings h3 {
+  margin: 0;
 }
 
 .settings-section {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-12);
-  padding: var(--space-24) 0;
+  grid-template-columns: 240px minmax(0, 1fr);
+  gap: var(--space-12) var(--space-32);
+  padding: var(--space-20) 0;
   border-top: 1px solid var(--line);
 }
 
-.settings-section > h2,
-.settings-section > h3,
-.settings-section > p {
-  margin: 0;
-}
-
-.settings-form,
-.settings-issued,
-.settings-copy {
+.settings-section > header,
+.settings-content,
+.settings-form {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
+  align-content: start;
   gap: var(--space-12);
 }
 
-/* Paths and tokens have no break points of their own. */
-.settings-issued {
-  overflow-wrap: anywhere;
+.settings-section > header {
+  gap: var(--space-4);
 }
 
-.settings-form > p,
-.settings-issued > h3,
-.settings-issued > p,
-.settings-copy p {
-  margin: 0;
+/* One card of rows; each row's hairline is drawn above it, and the card clips the first. */
+.settings-card {
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 8px;
 }
 
-.settings-section > .notifications {
-  justify-items: start;
+.settings-card:empty {
+  display: none;
 }
 
-.settings-browsers {
-  display: grid;
+.settings-card,
+.settings-card ul {
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-.settings-browsers > li {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-12);
-  padding: var(--space-12) 0;
-  border-top: 1px solid var(--line);
+.settings-item {
+  box-shadow: 0 -1px 0 var(--line);
 }
 
-.settings-browsers > li > div {
+.settings-item[data-open] {
+  background: var(--raised);
+}
+
+.settings-item > [role="alert"] {
+  width: auto;
+  margin: 0 var(--space-12) var(--space-12);
+}
+
+.settings-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-12);
+  min-height: 52px;
+  padding: 10px var(--space-12);
+}
+
+.settings-row > .control {
+  flex: none;
+}
+
+.settings-row-main {
+  display: grid;
+  flex: 1;
+  gap: 2px;
   min-width: 0;
+  /* A credential name can be 64 characters with no break of its own, and paths have none. */
   overflow-wrap: anywhere;
 }
 
-.settings-browsers p {
-  margin: 0;
+.settings-row-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4) var(--space-8);
+  min-width: 0;
+}
+
+.settings-row h3 {
+  min-width: 0;
+  font-weight: var(--weight-medium);
+}
+
+.settings-row-controls {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-12);
+}
+
+.settings-row-controls input[type="number"] {
+  width: 64px;
+  min-height: 32px;
+  padding: 0 var(--space-8);
+  border: 1px solid var(--input);
+  border-radius: var(--radius-md);
+  background: var(--background);
+}
+
+.settings-delivery {
+  display: grid;
+  width: 190px;
+}
+
+.settings-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* What a row holds once it opens in place. */
+.settings-more:not([hidden]) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-12);
+  padding: 2px var(--space-12) var(--space-12);
 }
 
 .settings-fields {
   display: grid;
+  gap: var(--space-12);
   min-width: 0;
-  margin: 0;
-  padding: 0;
-  border: 0;
 }
 
-.settings-fields .field {
-  margin-bottom: var(--space-12);
+.settings-fields .field,
+.form-dialog .field {
+  gap: var(--space-4);
+  min-width: 0;
+  margin-bottom: 0;
 }
 
-.settings-fields select,
-.settings-fields input {
-  max-width: 360px;
+.settings-fields select {
+  max-width: 320px;
 }
 
-/* List threads beside what listing the folder found. */
-.repository-project-list {
+.check-in-times {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-8) var(--space-12);
-  margin-bottom: var(--space-12);
+  gap: var(--space-8);
 }
 
-.repository-project-list > p {
-  margin: 0;
+.check-in-time {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--input);
+  border-radius: var(--radius-md);
+  background: var(--background);
 }
 
+.settings .check-in-time > input {
+  min-height: 30px;
+  padding: 0 var(--space-4) 0 var(--space-8);
+  border: 0;
+  background: none;
+}
+
+.settings-actions {
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.settings-actions > p {
+  margin-inline-end: auto;
+}
+
+.settings-sources {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4) var(--space-16);
+  min-width: 0;
+}
+
+.settings-sources > legend {
+  margin-bottom: var(--space-4);
+}
+
+.settings-copy {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-8);
+}
+
+/* Paths and tokens have no break points of their own. */
 .settings-issued {
-  padding: var(--space-16);
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--raised);
+  overflow-wrap: anywhere;
 }
 
 .settings-copy-text {
@@ -872,40 +963,145 @@ html,
   align-items: center;
 }
 
-.settings-credential {
-  display: grid;
-  gap: var(--space-8);
-  padding-top: var(--space-12);
-  border-top: 1px solid var(--line);
-  /* A credential name can be 64 characters with no break of its own. */
-  overflow-wrap: anywhere;
-}
-
 .settings-revoke-title {
   overflow-wrap: anywhere;
 }
 
-.settings-credential > p {
-  margin: 0;
+.settings .watch-confirm > * + * {
+  margin-top: var(--space-16);
 }
 
-@media (max-width: 676px) {
-  .settings .control,
+/* A form that needs more context than its row: a dialog, or a sheet from the bottom on a phone. */
+.form-dialog {
+  width: 540px;
+  max-width: calc(100% - 2 * var(--space-16));
+  max-height: calc(100dvh - 2 * var(--space-16));
+  margin: auto;
+  padding: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--overlay);
+  box-shadow: var(--menu-shadow);
+  color: var(--foreground);
+}
+
+.form-dialog::backdrop {
+  background: var(--scrim);
+}
+
+.form-dialog > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-12);
+  padding: var(--space-12) var(--space-16);
+  border-bottom: 1px solid var(--line);
+}
+
+.form-dialog > header > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.form-dialog > header > [data-slot="button"] {
+  flex: none;
+}
+
+.form-dialog-content {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-16);
+  min-width: 0;
+  padding: var(--space-16);
+}
+
+.form-dialog-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: end;
+  gap: var(--space-12);
+}
+
+.form-dialog-pair > .settings-check {
+  min-height: 32px;
+}
+
+.repository-folder {
+  display: flex;
+  gap: var(--space-8);
+}
+
+.repository-folder > input {
+  flex: 1;
+  min-width: 0;
+}
+
+.repository-folder > .control {
+  flex: none;
+}
+
+.form-dialog footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-8);
+  padding: var(--space-12) var(--space-16);
+  border-top: 1px solid var(--line);
+}
+
+/* The one that takes something away stands apart from Cancel and Save. */
+.form-dialog-apart {
+  margin-inline-end: auto;
+}
+
+@media (max-width: 760px) {
+  .settings-section {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* A row's fields take a line of their own under its name and button. */
+  .settings-row {
+    flex-wrap: wrap;
+  }
+
+  .settings-row > .settings-row-controls {
+    flex-wrap: wrap;
+    order: 1;
+    width: 100%;
+  }
+
+  .settings-fields select {
+    max-width: none;
+  }
+
+  .form-dialog-pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .form-dialog {
+    width: 100%;
+    max-width: 100%;
+    max-height: calc(100dvh - 40px);
+    margin-bottom: 0;
+    border-width: 1px 0 0;
+    border-radius: 12px 12px 0 0;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+}
+
+@media (pointer: coarse), (max-width: 676px) {
+  .settings [data-slot="button"],
+  .settings select,
   .settings input:not([type="checkbox"], [type="radio"]) {
+    min-width: 44px;
     min-height: 44px;
   }
 
   /* A checkbox's whole label is its 44px target. */
-  .settings label:has(> input[type="checkbox"]) {
-    display: flex;
-    align-items: center;
-    gap: var(--space-8);
+  .settings-check {
     min-height: 44px;
-  }
-
-  .settings-fields select,
-  .settings-fields input {
-    max-width: none;
   }
 }
 /* End Settings. */

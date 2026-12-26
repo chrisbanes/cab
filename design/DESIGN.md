@@ -6,11 +6,6 @@ defined by the web app (`assistant/web/src/`) and its browser journey tests; thi
 holds the rules that apply across them. Explore new screens in any tool; those
 artboards are throwaway and are not maintained once a screen ships.
 
-Global Settings follows the [Settings section-page design](settings-pages/proposal.md):
-one page per section with persistent route-based section navigation, and an inline
-Sections disclosure on phones. Its artboard keeps the existing tokens, typography and
-shell.
-
 [SPEC.md](../docs/SPEC.md#operator-interface-and-human-requests) owns product
 behaviour, [acceptance.md](../docs/acceptance.md#operator-ui-scenarios) owns required
 evidence, and GitHub issues own delivery scope. Resolve conflicts in favour of those
@@ -233,15 +228,25 @@ fixed application dimensions.
   the full width under the pinned header; phone controls are 44px from 676px down. The viewport is
   `viewport-fit=cover`, and the phone header's top, the shell's sides and the page's end
   honour `env(safe-area-inset-*)`.
-- **Settings navigation:** global Settings uses a stable nine-link section
-  navigation. Desktop content keeps the 176px local column within the existing
-  shell. Through 759px a house Button exposes the same ordinary links
-  inline, reports expanded state, and keeps the current section visible while closed.
-  At 760px local links remain visible.
-  Phone controls keep 44px targets. Section route, page title, current link, ancestor
-  crumbs and parent Back agree. New navigation focuses its heading; saved
-  browser-history restoration and reader interaction take precedence over delayed
-  target landing.
+- **Settings:** one page, at most 1000px wide, of hairline-separated sections: Check-ins,
+  Notifications, Repositories and Connected agents. Each has its heading and description in
+  a 240px column on the left and one card of summary rows on the right; through 760px they
+  stack, and a row's fields move to a line of their own under its name.
+  - A row holds what it can edit in place. Check-ins open below their summary (`--raised`
+    ground, Cancel and Save), a credential's sources, dates, interruptions, Disconnect and
+    Revoke fold open under a chevron, and slots, Merge without asking and delivery save as
+    they change, with a refusal under the control's row.
+  - A step that needs more context opens a dialog from its button: Add repository, a
+    repository's lead, Connect agent and Issue credential. It is a 540px native `<dialog>` on
+    `--overlay` with a header (title and Close) and a footer (Cancel, then the primary action;
+    a destructive one apart on the left). Through 760px it is a sheet from the bottom edge
+    over the scrim, scrolling itself. Its title takes focus as it opens; closing returns focus
+    to what opened it, or to the row or section heading when that is gone.
+  - What a step made, such as a token shown once or what connecting did, takes the form's
+    place in the same dialog. While a request runs or a token shows, Escape and Close don't
+    close it; Done forgets the token.
+  - Revoke, Disconnect and connecting on cab's machine confirm first, with the safe choice
+    focused.
 - **Changes pane:** from 1024px the Overview's Changes actions open a split in place of
   the inspector: the conversation (at least 480px) and the Changes view (at least
   320px, one surface card like the inspector, sticky under the page top) share the row,

@@ -1,6 +1,7 @@
-import { CircleDashed } from "lucide-react";
+import { ChevronDown, ChevronUp, CircleDashed, Plus, X } from "lucide-react";
 import {
   type FormEvent,
+  type ReactNode,
   useCallback,
   useEffect,
   useId,
@@ -22,40 +23,49 @@ import {
 import { type McpClient, mcpClients } from "../../server/mcp-setup.js";
 import { ClientError } from "./api.js";
 import type { AssistantClient } from "./assistant-api.js";
-import { Button, ResourceStatus, StatusBadge, When } from "./components.js";
+import { AgentAvatar } from "./agent-glyphs.js";
+import {
+  Button,
+  FormDialog,
+  ResourceStatus,
+  StatusBadge,
+  When,
+} from "./components.js";
 import { browserSubscription, Notifications } from "./notifications.js";
 import { RepositorySettings } from "./repository-settings.js";
 import { useResource } from "./resource.js";
 import {
   alertsUnavailableMessage,
   checkInSummary,
-  credentialApps,
   credentialAppsRefusal,
   credentialConnection,
   credentialDates,
   credentialDeliveryRefusal,
   credentialInterruptions,
   credentialState,
+  credentialSummary,
   deliveryLabels,
   hostConnectionConfirmation,
   hostConnectionResult,
   loopbackOriginNote,
-  parseTimes,
   pushServiceName,
   remoteConnectCommand,
   remoteDisconnectConfirmation,
   scopeLabels,
   settingsRefusal,
+  timeZoneOptions,
   type WeekendMode,
   weekendMode,
 } from "./settings-presentation.js";
 import { fullDate } from "./date-presentation.js";
 import { onIos } from "./platform.js";
-import { sourceAppLabels } from "./decision-presentation.js";
+import { cardFrame, sourceAppLabels } from "./decision-presentation.js";
+
+import { Alert } from "./ui/alert.js";
+import { Button as IconButton } from "./ui/button.js";
 
 const outsideApps = outsideAppSchema.options;
 const credentialDeliveryOptions = credentialDeliverySchema.options;
-import { Alert } from "./ui/alert.js";
 
 /** Whether this browser can take alerts: the same check Notifications makes. */
 const pushSupported = () =>
@@ -87,7 +97,7 @@ export function Settings({
   return (
     <div className="settings">
       <p className="introduction muted">
-        Edits here apply at once; config.json and the CLI see the same values.
+        Edits apply at once; config.json and the CLI see the same values.
       </p>
       <CheckInSettings client={client} session={session} />
       <NotificationSettings client={client} session={session} />
@@ -140,75 +150,92 @@ function NotificationSettings({
   };
 
   const browsers = state.data?.subscriptions;
+  const own = browsers?.find(({ thisBrowser }) => thisBrowser);
+  const others = browsers?.filter(({ thisBrowser }) => !thisBrowser) ?? [];
   return (
     <section className="settings-section" aria-labelledby="alerts-heading">
-      <h2 id="alerts-heading" className="section-heading">
-        Notifications
-      </h2>
-      <p className="body muted">
-        Alerts for time-sensitive decisions on this browser.
-      </p>
-      {pushSupported() ? (
-        <Notifications
-          client={client}
-          session={session}
-          onChange={() => void refresh()}
-          recheck={attempts}
+      <header>
+        <h2
+          id="alerts-heading"
+          ref={heading}
+          tabIndex={-1}
+          className="section-heading"
+        >
+          Notifications
+        </h2>
+        <p className="metadata muted">
+          Alerts for time-sensitive decisions, on this browser and every other
+          with alerts on.
+        </p>
+      </header>
+      <div className="settings-content">
+        {!pushSupported() && (
+          <p className="body" role="status">
+            {alertsUnavailableMessage({
+              secureContext: window.isSecureContext,
+              ios: onIos(),
+              standalone: standalone(),
+            })}
+          </p>
+        )}
+        <ResourceStatus
+          state={state}
+          retry={() => void refresh()}
+          label="Browsers"
         />
-      ) : (
-        <p className="body" role="status">
-          {alertsUnavailableMessage({
-            secureContext: window.isSecureContext,
-            ios: onIos(),
-            standalone: standalone(),
-          })}
-        </p>
-      )}
-      <h3 id="browsers-heading" ref={heading} tabIndex={-1}>
-        Browsers with alerts on
-      </h3>
-      <ResourceStatus
-        state={state}
-        retry={() => void refresh()}
-        label="Browsers"
-      />
-      {/* A lost answer may have turned it off: the list read since then decides. */}
-      {!state.pending && browsers?.some(({ id }) => id === failed) && (
-        <p className="metadata" role="alert">
-          Couldn't turn alerts off for that browser. Try again.
-        </p>
-      )}
-      {browsers &&
-        (browsers.length === 0 ? (
+        {/* A lost answer may have turned it off: the list read since then decides. */}
+        {!state.pending && browsers?.some(({ id }) => id === failed) && (
+          <p className="metadata" role="alert">
+            Couldn't turn alerts off for that browser. Try again.
+          </p>
+        )}
+        <div className="settings-card">
+          {pushSupported() && (
+            <Notifications
+              client={client}
+              session={session}
+              onChange={() => void refresh()}
+              recheck={attempts}
+              detail={
+                own && (
+                  <>
+                    {pushServiceName(own.service)} · turned on{" "}
+                    <When at={own.createdAt} />
+                  </>
+                )
+              }
+            />
+          )}
+          {others.length > 0 && (
+            <ul aria-label="Other browsers with alerts on">
+              {others.map(({ id, service, createdAt }) => (
+                <li key={id} className="settings-item">
+                  <div className="settings-row">
+                    <div className="settings-row-main">
+                      <h3>{pushServiceName(service)}</h3>
+                      <p className="metadata">
+                        Turned on <When at={createdAt} />
+                      </p>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      disabled={busy}
+                      aria-label={`Turn off ${pushServiceName(service)}, turned on ${fullDate(createdAt)}`}
+                      onClick={() => void turnOff(id)}
+                    >
+                      Turn off
+                    </Button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+        {browsers?.length === 0 && (
           <p className="body muted">No browser has alerts on.</p>
-        ) : (
-          <ul className="settings-browsers" aria-labelledby="browsers-heading">
-            {browsers.map(({ id, service, createdAt, thisBrowser }) => (
-              <li key={id}>
-                <div>
-                  <p className="body">
-                    {pushServiceName(service)}
-                    {thisBrowser && <strong> · This browser</strong>}
-                  </p>
-                  <p className="metadata muted">
-                    Turned on <When at={createdAt} />
-                  </p>
-                </div>
-                {!thisBrowser && (
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    disabled={busy}
-                    aria-label={`Turn off ${pushServiceName(service)}, turned on ${fullDate(createdAt)}`}
-                    onClick={() => void turnOff(id)}
-                  >
-                    Turn off
-                  </Button>
-                )}
-              </li>
-            ))}
-          </ul>
-        ))}
+        )}
+      </div>
     </section>
   );
 }
@@ -228,46 +255,152 @@ function CheckInSettings({
     `${session.csrfToken}:check-ins`,
     loader,
   );
+  // Null until it has been opened, so that only closing it moves focus to Edit.
+  const [editing, setEditing] = useState<boolean | null>(null);
+  const saved = state.data?.checkIns ?? null;
+  const summary =
+    state.data && checkInSummary(saved, state.data.systemTimeZone);
   return (
     <section className="settings-section" aria-labelledby="check-ins-heading">
-      <h2 id="check-ins-heading" className="section-heading">
-        Check-ins
-      </h2>
-      <p className="body muted">
-        When you look at cab. A decision that can't wait until the next check-in
-        alerts you.
-      </p>
-      {state.data && state.error && (
-        // A failed refresh keeps the last data: say so, and offer another read.
-        <ResourceStatus
-          state={state}
-          retry={() => void refresh()}
-          label="Check-ins"
-        />
-      )}
-      {state.data ? (
-        <CheckInForm
-          // A saved change starts the form again from what was saved.
-          key={JSON.stringify(state.data)}
-          settings={state.data}
-          client={client}
-          session={session}
-          onSaved={refresh}
-        />
-      ) : state.error === "config-invalid" ? (
-        <Alert variant="destructive" role="alert">
-          <p className="body">
-            {settingsRefusal("check-ins", "config-invalid")}
-          </p>
-        </Alert>
-      ) : (
-        <ResourceStatus
-          state={state}
-          retry={() => void refresh()}
-          label="Check-ins"
-        />
-      )}
+      <header>
+        <h2 id="check-ins-heading" className="section-heading">
+          Check-ins
+        </h2>
+        <p className="metadata muted">
+          When you look at cab. A decision that can't wait until the next
+          check-in alerts you.
+        </p>
+      </header>
+      <div className="settings-content">
+        {!state.data && state.error === "config-invalid" ? (
+          <Alert variant="destructive" role="alert">
+            <p className="body">
+              {settingsRefusal("check-ins", "config-invalid")}
+            </p>
+          </Alert>
+        ) : (
+          (!state.data || state.error) && (
+            // A failed refresh keeps the last data: say so, and offer another read.
+            <ResourceStatus
+              state={state}
+              retry={() => void refresh()}
+              label="Check-ins"
+            />
+          )
+        )}
+        {state.data && summary && (
+          <div className="settings-card">
+            <div className="settings-item" data-open={editing || undefined}>
+              <div className="settings-row">
+                <div className="settings-row-main" role="status">
+                  <h3>{summary.title}</h3>
+                  <p className="metadata">{summary.detail}</p>
+                </div>
+                {!editing && (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    aria-label="Edit check-ins"
+                    autoFocus={editing === false}
+                    onClick={() => setEditing(true)}
+                  >
+                    Edit
+                  </Button>
+                )}
+              </div>
+              {editing && (
+                <CheckInForm
+                  settings={state.data}
+                  client={client}
+                  session={session}
+                  onSaved={refresh}
+                  onClose={() => setEditing(false)}
+                />
+              )}
+            </div>
+          </div>
+        )}
+      </div>
     </section>
+  );
+}
+
+/** A check-in time being edited: `HH:MM`, or empty until one is picked. */
+interface TimeField {
+  key: number;
+  value: string;
+}
+const timeFields = (times: readonly string[]): TimeField[] =>
+  times.map((value, key) => ({ key, value }));
+
+/** Check-in times as native time fields, each with its remove button, and Add time. */
+function TimeFields({
+  day,
+  times,
+  onChange,
+  focusFirst = false,
+}: {
+  day: "Weekday" | "Weekend";
+  times: TimeField[];
+  onChange: (times: TimeField[]) => void;
+  /** Focus the first field as the form opens. */
+  focusFirst?: boolean;
+}) {
+  /** The field that takes focus as it appears: the form's first, then each one added. */
+  const [focused, setFocused] = useState<number | null>(focusFirst ? 0 : null);
+  const nextKey = useRef(times.length);
+  const add = useRef<HTMLButtonElement>(null);
+  return (
+    <div className="check-in-times">
+      {times.map(({ key, value }, index) => (
+        <span key={key} className="check-in-time">
+          <input
+            type="time"
+            data-slot="input"
+            aria-label={`${day} check-in ${index + 1}`}
+            value={value}
+            // biome-ignore lint/a11y/noAutofocus: the operator just pressed Edit or Add time to type one.
+            autoFocus={key === focused}
+            onChange={(event) =>
+              onChange(
+                times.map((time) =>
+                  time.key === key ? { key, value: event.target.value } : time,
+                ),
+              )
+            }
+            required
+          />
+          <IconButton
+            type="button"
+            variant="ghost"
+            size="icon"
+            aria-label={`Remove ${day.toLowerCase()} check-in ${index + 1}`}
+            title="Remove"
+            onClick={() => {
+              onChange(times.filter((time) => time.key !== key));
+              // The pressed button leaves with its time.
+              add.current?.focus();
+            }}
+          >
+            <X aria-hidden="true" />
+          </IconButton>
+        </span>
+      ))}
+      <Button
+        ref={add}
+        type="button"
+        variant="ghost"
+        aria-label={`Add ${day.toLowerCase()} time`}
+        onClick={() => {
+          const key = nextKey.current++;
+          setFocused(key);
+          onChange([...times, { key, value: "" }]);
+        }}
+      >
+        <Plus aria-hidden="true" />
+        Add time
+      </Button>
+    </div>
   );
 }
 
@@ -276,74 +409,75 @@ function CheckInForm({
   client,
   session,
   onSaved,
+  onClose,
 }: {
   settings: AssistantCheckInSettings;
   client: AssistantClient;
   session: Session;
   onSaved: () => Promise<void>;
+  onClose: () => void;
 }) {
   const saved = settings.checkIns;
-  const [weekdays, setWeekdays] = useState(saved?.weekdays.join(", ") ?? "");
+  const [weekdays, setWeekdays] = useState(timeFields(saved?.weekdays ?? [""]));
   const [mode, setMode] = useState<WeekendMode>(weekendMode(saved));
-  const [weekends, setWeekends] = useState(saved?.weekends?.join(", ") ?? "");
+  const [weekends, setWeekends] = useState(
+    timeFields(saved?.weekends?.length ? saved.weekends : [""]),
+  );
   const [timeZone, setTimeZone] = useState(saved?.timeZone ?? "");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
-  const hint = useId();
+  const id = useId();
 
   const save = async (checkIns: CheckIns | null) => {
     setBusy(true);
     setNotice(null);
     try {
       await client.setCheckIns({ checkIns }, session.csrfToken);
-      // Held disabled until the saved values are read back, so no edit is lost to it.
+      // Open until the saved values are read back, so the row never shows the old ones as saved.
       await onSaved();
+      onClose();
     } catch (error) {
       const code = codeOf(error);
-      // The inputs stay as typed, to correct and save again.
+      // The fields stay as they are, to correct and save again.
       if (code !== "unauthenticated")
         setNotice(settingsRefusal("check-ins", code));
     } finally {
       setBusy(false);
     }
   };
+  const values = (times: TimeField[]) => times.map(({ value }) => value).sort();
   const submit = (event: FormEvent) => {
     event.preventDefault();
     void save({
-      weekdays: parseTimes(weekdays),
+      weekdays: values(weekdays),
       ...(mode === "none"
         ? { weekends: [] }
         : mode === "custom"
-          ? { weekends: parseTimes(weekends) }
+          ? { weekends: values(weekends) }
           : {}),
-      ...(timeZone.trim() ? { timeZone: timeZone.trim() } : {}),
+      ...(timeZone ? { timeZone } : {}),
     });
   };
   return (
-    <form className="settings-form" onSubmit={submit}>
-      <p className="body" role="status">
-        {checkInSummary(saved, settings.systemTimeZone)}
-      </p>
+    <form
+      className="settings-more"
+      aria-label="Edit check-ins"
+      onSubmit={submit}
+    >
       <fieldset className="settings-fields" disabled={busy}>
-        <label className="field body" htmlFor="check-ins-weekdays">
-          Weekday times
-          <input
-            id="check-ins-weekdays"
-            data-slot="input"
-            value={weekdays}
-            placeholder="09:00, 13:00, 17:30"
-            aria-describedby={hint}
-            onChange={(event) => setWeekdays(event.target.value)}
-            required
+        <div className="field body">
+          Weekdays
+          <TimeFields
+            day="Weekday"
+            times={weekdays}
+            onChange={setWeekdays}
+            focusFirst
           />
-        </label>
-        <p id={hint} className="metadata muted">
-          24-hour HH:MM, separated by commas.
-        </p>
-        <label className="field body" htmlFor="check-ins-weekend-mode">
-          Weekends
+        </div>
+        <div className="field body">
+          <label htmlFor={`${id}-weekends`}>Weekends</label>
           <select
-            id="check-ins-weekend-mode"
+            id={`${id}-weekends`}
             data-slot="native-select"
             value={mode}
             onChange={(event) => setMode(event.target.value as WeekendMode)}
@@ -352,30 +486,25 @@ function CheckInForm({
             <option value="none">No check-ins</option>
             <option value="custom">Their own times</option>
           </select>
-        </label>
-        {mode === "custom" && (
-          <label className="field body" htmlFor="check-ins-weekends">
-            Weekend times
-            <input
-              id="check-ins-weekends"
-              data-slot="input"
-              value={weekends}
-              placeholder="10:00"
-              aria-describedby={hint}
-              onChange={(event) => setWeekends(event.target.value)}
-              required
-            />
-          </label>
-        )}
-        <label className="field body" htmlFor="check-ins-time-zone">
+          {mode === "custom" && (
+            <TimeFields day="Weekend" times={weekends} onChange={setWeekends} />
+          )}
+        </div>
+        <label className="field body" htmlFor={`${id}-zone`}>
           Time zone
-          <input
-            id="check-ins-time-zone"
-            data-slot="input"
+          <select
+            id={`${id}-zone`}
+            data-slot="native-select"
             value={timeZone}
-            placeholder={`${settings.systemTimeZone} (system)`}
             onChange={(event) => setTimeZone(event.target.value)}
-          />
+          >
+            <option value="">{settings.systemTimeZone} (system)</option>
+            {timeZoneOptions(saved?.timeZone).map((zone) => (
+              <option key={zone} value={zone}>
+                {zone}
+              </option>
+            ))}
+          </select>
         </label>
       </fieldset>
       {notice && (
@@ -383,20 +512,24 @@ function CheckInForm({
           <p className="body">{notice}</p>
         </Alert>
       )}
-      <div className="decision-actions">
-        <Button type="submit" disabled={busy}>
-          Save check-ins
-        </Button>
+      <div className="decision-actions settings-actions">
+        <p className="metadata muted">Times use this device's clock format.</p>
         {saved && (
           <Button
             type="button"
-            variant="secondary"
+            variant="ghost"
             disabled={busy}
             onClick={() => void save(null)}
           >
             Clear check-ins
           </Button>
         )}
+        <Button type="button" variant="ghost" disabled={busy} onClick={onClose}>
+          Cancel
+        </Button>
+        <Button type="submit" disabled={busy}>
+          Save check-ins
+        </Button>
       </div>
     </form>
   );
@@ -453,13 +586,23 @@ function ConnectedAgents({
   >(null);
   const setOutcome = (outcome: Outcome) =>
     setPanel({ kind: "outcome", outcome });
+  /** The form open in the dialog, which a panel then takes the place of. */
+  const [form, setForm] = useState<"connect" | "issue" | null>(null);
   const [pending, setPending] = useState<Pending | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   /** One issue at a time, across both forms: a second would replace a token not yet seen. */
   const [issuing, setIssuing] = useState(false);
   const confirm = useRef<HTMLDialogElement>(null);
+  /** What opened the confirmation, and what opened the dialog: each gets focus back. */
   const opener = useRef<HTMLElement | null>(null);
+  const returnTo = useRef<HTMLElement | null>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const open = (next: "connect" | "issue", button: HTMLElement) => {
+    returnTo.current = button;
+    setNotice(null);
+    setForm(next);
+  };
   useEffect(() => {
     if (pending) confirm.current?.showModal();
   }, [pending]);
@@ -511,10 +654,18 @@ function ConnectedAgents({
     }
   };
   const act = async (what: Pending) => {
+    // The row's button may leave with what it did; its fold button stays.
+    const connecting = what.kind === "host" && what.action === "connect";
+    if (!connecting)
+      returnTo.current = document.getElementById(
+        `credential-more-${what.kind === "host" ? what.credentialId : what.credential.id}`,
+      );
     if (what.kind === "revoke") await revoke(what.credential);
     else if (what.kind === "host") await host(what);
     else if (await revoke(what.credential))
       setOutcome({ kind: "remote", client: what.client });
+    // The dialog takes it instead once an outcome opens there.
+    if (!connecting) returnTo.current?.focus();
   };
   const asked =
     pending?.kind === "host"
@@ -532,189 +683,155 @@ function ConnectedAgents({
           };
   const listed = state.data?.credentials;
   const hostConnections = state.data?.hostConnections ?? [];
+  const close = () => {
+    setForm(null);
+    setPanel(null);
+    setNotice(null);
+  };
+  const failure = notice && (
+    <Alert variant="destructive" role="alert">
+      <p className="body">{notice}</p>
+    </Alert>
+  );
   return (
     <section className="settings-section" aria-labelledby="agents-heading">
-      <h2 id="agents-heading" className="section-heading">
-        Connected agents
-      </h2>
-      <p className="body muted">
-        Credentials that let agents outside cab, such as Claude Code or Codex,
-        reach it through cab-assistant mcp. Read only can look; read and write
-        can also ask decisions and start threads.
-      </p>
-      {panel?.kind === "issued" ? (
-        <IssuedToken issued={panel.issued} onDone={() => setPanel(null)} />
-      ) : panel?.kind === "remote" ? (
-        <RemoteToken
-          agent={panel.client}
-          issued={panel.issued}
-          onDone={() => setPanel(null)}
-        />
-      ) : panel?.kind === "outcome" ? (
-        <ConnectionOutcome
-          outcome={panel.outcome}
-          onDone={() => setPanel(null)}
-        />
-      ) : (
-        <>
-          <ConnectForm
-            client={client}
-            session={session}
-            busy={busy}
-            issuing={issuing}
-            setIssuing={setIssuing}
-            onHost={(agent, button) => {
-              opener.current = button;
-              setPending({ kind: "host", action: "connect", client: agent });
-            }}
-            onIssued={(agent, issued) =>
-              setPanel({ kind: "remote", client: agent, issued })
-            }
-            onSettled={() => void refresh()}
-          />
-          <IssueForm
-            client={client}
-            session={session}
-            issuing={issuing}
-            setIssuing={setIssuing}
-            onIssued={(issued) => setPanel({ kind: "issued", issued })}
-            // After any outcome: one whose response was lost may still have issued a credential.
-            onSettled={() => void refresh()}
-          />
-        </>
-      )}
-      {notice && (
-        <Alert variant="destructive" role="alert">
-          <p className="body">{notice}</p>
-        </Alert>
-      )}
-      {listed && state.error && (
-        <ResourceStatus
-          state={state}
-          retry={() => void refresh()}
-          label="Credentials"
-        />
-      )}
-      {!listed ? (
-        <ResourceStatus
-          state={state}
-          retry={() => void refresh()}
-          label="Credentials"
-        />
-      ) : listed.length === 0 ? (
-        <p className="body muted">No credentials yet.</p>
-      ) : (
-        <ul
-          className="thread-rows settings-credentials"
-          aria-label="Credentials"
+      <header>
+        <h2
+          id="agents-heading"
+          ref={heading}
+          tabIndex={-1}
+          className="section-heading"
         >
-          {listed.map((credential) => {
-            const status = credentialState(credential);
-            const connection = credentialConnection(
-              credential,
-              hostConnections,
-            );
-            return (
-              <li key={credential.id} className="settings-credential">
-                <p className="body">{credential.name}</p>
-                <p className="metadata watch-meta">
-                  <StatusBadge
-                    tone={status.tone}
-                    // Neutral has no symbol: a dashed circle marks a credential not yet used.
-                    icon={
-                      status.label === "Never used" ? CircleDashed : undefined
-                    }
-                  >
-                    {status.label}
-                  </StatusBadge>
-                  {connection && (
-                    <span>
-                      {connection.where === "host"
-                        ? "On this machine"
-                        : "On another machine"}
-                    </span>
-                  )}
-                  <span>{scopeLabels[credential.scope]}</span>
-                  <span>{credentialApps(credential)}</span>
-                  <span className="muted">{credentialDates(credential)}</span>
-                </p>
-                <p className="metadata muted">
-                  {credentialInterruptions(credential.interruptions)}
-                </p>
-                {credential.state === "active" && (
-                  <CredentialSources
-                    // A saved change re-keys it, so its boxes start from what was saved.
-                    key={credential.apps.join()}
-                    client={client}
-                    session={session}
-                    credential={credential}
-                    onSaved={refresh}
-                  />
+          Connected agents
+        </h2>
+        <p className="metadata muted">
+          Credentials that let agents outside cab, such as Claude Code or Codex,
+          reach it through cab-assistant mcp. Read only can look; read and write
+          can also ask decisions and start threads. Delivery saves as you pick
+          it.
+        </p>
+      </header>
+      <div className="settings-content">
+        {!form && failure}
+        {(!listed || state.error) && (
+          <ResourceStatus
+            state={state}
+            retry={() => void refresh()}
+            label="Credentials"
+          />
+        )}
+        {listed?.length === 0 && (
+          <p className="body muted">No credentials yet.</p>
+        )}
+        {listed && listed.length > 0 && (
+          <ul className="settings-card" aria-label="Credentials">
+            {listed.map((credential) => (
+              <CredentialRow
+                key={credential.id}
+                client={client}
+                session={session}
+                credential={credential}
+                connection={credentialConnection(credential, hostConnections)}
+                busy={busy}
+                onSaved={refresh}
+                onAsk={(what, button) => {
+                  opener.current = button;
+                  setPending(what);
+                }}
+              />
+            ))}
+          </ul>
+        )}
+        <div className="decision-actions">
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={(event) => open("connect", event.currentTarget)}
+          >
+            <Plus aria-hidden="true" />
+            Connect agent
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            onClick={(event) => open("issue", event.currentTarget)}
+          >
+            Issue credential
+          </Button>
+        </div>
+      </div>
+      {(form || panel) && (
+        <FormDialog
+          title={
+            panel?.kind === "issued"
+              ? `${panel.issued.credential.name}: copy its token now`
+              : panel?.kind === "remote"
+                ? `${mcpClients[panel.client]}: connect it on the other machine`
+                : panel?.kind === "outcome"
+                  ? outcomeTitle(panel.outcome)
+                  : form === "connect"
+                    ? "Connect agent"
+                    : "Issue credential"
+          }
+          // Only Done forgets a token, and nothing closes over one still on its way.
+          locked={
+            busy ||
+            issuing ||
+            panel?.kind === "issued" ||
+            panel?.kind === "remote"
+          }
+          returnTo={returnTo}
+          fallback={heading}
+          onClose={close}
+        >
+          {panel ? (
+            <>
+              <div className="form-dialog-content settings-issued">
+                {panel.kind === "issued" ? (
+                  <IssuedToken issued={panel.issued} />
+                ) : panel.kind === "remote" ? (
+                  <RemoteToken agent={panel.client} issued={panel.issued} />
+                ) : (
+                  <ConnectionOutcome outcome={panel.outcome} />
                 )}
-                {credential.state === "active" && (
-                  <CredentialDelivery
-                    client={client}
-                    session={session}
-                    credential={credential}
-                    onSaved={refresh}
-                  />
-                )}
-                {(credential.state === "active" || connection) && (
-                  <div className="decision-actions">
-                    {connection && (
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        disabled={busy}
-                        aria-label={
-                          connection.where === "host"
-                            ? `Disconnect ${credential.name} on this machine`
-                            : `Disconnect ${credential.name}`
-                        }
-                        onClick={(event) => {
-                          opener.current = event.currentTarget;
-                          setPending(
-                            connection.where === "host"
-                              ? {
-                                  kind: "host",
-                                  action: "disconnect",
-                                  client: connection.client,
-                                  credentialId: credential.id,
-                                }
-                              : {
-                                  kind: "remote",
-                                  credential,
-                                  client: connection.client,
-                                },
-                          );
-                        }}
-                      >
-                        Disconnect
-                      </Button>
-                    )}
-                    {credential.state === "active" &&
-                      // Disconnecting a remote one revokes it; a host one can be revoked even
-                      // when cab can't run its agent to disconnect it.
-                      connection?.where !== "remote" && (
-                        <Button
-                          type="button"
-                          variant="secondary"
-                          disabled={busy}
-                          aria-label={`Revoke ${credential.name}`}
-                          onClick={(event) => {
-                            opener.current = event.currentTarget;
-                            setPending({ kind: "revoke", credential });
-                          }}
-                        >
-                          Revoke
-                        </Button>
-                      )}
-                  </div>
-                )}
-              </li>
-            );
-          })}
-        </ul>
+              </div>
+              <footer>
+                <Button type="button" onClick={close}>
+                  Done
+                </Button>
+              </footer>
+            </>
+          ) : form === "connect" ? (
+            <ConnectForm
+              client={client}
+              session={session}
+              busy={busy}
+              issuing={issuing}
+              setIssuing={setIssuing}
+              failure={failure}
+              onCancel={close}
+              onHost={(agent, button) => {
+                opener.current = button;
+                setPending({ kind: "host", action: "connect", client: agent });
+              }}
+              onIssued={(agent, issued) =>
+                setPanel({ kind: "remote", client: agent, issued })
+              }
+              onSettled={() => void refresh()}
+            />
+          ) : (
+            <IssueForm
+              client={client}
+              session={session}
+              issuing={issuing}
+              setIssuing={setIssuing}
+              onCancel={close}
+              onIssued={(issued) => setPanel({ kind: "issued", issued })}
+              // After any outcome: one whose response was lost may still have issued a credential.
+              onSettled={() => void refresh()}
+            />
+          )}
+        </FormDialog>
       )}
       <dialog
         ref={confirm}
@@ -766,6 +883,153 @@ function ConnectedAgents({
   );
 }
 
+/** One credential: its delivery saved as it's picked, and the rest folded below it. */
+function CredentialRow({
+  client,
+  session,
+  credential,
+  connection,
+  busy,
+  onSaved,
+  onAsk,
+}: {
+  client: AssistantClient;
+  session: Session;
+  credential: AssistantCredential;
+  connection: ReturnType<typeof credentialConnection>;
+  busy: boolean;
+  onSaved: () => Promise<void>;
+  /** Opens the confirmation of what a button asks for. */
+  onAsk: (what: Pending, button: HTMLElement) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const status = credentialState(credential);
+  const active = credential.state === "active";
+  const more = `credential-more-${credential.id}`;
+  return (
+    <li className="settings-item" data-open={open || undefined}>
+      <div className="settings-row">
+        <AgentAvatar
+          frame={cardFrame(
+            {
+              outside: { credentialId: credential.id, name: credential.name },
+              createdAt: credential.createdAt,
+            },
+            Date.now(),
+          )}
+        />
+        <div className="settings-row-main">
+          <div className="settings-row-title">
+            <h3>{credential.name}</h3>
+            <StatusBadge
+              tone={status.tone}
+              // Neutral has no symbol: a dashed circle marks a credential not yet used.
+              icon={status.label === "Never used" ? CircleDashed : undefined}
+            >
+              {status.label}
+            </StatusBadge>
+          </div>
+          <p className="metadata">
+            {credentialSummary(credential, connection?.where, Date.now())}
+          </p>
+        </div>
+        {active && (
+          <CredentialDelivery
+            client={client}
+            session={session}
+            credential={credential}
+            onSaved={onSaved}
+          />
+        )}
+        <IconButton
+          id={more}
+          type="button"
+          variant="ghost"
+          size="icon"
+          aria-label={`More for ${credential.name}`}
+          aria-expanded={open}
+          aria-controls={`${more}-details`}
+          onClick={() => setOpen(!open)}
+        >
+          {open ? (
+            <ChevronUp aria-hidden="true" />
+          ) : (
+            <ChevronDown aria-hidden="true" />
+          )}
+        </IconButton>
+      </div>
+      {/* Kept while folded, so sources checked but not saved stay. */}
+      <div id={`${more}-details`} className="settings-more" hidden={!open}>
+        <p className="metadata">{credentialDates(credential)}</p>
+        <p className="metadata">
+          {credentialInterruptions(credential.interruptions)}
+        </p>
+        {active && (
+          <CredentialSources
+            // A saved change re-keys it, so its boxes start from what was saved.
+            key={credential.apps.join()}
+            client={client}
+            session={session}
+            credential={credential}
+            onSaved={onSaved}
+          />
+        )}
+        {(active || connection) && (
+          <div className="decision-actions">
+            {connection && (
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={busy}
+                aria-label={
+                  connection.where === "host"
+                    ? `Disconnect ${credential.name} on this machine`
+                    : `Disconnect ${credential.name}`
+                }
+                onClick={(event) =>
+                  onAsk(
+                    connection.where === "host"
+                      ? {
+                          kind: "host",
+                          action: "disconnect",
+                          client: connection.client,
+                          credentialId: credential.id,
+                        }
+                      : {
+                          kind: "remote",
+                          credential,
+                          client: connection.client,
+                        },
+                    event.currentTarget,
+                  )
+                }
+              >
+                Disconnect
+              </Button>
+            )}
+            {active &&
+              // Disconnecting a remote one revokes it; a host one can be revoked even
+              // when cab can't run its agent to disconnect it.
+              connection?.where !== "remote" && (
+                <Button
+                  type="button"
+                  variant="destructive"
+                  disabled={busy}
+                  aria-label={`Revoke ${credential.name}`}
+                  onClick={(event) =>
+                    onAsk({ kind: "revoke", credential }, event.currentTarget)
+                  }
+                >
+                  Revoke
+                </Button>
+              )}
+          </div>
+        )}
+      </div>
+    </li>
+  );
+}
+
 /** Connect agent: an agent, and cab's host or another machine. */
 function ConnectForm({
   client,
@@ -773,6 +1037,8 @@ function ConnectForm({
   busy,
   issuing,
   setIssuing,
+  failure,
+  onCancel,
   onHost,
   onIssued,
   onSettled,
@@ -782,6 +1048,9 @@ function ConnectForm({
   busy: boolean;
   issuing: boolean;
   setIssuing: (issuing: boolean) => void;
+  /** Why connecting on cab's host failed. */
+  failure: ReactNode;
+  onCancel: () => void;
   onHost: (agent: McpClient, button: HTMLElement | null) => void;
   onIssued: (agent: McpClient, issued: AssistantCredentialIssued) => void;
   onSettled: () => void;
@@ -813,55 +1082,66 @@ function ConnectForm({
     }
   };
   return (
-    <form
-      className="settings-form"
-      aria-labelledby="connect-agent-heading"
-      onSubmit={submit}
-    >
-      <h3 id="connect-agent-heading">Connect agent</h3>
-      <fieldset className="settings-fields" disabled={busy || issuing}>
-        <label className="field body" htmlFor="connect-agent">
-          Agent
-          <select
-            id="connect-agent"
-            data-slot="native-select"
-            value={agent}
-            onChange={(event) =>
-              setAgent(mcpClientSchema.parse(event.target.value))
-            }
-          >
-            {mcpClientSchema.options.map((option) => (
-              <option key={option} value={option}>
-                {mcpClients[option]}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="field body" htmlFor="connect-where">
-          Where it runs
-          <select
-            id="connect-where"
-            data-slot="native-select"
-            value={where}
-            onChange={(event) =>
-              setWhere(event.target.value === "remote" ? "remote" : "host")
-            }
-          >
-            <option value="host">This machine, where cab runs</option>
-            <option value="remote">Another machine</option>
-          </select>
-        </label>
+    <form onSubmit={submit}>
+      <fieldset className="form-dialog-content" disabled={busy || issuing}>
+        <div className="form-dialog-pair">
+          <label className="field body" htmlFor="connect-agent">
+            Agent
+            <select
+              id="connect-agent"
+              data-slot="native-select"
+              value={agent}
+              onChange={(event) =>
+                setAgent(mcpClientSchema.parse(event.target.value))
+              }
+            >
+              {mcpClientSchema.options.map((option) => (
+                <option key={option} value={option}>
+                  {mcpClients[option]}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="field body" htmlFor="connect-where">
+            Where it runs
+            <select
+              id="connect-where"
+              data-slot="native-select"
+              value={where}
+              onChange={(event) =>
+                setWhere(event.target.value === "remote" ? "remote" : "host")
+              }
+            >
+              <option value="host">This machine, where cab runs</option>
+              <option value="remote">Another machine</option>
+            </select>
+          </label>
+        </div>
+        <p className="metadata">
+          On this machine cab sets it up for you and shows each step. On another
+          machine cab shows a token once and the command to run there.
+        </p>
+        {notice ? (
+          <Alert variant="destructive" role="alert">
+            <p className="body">{notice}</p>
+          </Alert>
+        ) : (
+          failure
+        )}
       </fieldset>
-      {notice && (
-        <Alert variant="destructive" role="alert">
-          <p className="body">{notice}</p>
-        </Alert>
-      )}
-      <div className="decision-actions">
+      <footer>
+        <Button
+          type="button"
+          variant="ghost"
+          disabled={busy || issuing}
+          onClick={onCancel}
+        >
+          Cancel
+        </Button>
         <Button ref={submitter} type="submit" disabled={busy || issuing}>
           Connect agent
         </Button>
-      </div>
+      </footer>
     </form>
   );
 }
@@ -870,19 +1150,12 @@ function ConnectForm({
 function RemoteToken({
   agent,
   issued,
-  onDone,
 }: {
   agent: McpClient;
   issued: AssistantCredentialIssued;
-  onDone: () => void;
 }) {
-  const heading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => heading.current?.focus(), []);
   return (
-    <div className="settings-issued">
-      <h3 ref={heading} tabIndex={-1}>
-        {mcpClients[agent]}: connect it on the other machine
-      </h3>
+    <>
       <p className="body">
         cab shows this token once. On the machine {mcpClients[agent]} runs on,
         run the command and paste the token when it asks. Done forgets it; if
@@ -898,37 +1171,23 @@ function RemoteToken({
           {loopbackOriginNote(window.location.origin)}
         </p>
       )}
-      <div className="decision-actions">
-        <Button type="button" onClick={onDone}>
-          Done
-        </Button>
-      </div>
-    </div>
+    </>
   );
 }
 
+const outcomeTitle = (outcome: Outcome) =>
+  outcome.kind === "remote"
+    ? `${mcpClients[outcome.client]}'s credential is revoked. Run this on its machine to remove the rest.`
+    : hostConnectionResult(outcome.result, outcome.action);
+
 /** What a connect or disconnect did, step by step, or the command to run instead. */
-function ConnectionOutcome({
-  outcome,
-  onDone,
-}: {
-  outcome: Outcome;
-  onDone: () => void;
-}) {
-  const heading = useRef<HTMLHeadingElement>(null);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: each new outcome takes focus, so its result is read out.
-  useEffect(() => heading.current?.focus(), [outcome]);
+function ConnectionOutcome({ outcome }: { outcome: Outcome }) {
   const command =
     outcome.kind === "remote"
       ? `cab-assistant disconnect ${outcome.client}`
       : outcome.result.command;
   return (
-    <div className="settings-issued">
-      <h3 ref={heading} tabIndex={-1}>
-        {outcome.kind === "remote"
-          ? `${mcpClients[outcome.client]}'s credential is revoked. Run this on its machine to remove the rest.`
-          : hostConnectionResult(outcome.result, outcome.action)}
-      </h3>
+    <>
       {outcome.kind === "host" && outcome.result.steps.length > 0 && (
         <ul className="body" aria-label="Steps">
           {outcome.result.steps.map((step) => (
@@ -937,12 +1196,7 @@ function ConnectionOutcome({
         </ul>
       )}
       {command && <Copyable label="Command" text={command} />}
-      <div className="decision-actions">
-        <Button type="button" onClick={onDone}>
-          Done
-        </Button>
-      </div>
-    </div>
+    </>
   );
 }
 
@@ -981,7 +1235,7 @@ function CredentialSources({
   return (
     <form className="settings-form" onSubmit={save}>
       <AppChoices
-        legend={`Sources ${credential.name} may name`}
+        legend="Sources its decisions may name"
         apps={apps}
         onChange={setApps}
         disabled={busy}
@@ -1014,7 +1268,6 @@ function CredentialDelivery({
   credential: AssistantCredential;
   onSaved: () => Promise<void>;
 }) {
-  const id = useId();
   // The choice being saved; otherwise the select shows what was last read back.
   const [pending, setPending] = useState<
     AssistantCredential["delivery"] | null
@@ -1041,26 +1294,23 @@ function CredentialDelivery({
     }
   };
   return (
-    <div className="settings-form">
-      <label className="field body" htmlFor={id}>
-        Delivery for {credential.name}
-        <select
-          id={id}
-          data-slot="native-select"
-          value={pending ?? credential.delivery}
-          // Not disabled, so the select keeps focus while it saves.
-          aria-busy={pending !== null}
-          onChange={(event) =>
-            void save(event.target.value as AssistantCredential["delivery"])
-          }
-        >
-          {credentialDeliveryOptions.map((option) => (
-            <option key={option} value={option}>
-              {deliveryLabels[option]}
-            </option>
-          ))}
-        </select>
-      </label>
+    <div className="settings-row-controls settings-delivery">
+      <select
+        data-slot="native-select"
+        aria-label={`Delivery for ${credential.name}`}
+        value={pending ?? credential.delivery}
+        // Not disabled, so the select keeps focus while it saves.
+        aria-busy={pending !== null}
+        onChange={(event) =>
+          void save(event.target.value as AssistantCredential["delivery"])
+        }
+      >
+        {credentialDeliveryOptions.map((option) => (
+          <option key={option} value={option}>
+            {deliveryLabels[option]}
+          </option>
+        ))}
+      </select>
       {notice && (
         <Alert variant="destructive" role="alert">
           <p className="body">{notice}</p>
@@ -1083,10 +1333,10 @@ function AppChoices({
   disabled?: boolean;
 }) {
   return (
-    <fieldset className="settings-fields" disabled={disabled}>
+    <fieldset className="settings-sources" disabled={disabled}>
       <legend className="body">{legend}</legend>
       {outsideApps.map((app) => (
-        <label key={app} className="body">
+        <label key={app} className="settings-check body">
           <input
             type="checkbox"
             checked={apps.includes(app)}
@@ -1097,7 +1347,7 @@ function AppChoices({
                 ),
               )
             }
-          />{" "}
+          />
           {sourceAppLabels[app]}
         </label>
       ))}
@@ -1110,6 +1360,7 @@ function IssueForm({
   session,
   issuing: busy,
   setIssuing: setBusy,
+  onCancel,
   onIssued,
   onSettled,
 }: {
@@ -1117,6 +1368,7 @@ function IssueForm({
   session: Session;
   issuing: boolean;
   setIssuing: (issuing: boolean) => void;
+  onCancel: () => void;
   onIssued: (issued: AssistantCredentialIssued) => void;
   onSettled: () => void;
 }) {
@@ -1145,74 +1397,72 @@ function IssueForm({
     }
   };
   return (
-    <form className="settings-form" onSubmit={submit}>
-      <fieldset className="settings-fields" disabled={busy}>
-        <label className="field body" htmlFor="credential-name">
-          Name
-          <input
-            id="credential-name"
-            data-slot="input"
-            value={name}
-            maxLength={64}
-            placeholder="Claude Code on my laptop"
-            onChange={(event) => setName(event.target.value)}
-            required
-          />
-        </label>
-        <label className="field body" htmlFor="credential-scope">
-          Access
-          <select
-            id="credential-scope"
-            data-slot="native-select"
-            value={scope}
-            onChange={(event) =>
-              setScope(event.target.value === "read" ? "read" : "read-write")
-            }
-          >
-            <option value="read-write">{scopeLabels["read-write"]}</option>
-            <option value="read">{scopeLabels.read}</option>
-          </select>
-        </label>
+    <form onSubmit={submit}>
+      <fieldset className="form-dialog-content" disabled={busy}>
+        <div className="form-dialog-pair">
+          <label className="field body" htmlFor="credential-name">
+            Name
+            <input
+              id="credential-name"
+              data-slot="input"
+              value={name}
+              maxLength={64}
+              placeholder="Claude Code on my laptop"
+              onChange={(event) => setName(event.target.value)}
+              required
+            />
+          </label>
+          <label className="field body" htmlFor="credential-scope">
+            Access
+            <select
+              id="credential-scope"
+              data-slot="native-select"
+              value={scope}
+              onChange={(event) =>
+                setScope(event.target.value === "read" ? "read" : "read-write")
+              }
+            >
+              <option value="read-write">{scopeLabels["read-write"]}</option>
+              <option value="read">{scopeLabels.read}</option>
+            </select>
+          </label>
+        </div>
         <AppChoices
           legend="Sources its decisions may name, to open them from Today"
           apps={apps}
           onChange={setApps}
         />
+        <p className="metadata">
+          cab shows the token once, with the setup commands.
+        </p>
+        {notice && (
+          <Alert variant="destructive" role="alert">
+            <p className="body">{notice}</p>
+          </Alert>
+        )}
       </fieldset>
-      {notice && (
-        <Alert variant="destructive" role="alert">
-          <p className="body">{notice}</p>
-        </Alert>
-      )}
-      <div className="decision-actions">
+      <footer>
         <Button
-          type="submit"
-          variant="secondary"
-          disabled={busy || !name.trim()}
+          type="button"
+          variant="ghost"
+          disabled={busy}
+          onClick={onCancel}
         >
+          Cancel
+        </Button>
+        <Button type="submit" disabled={busy || !name.trim()}>
           Issue credential
         </Button>
-      </div>
+      </footer>
     </form>
   );
 }
 
 /** A new credential's token and setup, shown this once; Done forgets them. */
-function IssuedToken({
-  issued,
-  onDone,
-}: {
-  issued: AssistantCredentialIssued;
-  onDone: () => void;
-}) {
-  const heading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => heading.current?.focus(), []);
+function IssuedToken({ issued }: { issued: AssistantCredentialIssued }) {
   const setup = issued.setup;
   return (
-    <div className="settings-issued">
-      <h3 ref={heading} tabIndex={-1}>
-        {issued.credential.name}: copy its token now
-      </h3>
+    <>
       <p className="body">
         cab shows this token once. Done forgets it; if it's lost, revoke the
         credential and issue another.
@@ -1228,12 +1478,7 @@ function IssuedToken({
           <Copyable label="Codex ~/.codex/config.toml" text={setup.codex} />
         </>
       )}
-      <div className="decision-actions">
-        <Button type="button" onClick={onDone}>
-          Done
-        </Button>
-      </div>
-    </div>
+    </>
   );
 }
 

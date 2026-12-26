@@ -1,9 +1,9 @@
 import { Bell, BellOff, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { Session } from "../../server/contracts.js";
 import { ClientError } from "./api.js";
 import type { AssistantClient } from "./assistant-api.js";
-import { Button } from "./components.js";
+import { Button, StatusBadge } from "./components.js";
 import { Button as IconButton } from "./ui/button.js";
 
 const WORKER_URL = "/service-worker.js";
@@ -65,11 +65,14 @@ export function Notifications({
   onChange,
   recheck = 0,
   bell = false,
+  detail,
 }: {
   client: AssistantClient;
   session: Session;
   /** The top bar's bell in place of Settings' text controls; it leaves setup help to Settings. */
   bell?: boolean;
+  /** Under Settings' "This browser", such as when alerts were turned on. */
+  detail?: ReactNode;
   /** Called after turning alerts on or off here, whatever came of it. */
   onChange?: () => void;
   /** A new value reads again whether alerts are on here. */
@@ -245,55 +248,52 @@ export function Notifications({
         }
       />
     );
-  // Unconfigured: never an opt-in, but an endpoint cab still holds active can be turned off.
-  if (!configured)
-    return (
-      <div className="notifications">
-        <p className="metadata" role="status">
-          {unconfiguredNotice}
-        </p>
-        {state === "on" && (
+  const on = state === "on";
+  const unchecked = configured && state === "unknown";
+  const note = !configured
+    ? unconfiguredNotice
+    : unchecked
+      ? uncheckedNotice
+      : null;
+  const shown = unchecked
+    ? null
+    : (notice ?? (configured && state === "stopped" ? stoppedNotice : null));
+  return (
+    <div className="settings-item">
+      <div className="settings-row">
+        <div className="settings-row-main">
+          <div className="settings-row-title">
+            <h3>This browser</h3>
+            <span role="status">
+              {state !== "unknown" && (
+                <StatusBadge tone={on ? "success" : "idle"}>
+                  {on ? "Alerts on" : "Alerts off"}
+                </StatusBadge>
+              )}
+            </span>
+          </div>
+          {detail && <p className="metadata">{detail}</p>}
+          {note && (
+            <p className="metadata" role="status">
+              {note}
+            </p>
+          )}
+        </div>
+        {/* Unconfigured: never an opt-in, but an endpoint cab still holds active can be turned off. */}
+        {(configured ? !unchecked : on) && (
           <Button
             variant="secondary"
             disabled={busy}
-            onClick={() => void run(turnOff, "off", "Couldn't turn alerts off")}
+            onClick={() =>
+              void (on
+                ? run(turnOff, "off", "Couldn't turn alerts off")
+                : run(turnOn, "on", "Couldn't turn alerts on"))
+            }
           >
-            Turn off alerts
+            {on ? "Turn off alerts" : "Turn on alerts"}
           </Button>
         )}
-        {notice && (
-          <p className="metadata" role="alert">
-            {notice}
-          </p>
-        )}
       </div>
-    );
-  if (state === "unknown")
-    return (
-      <div className="notifications">
-        <p className="metadata" role="status">
-          {uncheckedNotice}
-        </p>
-      </div>
-    );
-  const on = state === "on";
-  const shown = notice ?? (state === "stopped" ? stoppedNotice : null);
-  return (
-    <div className="notifications">
-      <p className="metadata muted" role="status">
-        {on ? "Alerts on" : "Alerts off"}
-      </p>
-      <Button
-        variant="secondary"
-        disabled={busy}
-        onClick={() =>
-          void (on
-            ? run(turnOff, "off", "Couldn't turn alerts off")
-            : run(turnOn, "on", "Couldn't turn alerts on"))
-        }
-      >
-        {on ? "Turn off alerts" : "Turn on alerts"}
-      </Button>
       {shown && (
         <p className="metadata" role="alert">
           {shown}

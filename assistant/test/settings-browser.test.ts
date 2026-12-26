@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { access, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { Locator } from "playwright";
 import {
   browserTest as test,
   createFixture,
@@ -34,12 +35,24 @@ test("Connect agent sets up an agent on this machine only after confirming, and 
   const calls = () =>
     readFile(join(home, "client-calls.log"), "utf8").catch(() => "");
   const agents = page.getByRole("region", { name: "Connected agents" });
-  const connect = agents.getByRole("form", { name: "Connect agent" });
+  const opener = agents.getByRole("button", { name: "Connect agent" });
+  const connect = page.getByRole("dialog", { name: "Connect agent" });
+  const focused = (name: string) =>
+    until(() =>
+      page.evaluate(
+        (label) =>
+          document.activeElement?.getAttribute("aria-label") === label ||
+          document.activeElement?.textContent === label,
+        name,
+      ),
+    );
   const rows = agents
     .getByRole("list", { name: "Credentials" })
     .getByRole("listitem");
 
   // This machine: a confirmation naming the command and files, with Cancel focused first.
+  await opener.click();
+  await focused("Connect agent");
   await connect.getByLabel("Agent").selectOption({ label: "Codex" });
   await connect.getByLabel("Where it runs").selectOption("host");
   await connect.getByRole("button", { name: "Connect agent" }).click();
@@ -56,20 +69,30 @@ test("Connect agent sets up an agent on this machine only after confirming, and 
   await dialog.getByRole("button", { name: "Cancel" }).click();
   assert.equal(await calls(), "");
   assert.deepEqual(f.service.credentials.list(), []);
+  // Back on the form as it was; Escape closes that too, to what opened it.
+  assert.equal(await connect.getByLabel("Agent").inputValue(), "codex");
+  await page.keyboard.press("Escape");
+  await connect.waitFor({ state: "detached" });
+  await focused("Connect agent");
+  await opener.click();
+  await connect.getByLabel("Agent").selectOption({ label: "Codex" });
 
   await connect.getByRole("button", { name: "Connect agent" }).click();
   await dialog.getByRole("button", { name: "Connect", exact: true }).click();
-  await agents
-    .getByRole("heading", { name: "Codex is connected on this machine." })
-    .waitFor();
-  await agents
+  // What it did takes the form's place in the dialog.
+  const connected = page.getByRole("dialog", {
+    name: "Codex is connected on this machine.",
+  });
+  await connected
     .getByRole("list", { name: "Steps" })
     .getByText(/^Added cab in Codex: /)
     .waitFor();
   assert.match(await calls(), /"mcp","add","cab"/);
-  await agents.getByRole("button", { name: "Done" }).click();
-  const hosted = rows.filter({ hasText: "On this machine" });
+  await connected.getByRole("button", { name: "Done" }).click();
+  await focused("Connect agent");
+  const hosted = rows.filter({ hasText: "This machine" });
   await hosted.getByText("Never used", { exact: true }).waitFor();
+  await hosted.getByRole("button", { name: "More for Codex" }).click();
   // Revoke stays beside Disconnect, for when cab can't run the agent to disconnect it.
   await hosted.getByRole("button", { name: "Revoke Codex" }).waitFor();
 
@@ -80,34 +103,37 @@ test("Connect agent sets up an agent on this machine only after confirming, and 
     name: "Disconnect Codex on this machine?",
   });
   await dialog.getByRole("button", { name: "Disconnect" }).click();
-  await agents
-    .getByRole("heading", { name: "Codex is disconnected on this machine." })
-    .waitFor();
+  const disconnected = page.getByRole("dialog", {
+    name: "Codex is disconnected on this machine.",
+  });
+  await disconnected.waitFor();
   assert.equal(f.service.credentials.list()[0]?.state, "revoked");
-  await agents.getByRole("button", { name: "Done" }).click();
+  await disconnected.getByRole("button", { name: "Done" }).click();
+  // The Disconnect button left with the connection, so focus is on its row.
+  await focused("More for Codex");
 
   // Another machine: the token once, with the command for this page's origin.
+  await opener.click();
   await connect.getByLabel("Agent").selectOption({ label: "Claude Code" });
   await connect.getByLabel("Where it runs").selectOption("remote");
   await connect.getByRole("button", { name: "Connect agent" }).click();
-  await agents
-    .getByRole("heading", {
-      name: "Claude Code: connect it on the other machine",
-    })
-    .waitFor();
+  const shownOnce = page.getByRole("dialog", {
+    name: "Claude Code: connect it on the other machine",
+  });
+  await shownOnce.waitFor();
   const remote = f.service.credentials.list().find((c) => c.state === "active");
   assert.equal(remote?.name, "Claude Code");
   assert.equal(remote.scope, "read-write");
-  const token = (await agents.locator("pre").first().textContent()) ?? "";
+  const token = (await shownOnce.locator("pre").first().textContent()) ?? "";
   assert.match(token, new RegExp(`^ens_${remote.id}_`));
-  await agents
+  await shownOnce
     .getByText(
       `cab-assistant connect claude --url ${web.origin} --token-stdin`,
       { exact: true },
     )
     .waitFor();
-  await agents.getByRole("button", { name: "Done" }).click();
-  const away = rows.filter({ hasText: "On another machine" });
+  await shownOnce.getByRole("button", { name: "Done" }).click();
+  const away = rows.filter({ hasText: "Another machine" });
   await away.getByText("Claude Code", { exact: true }).waitFor();
   assert.ok(!(await page.content()).includes(token));
   await page.reload();
@@ -115,12 +141,14 @@ test("Connect agent sets up an agent on this machine only after confirming, and 
   assert.ok(!(await page.content()).includes(token));
 
   // Disconnecting it revokes the credential and gives the command for that machine.
+  await away.getByRole("button", { name: "More for Claude Code" }).click();
   await away.getByRole("button", { name: "Disconnect Claude Code" }).click();
   await page
     .getByRole("dialog", { name: "Disconnect Claude Code on its machine?" })
     .getByRole("button", { name: "Revoke and disconnect" })
     .click();
-  await agents
+  await page
+    .getByRole("dialog", { name: /^Claude Code's credential is revoked/ })
     .getByText("cab-assistant disconnect claude", { exact: true })
     .waitFor();
   assert.equal(
@@ -147,12 +175,15 @@ test("a credential issued in Settings shows its token and setup once, then is li
     .waitFor();
   assert.equal(await page.getByRole("button", { name: /alerts/i }).count(), 1);
 
-  await agents.getByLabel("Name").fill("Claude Code on laptop");
-  await agents.getByLabel("Access").selectOption("read-write");
   await agents.getByRole("button", { name: "Issue credential" }).click();
-  const heading = agents.getByRole("heading", {
+  const issue = page.getByRole("dialog", { name: "Issue credential" });
+  await issue.getByLabel("Name").fill("Claude Code on laptop");
+  await issue.getByLabel("Access").selectOption("read-write");
+  await issue.getByRole("button", { name: "Issue credential" }).click();
+  const issued = page.getByRole("dialog", {
     name: "Claude Code on laptop: copy its token now",
   });
+  const heading = issued.getByRole("heading", { level: 2 });
   await heading.waitFor();
   assert.equal(
     await heading.evaluate((el) => el === document.activeElement),
@@ -160,30 +191,40 @@ test("a credential issued in Settings shows its token and setup once, then is li
   );
   const [credential] = f.service.credentials.list();
   assert.ok(credential);
-  const token = (await agents.locator("pre").first().textContent()) ?? "";
+  const token = (await issued.locator("pre").first().textContent()) ?? "";
   assert.match(token, new RegExp(`^ens_${credential.id}_`));
-  await agents
+  await issued
     .getByText(join(f.dataDir, "tokens", `${credential.id}.token`), {
       exact: true,
     })
     .waitFor();
-  await agents.getByText(/^claude mcp add --scope user cab -- /).waitFor();
-  await agents.getByText(/^\[mcp_servers\.cab\]/).waitFor();
+  await issued.getByText(/^claude mcp add --scope user cab -- /).waitFor();
+  await issued.getByText(/^\[mcp_servers\.cab\]/).waitFor();
 
-  // Done forgets the token: it is shown nowhere again.
-  await agents.getByRole("button", { name: "Done" }).click();
+  // Escape can't lose the token. Done forgets it: it is shown nowhere again.
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  assert.ok(await heading.isVisible());
+  await issued.getByRole("button", { name: "Done" }).click();
   const row = agents
     .getByRole("list", { name: "Credentials" })
     .getByRole("listitem");
   await row.getByText("Claude Code on laptop", { exact: true }).waitFor();
   await row.getByText("Never used", { exact: true }).waitFor();
-  await row.getByText("Read and write", { exact: true }).waitFor();
+  await row.getByText("Read and write · No sources", { exact: true }).waitFor();
   assert.ok(!(await page.content()).includes(token));
   await page.reload();
   await row.getByText("Never used", { exact: true }).waitFor();
   assert.ok(!(await page.content()).includes(token));
 
-  // Revoking asks first, with keeping it focused.
+  // The row folds open from the keyboard. Revoking asks first, with keeping it focused.
+  const more = row.getByRole("button", {
+    name: "More for Claude Code on laptop",
+  });
+  assert.equal(await row.getByText(/^Issued /).isVisible(), false);
+  await more.press("Enter");
+  assert.equal(await more.getAttribute("aria-expanded"), "true");
+  await row.getByText(/^Issued /).waitFor();
   await row
     .getByRole("button", { name: "Revoke Claude Code on laptop" })
     .click();
@@ -207,27 +248,55 @@ test("check-ins saved in Settings reach config.json, a refused save keeps the in
   const { f, page } = await signedInPage(t, browser, "/settings");
   await page.setViewportSize({ width: 390, height: 844 });
   const section = page.getByRole("region", { name: "Check-ins" });
-  await section.getByText("No check-in times.", { exact: false }).waitFor();
+  await section.getByRole("heading", { name: "No check-in times" }).waitFor();
+  const edit = section.getByRole("button", { name: "Edit check-ins" });
+  const focused = (locator: Locator) =>
+    until(() => locator.evaluate((el) => el === document.activeElement));
 
-  const weekdays = section.getByLabel("Weekday times");
-  await weekdays.fill("09:00, 25:00");
-  await section.getByRole("button", { name: "Save check-ins" }).click();
-  await section.getByRole("alert").getByText(/HH:MM/).waitFor();
-  assert.equal(await weekdays.inputValue(), "09:00, 25:00");
-
-  await weekdays.fill("09:00, 17:30");
-  await section.getByLabel("Weekends").selectOption("none");
-  await section.getByLabel("Time zone").fill("Europe/London");
-  await section.getByRole("button", { name: "Save check-ins" }).click();
+  // Opened, the first time has focus, and so does each one added.
+  await edit.click();
+  const weekday = (n: number) =>
+    section.getByLabel(`Weekday check-in ${n}`, { exact: true });
+  await focused(weekday(1));
+  await weekday(1).fill("17:30");
+  const add = section.getByRole("button", { name: "Add weekday time" });
+  await add.click();
+  await focused(weekday(2));
+  await weekday(2).fill("17:30");
+  await add.click();
+  await weekday(3).fill("09:00");
+  const save = section.getByRole("button", { name: "Save check-ins" });
+  await save.click();
   await section
-    .getByText("Weekdays 09:00, 17:30; no weekend check-ins; Europe/London.")
+    .getByRole("alert")
+    .getByText(/listed once/)
     .waitFor();
+  assert.equal(await weekday(2).inputValue(), "17:30");
+
+  await section
+    .getByRole("button", { name: "Remove weekday check-in 2" })
+    .click();
+  await focused(add);
+  await section.getByLabel("Weekends").selectOption("custom");
+  await section.getByLabel("Weekend check-in 1", { exact: true }).fill("10:00");
+  const zone = section.getByLabel("Time zone");
+  assert.equal(await zone.inputValue(), "");
+  await zone.selectOption("Europe/London");
+  await save.click();
+  // Closed again, in the order of the day.
+  await section
+    .getByRole("heading", { name: "Weekdays 09:00, 17:30" })
+    .waitFor();
+  await section
+    .getByText("Weekends 10:00 · Europe/London", { exact: true })
+    .waitFor();
+  await focused(edit);
   const config = JSON.parse(
     await readFile(join(f.dataDir, "config.json"), "utf8"),
   );
   assert.deepEqual(config.attention.checkIns, {
     weekdays: ["09:00", "17:30"],
-    weekends: [],
+    weekends: ["10:00"],
     timeZone: "Europe/London",
   });
   assert.equal(
@@ -237,8 +306,14 @@ test("check-ins saved in Settings reach config.json, a refused save keeps the in
     true,
   );
 
+  // Cancel drops an edit.
+  await edit.click();
+  await weekday(1).fill("08:00");
+  await section.getByRole("button", { name: "Cancel" }).click();
+  await edit.click();
+  assert.equal(await weekday(1).inputValue(), "09:00");
   await section.getByRole("button", { name: "Clear check-ins" }).click();
-  await section.getByText("No check-in times.", { exact: false }).waitFor();
+  await section.getByRole("heading", { name: "No check-in times" }).waitFor();
   assert.equal(
     JSON.parse(await readFile(join(f.dataDir, "config.json"), "utf8"))
       .attention,
@@ -289,7 +364,6 @@ test("a credential's delivery changes from its row in Settings and stays chosen 
     .getByRole("region", { name: "Connected agents" })
     .getByRole("list", { name: "Credentials" })
     .getByRole("listitem");
-  await row.getByText("No interruptions yet.", { exact: true }).waitFor();
   const delivery = row.getByLabel("Delivery for T3");
   assert.equal(await delivery.inputValue(), "time-sensitive");
   await delivery.focus();
@@ -305,6 +379,14 @@ test("a credential's delivery changes from its row in Settings and stays chosen 
   );
   await page.reload();
   assert.equal(await row.getByLabel("Delivery for T3").inputValue(), "muted");
+
+  // Its interruptions and sources are in the row once it folds open.
+  await row.getByRole("button", { name: "More for T3" }).click();
+  await row.getByText("No interruptions yet.", { exact: true }).waitFor();
+  await row.getByRole("checkbox", { name: "GitHub" }).check();
+  await row.getByRole("button", { name: "Save sources" }).click();
+  await row.getByText("Read and write · GitHub", { exact: true }).waitFor();
+  assert.deepEqual(f.service.credentials.list()[0]?.apps, ["github"]);
 });
 
 test("Settings lists every browser with alerts on, marks this one, and turns another off", async (t, browser) => {
@@ -336,23 +418,20 @@ test("Settings lists every browser with alerts on, marks this one, and turns ano
   page.setDefaultTimeout(5000);
   await signIn(page, web, "/settings");
   const section = page.getByRole("region", { name: "Notifications" });
+  await section.getByText(/^Google · turned on/).waitFor();
+  // This browser has its own row and control, above the others.
   const rows = section
-    .getByRole("list", { name: "Browsers with alerts on" })
+    .getByRole("list", { name: "Other browsers with alerts on" })
     .getByRole("listitem");
-  const mine = rows.filter({ hasText: "This browser" });
-  await mine.getByText("Google").waitFor();
-  assert.equal(await rows.count(), 2);
-  // This browser keeps its own control above the list.
-  assert.equal(await mine.getByRole("button").count(), 0);
+  assert.equal(await rows.count(), 1);
   await section.getByRole("button", { name: "Turn off alerts" }).waitFor();
 
   const other = rows.filter({ hasText: "Apple" });
   await other.getByRole("button", { name: /^Turn off Apple/ }).click();
   await other.waitFor({ state: "detached" });
-  assert.equal(await rows.count(), 1);
   assert.equal(
     await section
-      .getByRole("heading", { name: "Browsers with alerts on" })
+      .getByRole("heading", { name: "Notifications" })
       .evaluate((el) => el === document.activeElement),
     true,
   );
@@ -499,4 +578,29 @@ test("a failed Turn off says so only while the browser is still listed, and an u
   await section.getByRole("button", { name: /^Turn off Apple/ }).click();
   await failure.waitFor();
   assert.equal(await section.getByRole("listitem").count(), 1);
+});
+
+test("on a phone Settings' dialogs are sheets at the bottom edge, and the page and an open row fit its width", async (t, browser) => {
+  const { f, page } = await signedInPage(t, browser);
+  await page.setViewportSize({ width: 390, height: 844 });
+  f.service.credentials.issue({ name: "a".repeat(64), scope: "read-write" });
+  await page.goto(`${new URL(page.url()).origin}/settings`);
+  const fits = () =>
+    page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    );
+  await page.getByRole("button", { name: /^More for a/ }).click();
+  assert.ok(await fits());
+  for (const name of ["Connect agent", "Issue credential", "Add repository"]) {
+    await page.getByRole("button", { name }).click();
+    const sheet = page.locator("dialog.form-dialog");
+    const box = await sheet.boundingBox();
+    assert.deepEqual(
+      box && [box.x, box.width, box.y + box.height],
+      [0, 390, 844],
+    );
+    assert.ok(await fits());
+    await sheet.getByRole("button", { name: "Close" }).click();
+    await sheet.waitFor({ state: "detached" });
+  }
 });

@@ -9,6 +9,7 @@ import {
   mcpClients,
   shellWord,
 } from "../../server/mcp-setup.js";
+import { shortDate } from "./date-presentation.js";
 import { sourceAppLabels } from "./decision-presentation.js";
 
 /**
@@ -115,11 +116,23 @@ export const scopeLabels = {
   "read-write": "Read and write",
 } as const;
 
-/** The sources a credential's asks may name, as its row lists them. */
-export function credentialApps(credential: Pick<AssistantCredential, "apps">) {
-  return credential.apps.length
-    ? `Sources: ${credential.apps.map((app) => sourceAppLabels[app]).join(", ")}`
-    : "No sources";
+/** A credential's line in Settings: where its agent runs, its access, its sources and its last use. */
+export function credentialSummary(
+  credential: Pick<AssistantCredential, "scope" | "apps" | "lastUsedAt">,
+  where: "host" | "remote" | undefined,
+  now: number,
+  locales?: Intl.LocalesArgument,
+): string {
+  return [
+    where && (where === "host" ? "This machine" : "Another machine"),
+    scopeLabels[credential.scope],
+    credential.apps.map((app) => sourceAppLabels[app]).join(", ") ||
+      "No sources",
+    credential.lastUsedAt !== null &&
+      `last used ${shortDate(credential.lastUsedAt, now, locales)}`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 /** Why a credential's sources weren't saved. */
@@ -162,26 +175,37 @@ export function weekendMode(checkIns: CheckIns | null): WeekendMode {
   return weekends === undefined ? "same" : weekends.length ? "custom" : "none";
 }
 
-/** Times typed as a list, such as `09:00, 13:00`: split on commas and spaces, blanks dropped. */
-export function parseTimes(text: string): string[] {
-  return text.split(/[\s,]+/).filter(Boolean);
-}
-
-/** One line for the saved check-ins, or for the interval fallback when there are none. */
+/** The saved check-ins as Settings' row shows them, or the interval fallback without any. */
 export function checkInSummary(
   checkIns: CheckIns | null,
   systemTimeZone: string,
-): string {
+): { title: string; detail: string } {
   if (!checkIns)
-    return "No check-in times. cab alerts you by its check interval instead.";
+    return {
+      title: "No check-in times",
+      detail: "cab alerts you by its check interval instead.",
+    };
   const weekends =
     checkIns.weekends === undefined
-      ? "weekends the same"
+      ? "Weekends the same"
       : checkIns.weekends.length
-        ? `weekends ${checkIns.weekends.join(", ")}`
-        : "no weekend check-ins";
-  const zone = checkIns.timeZone ?? `${systemTimeZone} (system)`;
-  return `Weekdays ${checkIns.weekdays.join(", ")}; ${weekends}; ${zone}.`;
+        ? `Weekends ${checkIns.weekends.join(", ")}`
+        : "No weekend check-ins";
+  return {
+    title: `Weekdays ${checkIns.weekdays.join(", ")}`,
+    detail: `${weekends} · ${checkIns.timeZone ?? `${systemTimeZone} (system)`}`,
+  };
+}
+
+/** The zones Settings offers: the browser's, with UTC and the saved one, which it may not list. */
+export function timeZoneOptions(saved: string | undefined): string[] {
+  return [
+    ...new Set([
+      ...Intl.supportedValuesOf("timeZone"),
+      "UTC",
+      ...(saved ? [saved] : []),
+    ]),
+  ].sort();
 }
 
 /** When a credential was issued, last used, and expires or was revoked. */
@@ -219,7 +243,7 @@ export function settingsRefusal(
       return "config.json is unreadable or invalid, so cab can't change check-ins. Fix it, or run cab-assistant init.";
     case "invalid-input":
       return checkIns
-        ? "Check the times and zone: 24-hour HH:MM times, each listed once, and an IANA zone such as Europe/London."
+        ? "Check the times: at least one on weekdays, at most 24, and each listed once."
         : "Name it with 1 to 64 characters.";
     case "command-outcome-unknown":
       return checkIns

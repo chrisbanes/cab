@@ -4,44 +4,57 @@ import type { AssistantCredential } from "../server/contracts.js";
 import {
   alertsUnavailableMessage,
   checkInSummary,
-  credentialApps,
   credentialAppsRefusal,
   credentialConnection,
   credentialDates,
   credentialDeliveryRefusal,
   credentialInterruptions,
   credentialState,
+  credentialSummary,
   deliveryLabels,
   hostConnectionConfirmation,
   hostConnectionResult,
   loopbackOriginNote,
-  parseTimes,
   pushServiceName,
   remoteConnectCommand,
   remoteDisconnectConfirmation,
   settingsRefusal,
+  timeZoneOptions,
   weekendMode,
 } from "../web/src/settings-presentation.js";
 
-test("check-ins read as one line, or as the interval fallback without them", () => {
-  assert.equal(
-    checkInSummary(null, "Europe/London"),
-    "No check-in times. cab alerts you by its check interval instead.",
-  );
-  assert.equal(
+test("check-ins read as weekday times over the weekends and zone, or as the interval fallback", () => {
+  assert.deepEqual(checkInSummary(null, "Europe/London"), {
+    title: "No check-in times",
+    detail: "cab alerts you by its check interval instead.",
+  });
+  assert.deepEqual(
     checkInSummary({ weekdays: ["09:00", "13:00"] }, "Europe/London"),
-    "Weekdays 09:00, 13:00; weekends the same; Europe/London (system).",
+    {
+      title: "Weekdays 09:00, 13:00",
+      detail: "Weekends the same · Europe/London (system)",
+    },
   );
   assert.equal(
     checkInSummary(
       { weekdays: ["09:00"], weekends: [], timeZone: "America/New_York" },
       "Europe/London",
-    ),
-    "Weekdays 09:00; no weekend check-ins; America/New_York.",
+    ).detail,
+    "No weekend check-ins · America/New_York",
   );
   assert.equal(
-    checkInSummary({ weekdays: ["09:00"], weekends: ["10:30"] }, "UTC"),
-    "Weekdays 09:00; weekends 10:30; UTC (system).",
+    checkInSummary({ weekdays: ["09:00"], weekends: ["10:30"] }, "UTC").detail,
+    "Weekends 10:30 · UTC (system)",
+  );
+});
+
+test("the time zones offered include UTC and a saved zone the browser doesn't list, each once", () => {
+  const zones = timeZoneOptions("GB");
+  for (const zone of ["Europe/London", "UTC", "GB"])
+    assert.equal(zones.filter((z) => z === zone).length, 1);
+  assert.equal(
+    timeZoneOptions("Europe/London").length,
+    timeZoneOptions(undefined).length,
   );
 });
 
@@ -53,12 +66,6 @@ test("weekend times are the weekday ones when omitted, none when empty, else the
     weekendMode({ weekdays: ["09:00"], weekends: ["10:00"] }),
     "custom",
   );
-  assert.deepEqual(parseTimes(" 09:00,13:00  17:30, "), [
-    "09:00",
-    "13:00",
-    "17:30",
-  ]);
-  assert.deepEqual(parseTimes("  "), []);
 });
 
 test("a credential's dates say when it was issued, used, and expires or was revoked", () => {
@@ -198,12 +205,33 @@ test("connecting an agent names its command, the files it changes, and what came
   );
 });
 
-test("a credential lists the sources its asks may name, or says it has none", () => {
-  assert.equal(credentialApps({ apps: [] }), "No sources");
+test("a credential's line says where it runs, its access, sources and last use", () => {
+  const now = new Date(2026, 11, 26, 12).getTime();
+  const unused = { scope: "read", apps: [], lastUsedAt: null } as const;
   assert.equal(
-    credentialApps({ apps: ["t3", "github", "web"] }),
-    "Sources: T3 Code, GitHub, Web",
+    credentialSummary({ ...unused, apps: [] }, undefined, now, "en-GB"),
+    "Read only · No sources",
   );
+  assert.equal(
+    credentialSummary(
+      {
+        scope: "read-write",
+        apps: ["t3", "github", "web"],
+        lastUsedAt: new Date(2026, 11, 12).getTime(),
+      },
+      "host",
+      now,
+      "en-GB",
+    ),
+    "This machine · Read and write · T3 Code, GitHub, Web · last used 12 Dec",
+  );
+  assert.match(
+    credentialSummary({ ...unused, apps: [] }, "remote", now, "en-GB"),
+    /^Another machine · /,
+  );
+});
+
+test("sources that couldn't be saved say why", () => {
   assert.equal(
     credentialAppsRefusal("conflict"),
     "It's no longer active, so its sources can't change.",
@@ -219,7 +247,7 @@ test("a refused save or issue says why, and whether it may have taken effect", (
     settingsRefusal("check-ins", "config-invalid"),
     "config.json is unreadable or invalid, so cab can't change check-ins. Fix it, or run cab-assistant init.",
   );
-  assert.match(settingsRefusal("check-ins", "invalid-input"), /HH:MM/);
+  assert.match(settingsRefusal("check-ins", "invalid-input"), /listed once/);
   assert.equal(
     settingsRefusal("credential", "invalid-input"),
     "Name it with 1 to 64 characters.",

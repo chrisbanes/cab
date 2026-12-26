@@ -6,6 +6,7 @@ import {
   browserTest as test,
   fakeRepositoryTools,
   signedInPage,
+  until,
 } from "./fixtures.js";
 
 /** Today with two repositories, tasks at three stages, a question about one and one about none. */
@@ -584,41 +585,70 @@ test("a focused card keeps focus when its task changes column, unless the operat
 });
 
 test("Settings adds, changes, removes and restores a repository, and Today without one looks as before", async (t, browser) => {
-  const { page, web } = await signedInPage(t, browser, "/settings");
+  const { f, page, web } = await signedInPage(t, browser, "/settings");
   const section = page.getByRole("region", { name: "Repositories" });
-  const add = section.getByRole("form", { name: "Add a repository" });
+  const add = page.getByRole("dialog", { name: "Add a repository" });
+  const openAdd = section.getByRole("button", { name: "Add repository" });
   await section.getByText("No repositories yet.").waitFor();
   const addAlpha = async () => {
+    await openAdd.click();
+    assert.equal(await add.getByLabel("Slots").inputValue(), "3");
+    assert.equal(
+      await add.getByLabel("Merge without asking").isChecked(),
+      false,
+    );
     await add.getByLabel("GitHub repository").fill("octo/alpha");
     await add
       .getByLabel("Lead's T3 thread")
       .fill("t3-thread://v2/env-1/lead-thread");
     await add.getByRole("button", { name: "Add repository" }).click();
   };
-  assert.equal(await add.getByLabel("Slots").inputValue(), "3");
-  assert.equal(await add.getByLabel("Merge without asking").isChecked(), false);
   await addAlpha();
-  const alpha = section.getByRole("form", { name: "octo/alpha" });
-  assert.equal(
-    await alpha.getByLabel("Lead's T3 thread").inputValue(),
-    "lead-thread",
-  );
-  await alpha.getByLabel("Slots").fill("5");
-  await alpha.getByLabel("Merge without asking").check();
-  await alpha.getByRole("button", { name: "Save octo/alpha" }).click();
+  await add.waitFor({ state: "detached" });
+  const alpha = section
+    .getByRole("listitem")
+    .filter({ has: page.getByRole("heading", { name: "octo/alpha" }) });
+  await alpha.getByText("Lead: lead-thread", { exact: true }).waitFor();
+  const slots = alpha.getByLabel("Slots for octo/alpha");
+  const merge = alpha.getByLabel("Merge without asking for octo/alpha");
+  // Both save as they change, with no Save, even one changed while the other still saves.
+  const saved = () => {
+    const row = f.db
+      .prepare("SELECT slots, mergeWithoutAsking FROM repositories")
+      .get();
+    return [row?.slots, row?.mergeWithoutAsking];
+  };
+  let updates = 0;
+  await page.route(/\/repositories\/[^/]+$/, async (route) => {
+    if (updates++ === 0) await page.waitForTimeout(300);
+    await route.continue();
+  });
+  await slots.fill("5");
+  await merge.click();
+  await until(() => String(saved()) === "5,1");
+  assert.equal(updates, 2);
+  // Slots that can't be saved say why, and stay to be corrected.
+  await slots.fill("50");
+  await slots.press("Enter");
   await alpha
-    .getByRole("button", { name: "Save octo/alpha" })
-    .waitFor({ state: "detached" });
+    .getByRole("alert")
+    .getByText("Slots are a number from 1 to 20.")
+    .waitFor();
+  assert.equal(await slots.inputValue(), "50");
+  await slots.fill("4");
+  await slots.press("ArrowUp");
+  await until(() => String(saved()) === "5,1");
   await page.reload();
-  assert.equal(await alpha.getByLabel("Slots").inputValue(), "5");
-  assert.ok(await alpha.getByLabel("Merge without asking").isChecked());
+  assert.equal(await slots.inputValue(), "5");
+  assert.ok(await merge.isChecked());
   // A name already there is refused, and what was typed stays.
   await addAlpha();
-  await section.getByText("That repository is already in cab.").waitFor();
+  await add.getByText("That repository is already in cab.").waitFor();
   assert.equal(
     await add.getByLabel("GitHub repository").inputValue(),
     "octo/alpha",
   );
+  await add.getByRole("button", { name: "Cancel" }).click();
 
   // A removal whose answer was lost still leaves the list as the service has it.
   const removal = /\/repositories\/[^/]+\/remove$/;
@@ -626,15 +656,28 @@ test("Settings adds, changes, removes and restores a repository, and Today witho
     await route.fetch();
     await route.abort();
   });
-  await alpha.getByRole("button", { name: "Remove octo/alpha" }).click();
+  const remove = async () => {
+    await alpha.getByRole("button", { name: "Edit octo/alpha" }).click();
+    await page
+      .getByRole("dialog", { name: "octo/alpha's lead" })
+      .getByRole("button", { name: "Remove repository" })
+      .click();
+  };
+  await remove();
   await alpha.waitFor({ state: "detached" });
   await page.unroute(removal);
   await addAlpha();
 
-  await alpha.getByRole("button", { name: "Remove octo/alpha" }).click();
+  await remove();
   await section
     .getByText("octo/alpha removed. Add it again to bring its tasks back.")
     .waitFor();
+  // Its row is gone, so focus is on the section's heading.
+  await until(() =>
+    section
+      .getByRole("heading", { name: "Repositories" })
+      .evaluate((el) => el === document.activeElement),
+  );
   await page.goto(`${web.origin}/today`);
   await page.getByRole("heading", { name: "Today" }).waitFor();
   assert.equal(await page.getByLabel("Repository", { exact: true }).count(), 0);
@@ -647,17 +690,16 @@ test("Settings adds, changes, removes and restores a repository, and Today witho
 test("a repository added with a display name goes by it in Settings and on Today, and by owner/repo once it is cleared", async (t, browser) => {
   const { page, web } = await signedInPage(t, browser, "/settings");
   const section = page.getByRole("region", { name: "Repositories" });
-  const add = section.getByRole("form", { name: "Add a repository" });
-  await section.getByText("No repositories yet.").waitFor();
+  const add = page.getByRole("dialog", { name: "Add a repository" });
+  await section.getByRole("button", { name: "Add repository" }).click();
   await add.getByLabel("GitHub repository").fill("acme/garden");
   const name = add.getByLabel("Display name");
   assert.equal(await name.getAttribute("placeholder"), "acme/garden");
   await name.fill("Garden app");
   await add.getByLabel("Lead's T3 thread").fill("lead-thread");
   await add.getByRole("button", { name: "Add repository" }).click();
-  const garden = section.getByRole("form", { name: "Garden app" });
-  await garden.getByRole("heading", { name: "Garden app" }).waitFor();
-  await garden.getByText("acme/garden", { exact: true }).waitFor();
+  await section.getByRole("heading", { name: "Garden app" }).waitFor();
+  await section.getByText("acme/garden", { exact: true }).waitFor();
 
   const filtered = async () => {
     await page.goto(`${web.origin}/today`);
@@ -668,12 +710,11 @@ test("a repository added with a display name goes by it in Settings and on Today
   assert.deepEqual(await filtered(), ["All", "Garden app"]);
 
   await page.goto(`${web.origin}/settings`);
+  await section.getByRole("button", { name: "Edit Garden app" }).click();
+  const garden = page.getByRole("dialog", { name: "Garden app's lead" });
   await garden.getByLabel("Display name").fill("");
-  await garden.getByRole("button", { name: "Save Garden app" }).click();
-  await section
-    .getByRole("form", { name: "acme/garden" })
-    .getByRole("heading", { name: "acme/garden" })
-    .waitFor();
+  await garden.getByRole("button", { name: "Save" }).click();
+  await section.getByRole("heading", { name: "acme/garden" }).waitFor();
   assert.deepEqual(await filtered(), ["All", "acme/garden"]);
 });
 
@@ -696,18 +737,19 @@ test("Settings lists a folder's T3 threads to choose the lead from, again once s
     sources: tools.sources,
   });
   const section = page.getByRole("region", { name: "Repositories" });
-  const add = section.getByRole("form", { name: "Add a repository" });
+  const add = page.getByRole("dialog", { name: "Add a repository" });
+  const openAdd = section.getByRole("button", { name: "Add repository" });
   const folder = add.getByLabel("T3 project folder");
   const lead = add.getByLabel("Lead's T3 thread");
   const pasted = add.getByLabel("Thread ID or link", { exact: true });
-  await section.getByText("No repositories yet.").waitFor();
+  await openAdd.click();
   // Enter in the folder lists its threads rather than adding the repository.
   await folder.fill("/work/garden");
   await folder.press("Enter");
   await lead
     .locator("option", { hasText: "Garden planner lead" })
     .waitFor({ state: "attached" });
-  assert.equal(await section.getByRole("form").count(), 1);
+  assert.ok(await add.isVisible());
   // Emptied, or holding an id the list has, the pasted field stays while it is typed in.
   await lead.selectOption({ label: "Paste a thread ID or link" });
   await pasted.fill("");
@@ -717,8 +759,12 @@ test("Settings lists a folder's T3 threads to choose the lead from, again once s
   await lead.selectOption({ label: "Garden planner lead" });
   await add.getByRole("button", { name: "Add repository" }).click();
 
-  // Its own form lists the saved folder's threads as it opens, the lead chosen.
-  const alpha = section.getByRole("form", { name: "octo/alpha" });
+  // Its row names the lead, and its dialog lists the saved folder's threads as it opens.
+  await section
+    .getByText("Lead: Garden planner lead · /work/garden", { exact: true })
+    .waitFor();
+  await section.getByRole("button", { name: "Edit octo/alpha" }).click();
+  const alpha = page.getByRole("dialog", { name: "octo/alpha's lead" });
   const alphaLead = alpha.getByLabel("Lead's T3 thread");
   await alphaLead
     .locator("option", { hasText: "Weather widget lead" })
@@ -728,7 +774,13 @@ test("Settings lists a folder's T3 threads to choose the lead from, again once s
     await alpha.getByLabel("T3 project folder").inputValue(),
     "/work/garden",
   );
+  await alphaLead.selectOption({ label: "Weather widget lead" });
+  await alpha.getByRole("button", { name: "Save" }).click();
+  await section
+    .getByText("Lead: Weather widget lead · /work/garden", { exact: true })
+    .waitFor();
   // Add starts again, without the folder or its list.
+  await openAdd.click();
   assert.equal(await folder.inputValue(), "");
 
   // A folder no project holds says so, and a pasted link still adds.
@@ -738,7 +790,11 @@ test("Settings lists a folder's T3 threads to choose the lead from, again once s
   await add.getByText("No T3 project contains that folder.").waitFor();
   await lead.fill("t3-thread://v2/env-1/other-lead");
   await add.getByRole("button", { name: "Add repository" }).click();
-  const beta = section.getByRole("form", { name: "octo/beta" });
+  await section
+    .getByText("Lead: other-lead · /elsewhere", { exact: true })
+    .waitFor();
+  await section.getByRole("button", { name: "Edit octo/beta" }).click();
+  const beta = page.getByRole("dialog", { name: "octo/beta's lead" });
   await beta.getByText("No T3 project contains that folder.").waitFor();
   assert.equal(
     await beta.getByLabel("Lead's T3 thread").inputValue(),

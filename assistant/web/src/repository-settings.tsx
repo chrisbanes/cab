@@ -1,5 +1,7 @@
+import { Plus } from "lucide-react";
 import {
   type FormEvent,
+  type RefObject,
   useCallback,
   useEffect,
   useId,
@@ -9,13 +11,15 @@ import {
 import {
   type AssistantRepository,
   type AssistantRepositoryUpdate,
+  type AssistantT3ThreadList,
   repositorySlotLimits,
   type Session,
 } from "../../server/contracts.js";
 import { ClientError } from "./api.js";
 import type { AssistantClient } from "./assistant-api.js";
-import { Button, ResourceStatus } from "./components.js";
+import { Button, FormDialog, ResourceStatus } from "./components.js";
 import {
+  repositoryDetail,
   repositoryLabel,
   repositoryRefusal,
   type ThreadListing,
@@ -25,13 +29,11 @@ import {
 import { useResource } from "./resource.js";
 import { Alert } from "./ui/alert.js";
 
-const defaults: AssistantRepositoryUpdate = {
-  leadThread: "",
-  slots: repositorySlotLimits.default,
-  mergeWithoutAsking: false,
-  t3Project: null,
-  displayName: null,
-};
+type Lead = Pick<
+  AssistantRepositoryUpdate,
+  "leadThread" | "t3Project" | "displayName"
+>;
+const noLead: Lead = { leadThread: "", t3Project: null, displayName: null };
 
 /** Runs one request at a time and says why it was refused; a sign-in that ended is the app's to handle. */
 function useRequest(action: "add" | "save" | "remove") {
@@ -56,6 +58,9 @@ function useRequest(action: "add" | "save" | "remove") {
   return {
     busy,
     run,
+    /** Says why without a request, for what the page itself can refuse. */
+    refuse: (code: string, fieldPaths: string[]) =>
+      setRefused(repositoryRefusal(action, code, fieldPaths)),
     notice: refused && (
       <Alert variant="destructive" role="alert">
         <p className="body">{refused}</p>
@@ -67,8 +72,8 @@ function useRequest(action: "add" | "save" | "remove") {
 /** The thread list's last option; parentheses never appear in a thread id. */
 const pasteOption = "(paste)";
 
-/** A repository's settings, as Add and each repository's own form take them. */
-function RepositoryFields({
+/** What a repository goes by and the T3 thread that leads it, as Add and its own dialog take them. */
+function LeadFields({
   name,
   settings,
   client,
@@ -76,9 +81,9 @@ function RepositoryFields({
 }: {
   /** Its `owner/repo`, which it goes by with no display name. */
   name: string;
-  settings: AssistantRepositoryUpdate;
+  settings: Lead;
   client: AssistantClient;
-  onChange: (settings: AssistantRepositoryUpdate) => void;
+  onChange: (settings: Lead) => void;
 }) {
   const id = useId();
   const [pasteChosen, setPasteChosen] = useState(false);
@@ -149,42 +154,42 @@ function RepositoryFields({
           }
         />
       </label>
-      <label className="field body" htmlFor={`${id}-project`}>
-        T3 project folder
-        <input
-          id={`${id}-project`}
-          data-slot="input"
-          value={settings.t3Project ?? ""}
-          placeholder="/path/to/checkout"
-          autoCapitalize="none"
-          autoComplete="off"
-          spellCheck={false}
-          onChange={(event) =>
-            onChange({ ...settings, t3Project: event.target.value || null })
-          }
-          onKeyDown={(event) => {
-            // Enter lists the folder's threads rather than submitting the form.
-            if (event.key === "Enter") {
-              event.preventDefault();
-              listFolder();
+      <div className="field body">
+        <label htmlFor={`${id}-project`}>T3 project folder</label>
+        <div className="repository-folder">
+          <input
+            id={`${id}-project`}
+            data-slot="input"
+            value={settings.t3Project ?? ""}
+            placeholder="/path/to/checkout"
+            autoCapitalize="none"
+            autoComplete="off"
+            spellCheck={false}
+            aria-describedby={`${id}-project-hint`}
+            onChange={(event) =>
+              onChange({ ...settings, t3Project: event.target.value || null })
             }
-          }}
-        />
-      </label>
-      <div className="repository-project-list">
-        <Button
-          type="button"
-          variant="secondary"
-          disabled={!folder || listing === "loading"}
-          onClick={listFolder}
-        >
-          List threads
-        </Button>
-        {note && (
-          <p className="body muted" role="status">
-            {note}
-          </p>
-        )}
+            onKeyDown={(event) => {
+              // Enter lists the folder's threads rather than submitting the form.
+              if (event.key === "Enter") {
+                event.preventDefault();
+                listFolder();
+              }
+            }}
+          />
+          <Button
+            type="button"
+            variant="secondary"
+            disabled={!folder || listing === "loading"}
+            onClick={listFolder}
+          >
+            List threads
+          </Button>
+        </div>
+        <p id={`${id}-project-hint`} className="metadata muted" role="status">
+          {note ??
+            "cab lists the folder's T3 threads so you can pick the lead."}
+        </p>
       </div>
       {listed && (
         <label className="field body" htmlFor={`${id}-lead-list`}>
@@ -232,41 +237,14 @@ function RepositoryFields({
           />
         </label>
       )}
-      <label className="field body" htmlFor={`${id}-slots`}>
-        Slots
-        <input
-          id={`${id}-slots`}
-          data-slot="input"
-          type="number"
-          min={repositorySlotLimits.min}
-          max={repositorySlotLimits.max}
-          // An emptied field is not a number; the browser refuses to submit it.
-          value={Number.isNaN(settings.slots) ? "" : settings.slots}
-          onChange={(event) =>
-            onChange({ ...settings, slots: event.target.valueAsNumber })
-          }
-          required
-        />
-      </label>
-      <label className="body repository-merge">
-        <input
-          type="checkbox"
-          checked={settings.mergeWithoutAsking}
-          onChange={(event) =>
-            onChange({ ...settings, mergeWithoutAsking: event.target.checked })
-          }
-        />{" "}
-        Merge without asking
-      </label>
     </>
   );
 }
 
-const sent = (settings: AssistantRepositoryUpdate) => ({
-  ...settings,
-  leadThread: threadIdFrom(settings.leadThread),
-  t3Project: settings.t3Project?.trim() || null,
-  displayName: settings.displayName?.trim() || null,
+const sent = (lead: Lead) => ({
+  leadThread: threadIdFrom(lead.leadThread),
+  t3Project: lead.t3Project?.trim() || null,
+  displayName: lead.displayName?.trim() || null,
 });
 
 /** Settings › Repositories: the repositories whose agents keep their tasks in cab. */
@@ -285,89 +263,148 @@ export function RepositorySettings({
     `${session.csrfToken}:repositories`,
     loader,
   );
-  const [name, setName] = useState("");
-  const [settings, setSettings] = useState(defaults);
+  const [adding, setAdding] = useState(false);
   const [removed, setRemoved] = useState<string | null>(null);
-  // Starts Add's fields again once a repository is added, the thread list's choice too.
-  const [addKey, setAddKey] = useState(0);
-  const adding = useRequest("add");
-  const nameId = useId();
-  const add = (event: FormEvent) => {
-    event.preventDefault();
-    void adding.run(async () => {
-      try {
-        await client.addRepository(
-          { ...sent(settings), name: name.trim() },
-          session.csrfToken,
-        );
-        setName("");
-        setSettings(defaults);
-        setAddKey((key) => key + 1);
-        setRemoved(null);
-      } finally {
-        // After any outcome: one whose response was lost may still have added it.
-        await refresh();
-      }
-    });
-  };
+  const heading = useRef<HTMLHeadingElement>(null);
+  const addButton = useRef<HTMLButtonElement>(null);
   const listed = state.data?.repositories;
   return (
     <section
       className="settings-section"
       aria-labelledby="repositories-heading"
     >
-      <h2 id="repositories-heading" className="section-heading">
-        Repositories
-      </h2>
-      <p className="body muted">
-        Agents keep these repositories' tasks in cab, and Today lists them.
-        Slots are how many tasks the lead may have under way at once. Merge
-        without asking lets it merge once review and checks have passed.
-      </p>
-      {(!listed || state.error) && (
-        <ResourceStatus
-          state={state}
-          retry={() => void refresh()}
-          label="Repositories"
+      <header>
+        <h2
+          id="repositories-heading"
+          ref={heading}
+          tabIndex={-1}
+          className="section-heading"
+        >
+          Repositories
+        </h2>
+        <p className="metadata muted">
+          Agents keep these repositories' tasks in cab, and Today lists them.
+          Slots are how many tasks the lead may have under way at once. Merge
+          without asking lets it merge once review and checks have passed. Both
+          save as you change them.
+        </p>
+      </header>
+      <div className="settings-content">
+        {(!listed || state.error) && (
+          <ResourceStatus
+            state={state}
+            retry={() => void refresh()}
+            label="Repositories"
+          />
+        )}
+        {listed?.length === 0 && (
+          <p className="body muted">No repositories yet.</p>
+        )}
+        {removed && (
+          <p className="body" role="status">
+            {removed} removed. Add it again to bring its tasks back.
+          </p>
+        )}
+        {listed && listed.length > 0 && (
+          <ul className="settings-card" aria-label="Repositories">
+            {listed.map((repository) => (
+              <RepositoryRow
+                key={repository.id}
+                repository={repository}
+                client={client}
+                session={session}
+                refresh={refresh}
+                heading={heading}
+                onRemoved={() => setRemoved(repositoryLabel(repository))}
+              />
+            ))}
+          </ul>
+        )}
+        <div className="decision-actions">
+          <Button
+            ref={addButton}
+            type="button"
+            variant="secondary"
+            onClick={() => setAdding(true)}
+          >
+            <Plus aria-hidden="true" />
+            Add repository
+          </Button>
+        </div>
+      </div>
+      {adding && (
+        <AddRepository
+          client={client}
+          session={session}
+          refresh={refresh}
+          returnTo={addButton}
+          heading={heading}
+          onAdded={() => setRemoved(null)}
+          onClose={() => setAdding(false)}
         />
       )}
-      {listed?.length === 0 && (
-        <p className="body muted">No repositories yet.</p>
-      )}
-      {removed && (
-        <p className="body" role="status">
-          {removed} removed. Add it again to bring its tasks back.
-        </p>
-      )}
-      {listed && listed.length > 0 && (
-        <ul
-          className="thread-rows settings-credentials"
-          aria-label="Repositories"
-        >
-          {listed.map((repository) => (
-            <RepositoryItem
-              // A saved change starts the form again from what was saved.
-              key={`${repository.id}:${repository.updatedAt}`}
-              repository={repository}
-              client={client}
-              session={session}
-              refresh={refresh}
-              onRemoved={() => setRemoved(repositoryLabel(repository))}
-            />
-          ))}
-        </ul>
-      )}
-      <form
-        className="settings-form"
-        aria-label="Add a repository"
-        onSubmit={add}
-      >
-        <h3>Add a repository</h3>
-        <fieldset className="settings-fields" disabled={adding.busy}>
-          <label className="field body" htmlFor={nameId}>
+    </section>
+  );
+}
+
+function AddRepository({
+  client,
+  session,
+  refresh,
+  returnTo,
+  heading,
+  onAdded,
+  onClose,
+}: {
+  client: AssistantClient;
+  session: Session;
+  refresh: () => Promise<void>;
+  returnTo: RefObject<HTMLElement | null>;
+  heading: RefObject<HTMLElement | null>;
+  onAdded: () => void;
+  onClose: () => void;
+}) {
+  const [name, setName] = useState("");
+  const [lead, setLead] = useState(noLead);
+  const [slots, setSlots] = useState(String(repositorySlotLimits.default));
+  const [mergeWithoutAsking, setMerge] = useState(false);
+  const { busy, run, notice } = useRequest("add");
+  const id = useId();
+  const add = (event: FormEvent) => {
+    event.preventDefault();
+    void run(async () => {
+      try {
+        await client.addRepository(
+          {
+            ...sent(lead),
+            name: name.trim(),
+            slots: Number(slots),
+            mergeWithoutAsking,
+          },
+          session.csrfToken,
+        );
+        onAdded();
+        onClose();
+      } finally {
+        // After any outcome: one whose response was lost may still have added it.
+        await refresh();
+      }
+    });
+  };
+  return (
+    <FormDialog
+      title="Add a repository"
+      locked={busy}
+      returnTo={returnTo}
+      fallback={heading}
+      onClose={onClose}
+    >
+      <form onSubmit={add}>
+        <fieldset className="form-dialog-content" disabled={busy}>
+          <label className="field body" htmlFor={`${id}-name`}>
             GitHub repository
             <input
-              id={nameId}
+              id={`${id}-name`}
               data-slot="input"
               value={name}
               placeholder="owner/repo"
@@ -378,115 +415,310 @@ export function RepositorySettings({
               required
             />
           </label>
-          <RepositoryFields
-            key={addKey}
+          <LeadFields
             name={name.trim()}
-            settings={settings}
+            settings={lead}
             client={client}
-            onChange={setSettings}
+            onChange={setLead}
           />
+          <div className="form-dialog-pair">
+            <label className="field body" htmlFor={`${id}-slots`}>
+              Slots
+              <input
+                id={`${id}-slots`}
+                data-slot="input"
+                type="number"
+                min={repositorySlotLimits.min}
+                max={repositorySlotLimits.max}
+                value={slots}
+                onChange={(event) => setSlots(event.target.value)}
+                required
+              />
+            </label>
+            <label className="settings-check body">
+              <input
+                type="checkbox"
+                checked={mergeWithoutAsking}
+                onChange={(event) => setMerge(event.target.checked)}
+              />
+              Merge without asking
+            </label>
+          </div>
+          {notice}
         </fieldset>
-        {adding.notice}
-        <div className="decision-actions">
-          <Button type="submit" disabled={adding.busy}>
+        <footer>
+          <Button
+            type="button"
+            variant="ghost"
+            disabled={busy}
+            onClick={onClose}
+          >
+            Cancel
+          </Button>
+          <Button type="submit" disabled={busy}>
             Add repository
           </Button>
-        </div>
+        </footer>
       </form>
-    </section>
+    </FormDialog>
   );
 }
 
-function RepositoryItem({
-  repository,
+/** One repository: its slots and merging saved as they change, and its lead behind Edit. */
+function RepositoryRow({
+  repository: listed,
   client,
   session,
   refresh,
+  heading,
   onRemoved,
 }: {
   repository: AssistantRepository;
   client: AssistantClient;
   session: Session;
   refresh: () => Promise<void>;
+  heading: RefObject<HTMLElement | null>;
   onRemoved: () => void;
 }) {
-  const saved = {
-    leadThread: repository.leadThread,
-    slots: repository.slots,
-    mergeWithoutAsking: repository.mergeWithoutAsking,
-    t3Project: repository.t3Project,
-    displayName: repository.displayName,
+  // What a save answered with, until the list has caught up.
+  const [answered, setAnswered] = useState(listed);
+  const repository = answered.updatedAt > listed.updatedAt ? answered : listed;
+  const latest = useRef(repository);
+  useEffect(() => {
+    latest.current = repository;
+  }, [repository]);
+  const saves = useRef<Promise<unknown>>(Promise.resolve());
+  /** Saves one after another: each sends every setting, so an overlapping one would undo the last. */
+  const save = (change: Partial<AssistantRepositoryUpdate>) => {
+    const saved = saves.current.then(async () => {
+      const { leadThread, slots, mergeWithoutAsking, t3Project, displayName } =
+        latest.current;
+      try {
+        const { repository: next } = await client.updateRepository(
+          listed.id,
+          {
+            leadThread,
+            slots,
+            mergeWithoutAsking,
+            t3Project,
+            displayName,
+            ...change,
+          },
+          session.csrfToken,
+        );
+        latest.current = next;
+        setAnswered(next);
+      } finally {
+        // After any outcome, as for Add.
+        await refresh();
+      }
+    });
+    saves.current = saved.catch(() => undefined);
+    return saved;
   };
-  const [settings, setSettings] = useState<AssistantRepositoryUpdate>(saved);
+  const inline = useRequest("save");
+  // What is typed or being saved; otherwise the controls show what is saved.
+  const [slots, setSlots] = useState<string | null>(null);
+  const [merge, setMerge] = useState<boolean | null>(null);
+  const slotsInput = useRef<HTMLInputElement>(null);
+  const saveSlots = () => {
+    const input = slotsInput.current;
+    if (!input) return;
+    const typed = input.value;
+    if (!input.checkValidity())
+      return inline.refuse("invalid-input", ["slots"]);
+    setSlots(typed);
+    void inline
+      .run(() => save({ slots: Number(typed) }))
+      // Anything typed since stays.
+      .then(() => setSlots((now) => (now === typed ? null : now)));
+  };
+  // The browser's own change event: a stepper press, Enter or leaving the field, not each key.
+  const onSlots = useRef(saveSlots);
+  useEffect(() => {
+    onSlots.current = saveSlots;
+  });
+  useEffect(() => {
+    const input = slotsInput.current;
+    const changed = () => onSlots.current();
+    input?.addEventListener("change", changed);
+    return () => input?.removeEventListener("change", changed);
+  }, []);
+
+  const [threads, setThreads] = useState<
+    AssistantT3ThreadList["threads"] | null
+  >(null);
+  const { t3Project } = repository;
+  useEffect(() => {
+    if (!t3Project) return setThreads([]);
+    const request = new AbortController();
+    setThreads(null);
+    client.readT3Threads(t3Project, request.signal).then(
+      (list) => !request.signal.aborted && setThreads(list.threads),
+      // The lead then goes by its id.
+      () => !request.signal.aborted && setThreads([]),
+    );
+    return () => request.abort();
+  }, [client, t3Project]);
+
+  const [editing, setEditing] = useState(false);
+  const edit = useRef<HTMLButtonElement>(null);
+  const label = repositoryLabel(repository);
+  return (
+    <li className="settings-item">
+      <div className="settings-row">
+        <div className="settings-row-main">
+          <div className="settings-row-title">
+            <h3>{label}</h3>
+            {repository.displayName && (
+              <span className="metadata muted">{repository.name}</span>
+            )}
+          </div>
+          <p className="metadata">{repositoryDetail(repository, threads)}</p>
+        </div>
+        <div className="settings-row-controls">
+          <label className="settings-check metadata">
+            Slots
+            <input
+              ref={slotsInput}
+              data-slot="input"
+              type="number"
+              aria-label={`Slots for ${label}`}
+              min={repositorySlotLimits.min}
+              max={repositorySlotLimits.max}
+              value={slots ?? repository.slots}
+              onChange={(event) => setSlots(event.target.value)}
+              required
+            />
+          </label>
+          <label className="settings-check body">
+            <input
+              type="checkbox"
+              aria-label={`Merge without asking for ${label}`}
+              checked={merge ?? repository.mergeWithoutAsking}
+              onChange={(event) => {
+                const checked = event.target.checked;
+                setMerge(checked);
+                void inline
+                  .run(() => save({ mergeWithoutAsking: checked }))
+                  .then(() =>
+                    setMerge((now) => (now === checked ? null : now)),
+                  );
+              }}
+            />
+            Merge without asking
+          </label>
+        </div>
+        <Button
+          ref={edit}
+          type="button"
+          variant="secondary"
+          aria-label={`Edit ${label}`}
+          onClick={() => setEditing(true)}
+        >
+          Edit
+        </Button>
+      </div>
+      {inline.notice}
+      {editing && (
+        <EditLead
+          repository={repository}
+          client={client}
+          returnTo={edit}
+          heading={heading}
+          onSave={(lead) => save(sent(lead))}
+          onRemove={async () => {
+            try {
+              await client.removeRepository(listed.id, session.csrfToken);
+              onRemoved();
+            } finally {
+              await refresh();
+            }
+          }}
+          onClose={() => setEditing(false)}
+        />
+      )}
+    </li>
+  );
+}
+
+function EditLead({
+  repository,
+  client,
+  returnTo,
+  heading,
+  onSave,
+  onRemove,
+  onClose,
+}: {
+  repository: AssistantRepository;
+  client: AssistantClient;
+  returnTo: RefObject<HTMLElement | null>;
+  heading: RefObject<HTMLElement | null>;
+  onSave: (lead: Lead) => Promise<void>;
+  onRemove: () => Promise<void>;
+  onClose: () => void;
+}) {
+  const { leadThread, t3Project, displayName } = repository;
+  const [lead, setLead] = useState<Lead>({
+    leadThread,
+    t3Project,
+    displayName,
+  });
   const saving = useRequest("save");
   const removing = useRequest("remove");
   const busy = saving.busy || removing.busy;
-  const label = repositoryLabel(repository);
-  const changed = JSON.stringify(settings) !== JSON.stringify(saved);
   return (
-    <li className="settings-credential">
+    <FormDialog
+      title={`${repositoryLabel(repository)}'s lead`}
+      detail={repository.displayName ? repository.name : undefined}
+      locked={busy}
+      returnTo={returnTo}
+      fallback={heading}
+      onClose={onClose}
+    >
       <form
-        className="settings-form"
-        aria-label={label}
         onSubmit={(event) => {
           event.preventDefault();
           void saving.run(async () => {
-            try {
-              await client.updateRepository(
-                repository.id,
-                sent(settings),
-                session.csrfToken,
-              );
-            } finally {
-              // After any outcome, as for Add.
-              await refresh();
-            }
+            await onSave(lead);
+            onClose();
           });
         }}
       >
-        <h3>{label}</h3>
-        {repository.displayName && (
-          <p className="metadata muted">{repository.name}</p>
-        )}
-        <fieldset className="settings-fields" disabled={busy}>
-          <RepositoryFields
+        <fieldset className="form-dialog-content" disabled={busy}>
+          <LeadFields
             name={repository.name}
-            settings={settings}
+            settings={lead}
             client={client}
-            onChange={setSettings}
+            onChange={setLead}
           />
+          {saving.notice}
+          {removing.notice}
         </fieldset>
-        {saving.notice}
-        {removing.notice}
-        <div className="decision-actions">
-          {changed && (
-            <Button type="submit" disabled={busy} aria-label={`Save ${label}`}>
-              Save changes
-            </Button>
-          )}
+        <footer>
           <Button
             type="button"
-            variant="secondary"
+            variant="destructive"
+            className="form-dialog-apart"
             disabled={busy}
-            aria-label={`Remove ${label}`}
-            onClick={() =>
-              void removing.run(async () => {
-                try {
-                  await client.removeRepository(
-                    repository.id,
-                    session.csrfToken,
-                  );
-                  onRemoved();
-                } finally {
-                  await refresh();
-                }
-              })
-            }
+            onClick={() => void removing.run(onRemove)}
           >
-            Remove
+            Remove repository
           </Button>
-        </div>
+          <Button
+            type="button"
+            variant="ghost"
+            disabled={busy}
+            onClick={onClose}
+          >
+            Cancel
+          </Button>
+          <Button type="submit" disabled={busy}>
+            Save
+          </Button>
+        </footer>
       </form>
-    </li>
+    </FormDialog>
   );
 }
