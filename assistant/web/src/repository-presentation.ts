@@ -249,6 +249,21 @@ export function threadIdFrom(pasted: string): string {
   }
 }
 
+/**
+ * Under a repository's name in Settings: its lead, by its thread's title once `threads` lists it
+ * and by its id otherwise, and its T3 folder. `threads` is null while they are being read.
+ */
+export function repositoryDetail(
+  { leadThread, t3Project }: { leadThread: string; t3Project: string | null },
+  threads: AssistantT3ThreadList["threads"] | null,
+): string {
+  const lead = threads
+    ? (threads.find(({ threadId }) => threadId === leadThread)?.title ??
+      leadThread)
+    : "…";
+  return [`Lead: ${lead}`, t3Project].filter(Boolean).join(" · ");
+}
+
 /** Where listing a T3 project's threads for the lead stands: under way, refused as no folder, or done. */
 export type ThreadListing = AssistantT3ThreadList | "loading" | "invalid";
 

@@ -6,11 +6,6 @@ defined by the web app (`assistant/web/src/`) and its browser journey tests; thi
 holds the rules that apply across them. Explore new screens in any tool; those
 artboards are throwaway and are not maintained once a screen ships.
 
-Global Settings follows the [Settings section-page design](settings-pages/proposal.md):
-one page per section with persistent route-based section navigation, and an inline
-Sections disclosure on phones. Its artboard keeps the existing tokens, typography and
-shell.
-
 [SPEC.md](../docs/SPEC.md#operator-interface-and-human-requests) owns product
 behaviour, [acceptance.md](../docs/acceptance.md#operator-ui-scenarios) owns required
 evidence, and GitHub issues own delivery scope. Resolve conflicts in favour of those
@@ -65,7 +60,7 @@ properties and maps the shadcn names onto them. Keep this table in step with it.
 | `--ink-hover` | `#2B3140` | `#2B3140` | A control's hover and open state on ink |
 | `--on-ink` | `#FFFFFF` | `#FFFFFF` | Text on ink, such as the Undo bar's |
 | `--accent-fill-muted-text` | `#3A2C00` | `#3A2C00` | Secondary text on amber, such as a recommended option's consequence |
-| `--scrim` | `#0B0D1280` | `#0B0D1280` | Behind a phone's menu sheet |
+| `--scrim` | `#0B0D1280` | `#0B0D1280` | Behind a phone's menu sheet and Settings' dialogs and sheets |
 | `--shimmer` | `#11131A` | `#EEF1F7` | Highlight sweeping across live status text |
 | `--accent-fill` | `#FBBF24` | `#FBBF24` | Primary action fill (shadcn `--primary`) |
 | `--accent-fill-hover` | `#F5B30B` | `#F5B30B` | Primary action fill on hover |
@@ -178,9 +173,10 @@ plain-language state, never the headline.
 | Radio buttons, checkboxes | Native, checked in ink through `accent-color: var(--fg)`. A question's options draw their own: 20px, a 1.5px `--line-strong` outline (at least 3:1), a radio filled with an ink ring and a checkbox with ink fill and a Lucide `Check` when chosen; the input keeps its role and state |
 | Primary button | Amber `--accent-fill` fill, `--primary-foreground` text, 1px `--accent-fill-border` border; one per view |
 | Secondary button | `--raised` fill, `--line-strong` border |
+| Ghost button | `--fg-2` text, with a glyph where it adds something, and no fill or border at rest; `--raised` on hover. For Cancel and the lesser of two actions |
 | Icon buttons | Icon-only buttons and tools (the thread pin, Collapse thread list, Today's icon tools): 28px square, 16px Lucide glyph in `--fg-2`, no fill or border at rest, `--raised` on hover, the 2px `--focus` outline on keyboard focus. A pressed one (a pinned thread) turns its glyph `--fg`. With a touch pointer or at phone width the tap target grows to 44px square and stays transparent. The message bar's round Send is not one |
 | Destructive button | `--risk-soft` fill with a `--risk` border (at least 3:1) and `--risk` text, never solid red |
-| Panels, cards, dialogs | 8px radius, 1px `--line` border, `--surface` fill; header row separated by a hairline |
+| Panels, cards, dialogs | 8px radius (12px on the top corners of Settings' phone sheets, square at the screen's edge), 1px `--line` border, `--surface` fill; header row separated by a hairline |
 | Evidence blocks, chips | `--raised` fill, 6px radius |
 | Keyboard keys | 18px high, 4px radius, `--bg` fill, mono 11px |
 | Selection in lists | `--overlay` fill plus a 2px `--accent-edge` left edge; tabs use a 2px underline. Today's list changes ground only |
@@ -233,15 +229,25 @@ fixed application dimensions.
   the full width under the pinned header; phone controls are 44px from 676px down. The viewport is
   `viewport-fit=cover`, and the phone header's top, the shell's sides and the page's end
   honour `env(safe-area-inset-*)`.
-- **Settings navigation:** global Settings uses a stable nine-link section
-  navigation. Desktop content keeps the 176px local column within the existing
-  shell. Through 759px a house Button exposes the same ordinary links
-  inline, reports expanded state, and keeps the current section visible while closed.
-  At 760px local links remain visible.
-  Phone controls keep 44px targets. Section route, page title, current link, ancestor
-  crumbs and parent Back agree. New navigation focuses its heading; saved
-  browser-history restoration and reader interaction take precedence over delayed
-  target landing.
+- **Settings:** one page, at most 1000px wide, of hairline-separated sections: Check-ins,
+  Notifications, Repositories and Connected agents. Each has its heading and description in
+  a 240px column on the left and one card of summary rows, on `--bg`, on the right; through 760px they
+  stack, and a row's fields move to a line of their own under its name.
+  - A row holds what it can edit in place. Check-ins open below their summary (`--raised`
+    ground, Cancel and Save), a credential's sources, dates, interruptions, Disconnect and
+    Revoke fold open under a chevron, and slots, Merge without asking and delivery save as
+    they change, with a refusal under the control's row.
+  - A step that needs more context opens a dialog from its button: Add repository, a
+    repository's lead, Connect agent and Issue credential. It is a 540px native `<dialog>` on
+    `--overlay` with a header (title and Close) and a footer (Cancel, then the primary action;
+    a destructive one apart on the left). Through 760px it is a sheet from the bottom edge
+    over the scrim, scrolling itself. Its title takes focus as it opens; closing returns focus
+    to what opened it, or to the row or section heading when that is gone.
+  - What a step made, such as a token shown once or what connecting did, takes the form's
+    place in the same dialog. While a request runs or a token shows, Escape and Close don't
+    close it; Done forgets the token.
+  - Revoke, Disconnect and connecting on cab's machine confirm first, with the safe choice
+    focused.
 - **Changes pane:** from 1024px the Overview's Changes actions open a split in place of
   the inspector: the conversation (at least 480px) and the Changes view (at least
   320px, one surface card like the inspector, sticky under the page top) share the row,

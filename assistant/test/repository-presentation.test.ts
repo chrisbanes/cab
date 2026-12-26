@@ -8,6 +8,7 @@ import {
   boardColumns,
   changesNote,
   leadNote,
+  repositoryDetail,
   repositoryLabel,
   pullRequestNote,
   repositoryRefusal,
@@ -296,4 +297,18 @@ test("with no layout chosen a wide window opens on the board and a phone's on th
   assert.equal(todayLayout("list", false), "list");
   assert.equal(todayLayout("board", true), "board");
   assert.equal(todayLayout("grid", true), "list");
+});
+
+test("a repository's lead reads by its thread's title, else its id, then its folder", () => {
+  const repository = { leadThread: "lead-1", t3Project: "/work/garden" };
+  const threads = [{ threadId: "lead-1", title: "Garden lead" }];
+  assert.equal(
+    repositoryDetail(repository, threads),
+    "Lead: Garden lead · /work/garden",
+  );
+  assert.equal(repositoryDetail(repository, null), "Lead: … · /work/garden");
+  assert.equal(
+    repositoryDetail({ ...repository, t3Project: null }, []),
+    "Lead: lead-1",
+  );
 });
