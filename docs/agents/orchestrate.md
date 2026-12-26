@@ -11,9 +11,16 @@ Verify the Project metadata and merge requirements against live GitHub before us
 | --- | --- |
 | Merge | on |
 | Triage | on |
+| Follow-ups | on |
 
-The skill's merge and triage settings define what each one allows and what still
-needs Chris's answer.
+The skill's merge, triage and follow-up settings define what each one allows and
+what still needs Chris's answer.
+
+## Scheduled checks
+
+Scheduled checks run at 09:00 and 16:00, Monday to Friday, Europe/London. This
+records the times only: the schedules themselves do the work, and editing this
+file does not create or change them.
 
 ## Tracker
 
@@ -143,9 +150,7 @@ tie-breaker decides after three counted rounds without `ship`.
   `ship`. The task lead proposes a follow-up only for a real user-visible bug, data loss,
   or a security/privacy leak; drop test-coverage nits, CSS-ordering nits, and hypothetical
   micro-races on pre-release code. The bot files qualifying proposals as `needs-triage`
-  issues under the skill's follow-ups workflow, through the follow-up grant Chris gave in
-  the lead thread and verified there as his own message. A replacement lead thread needs a
-  new grant.
+  issues under the skill's follow-ups workflow, as the `Follow-ups` setting allows.
 - **Intake priority and idle slots:** Focus slots on prioritized feature work (`P0`/`P1`,
   and `P2` features/blockers). Do not backfill empty slots with `P3` defensive cleanup or
   test-hardening tasks—idle slots are fine—and never let a `P2`/`P3` defensive fix hold a
