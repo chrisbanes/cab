@@ -1846,8 +1846,8 @@ use the same receipted JSON commands as the CLI. Settings is one page at
 a heading and description beside compact summaries. Check-ins, alerts, a repository's slots and
 Merge without asking, and a credential's delivery and sources are edited in place. Adding a
 repository, changing its lead, connecting an agent and issuing a credential open a dialog, a
-bottom sheet on a phone, which then shows a new token once or what connecting did. Runtime settings at `/settings/runtime` show capacity, runtime availability and
-effective policy. The separate cross-project admission summary is dropped; List/Board
+bottom sheet on a phone, which then shows a new token once or what connecting did.
+The separate cross-project admission summary is dropped; List/Board
 per-task waiting reasons and project views replace it. Assignment recovery shows curated task status, the accountable lead, task-wide holds and their available reason, destination and lifecycle with its admission caveat. It links to task-wide Execution and the exact inspector row for a stale started assignment. Advanced identities and uncurated reasons remain available through the existing bounded CLI recovery options where supported; the recovery page offers Release for a generation that never sent a turn and the same Start again as the task page once cab has released a held turn. The former assignment HTML pages and Apply form route are not found. Project Settings edits delivery policy at `/projects/:id/settings?tab=delivery`. The technical
 contracts are the [foundation](https://github.com/chrisbanes/cab/blob/archive/legacy-task-service/docs/design/ui02-foundation.md),
 [tasks](https://github.com/chrisbanes/cab/blob/archive/legacy-task-service/docs/design/ui03-tasks.md), [configuration and recovery](https://github.com/chrisbanes/cab/blob/archive/legacy-task-service/docs/design/ui06-configuration.md),

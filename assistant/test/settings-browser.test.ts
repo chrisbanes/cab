@@ -244,6 +244,37 @@ test("a credential issued in Settings shows its token and setup once, then is li
   assert.equal(f.service.credentials.list()[0]?.state, "revoked");
 });
 
+test("a revoke that fails while Issue credential is open says so there, and still once it closes", async (t, browser) => {
+  const { f, page } = await signedInPage(t, browser);
+  f.service.credentials.issue({ name: "T3", scope: "read-write" });
+  let fail = () => {};
+  const failing = new Promise<void>((resolve) => {
+    fail = resolve;
+  });
+  await page.route(/\/credentials\/[^/]+\/revoke$/, async (route) => {
+    await failing;
+    await route.abort();
+  });
+  await page.getByRole("link", { name: "Settings" }).click();
+  const agents = page.getByRole("region", { name: "Connected agents" });
+  await agents.getByRole("button", { name: "More for T3" }).click();
+  await agents.getByRole("button", { name: "Revoke T3" }).click();
+  await page
+    .getByRole("dialog", { name: "Revoke T3?" })
+    .getByRole("button", { name: "Revoke", exact: true })
+    .click();
+  await agents.getByRole("button", { name: "Issue credential" }).click();
+  const issue = page.getByRole("dialog", { name: "Issue credential" });
+  await issue.getByLabel("Name").fill("Laptop");
+  fail();
+  const why = "Couldn't revoke. Try again.";
+  await issue.getByRole("alert").getByText(why).waitFor();
+  assert.equal(await issue.getByLabel("Name").inputValue(), "Laptop");
+  await issue.getByRole("button", { name: "Cancel" }).click();
+  await issue.waitFor({ state: "detached" });
+  await agents.getByRole("alert").getByText(why).waitFor();
+});
+
 test("check-ins saved in Settings reach config.json, a refused save keeps the input, and the page fits a phone", async (t, browser) => {
   const { f, page } = await signedInPage(t, browser, "/settings");
   await page.setViewportSize({ width: 390, height: 844 });
@@ -278,7 +309,30 @@ test("check-ins saved in Settings reach config.json, a refused save keeps the in
     .click();
   await focused(add);
   await section.getByLabel("Weekends").selectOption("custom");
-  await section.getByLabel("Weekend check-in 1", { exact: true }).fill("10:00");
+  // Their own times need one: removing the last empties it, and it can't be saved empty.
+  const weekend = (n: number) =>
+    section.getByLabel(`Weekend check-in ${n}`, { exact: true });
+  const removeFirst = section.getByRole("button", {
+    name: "Remove weekend check-in 1",
+  });
+  await weekend(1).fill("10:00");
+  await removeFirst.click();
+  assert.equal(await weekend(1).inputValue(), "");
+  await save.click();
+  await focused(weekend(1));
+  // Each time stays its own field after the times were hidden and shown again.
+  const addWeekend = section.getByRole("button", { name: "Add weekend time" });
+  await weekend(1).fill("10:00");
+  await addWeekend.click();
+  await weekend(2).fill("14:00");
+  await removeFirst.click();
+  await section.getByLabel("Weekends").selectOption("same");
+  await section.getByLabel("Weekends").selectOption("custom");
+  await addWeekend.click();
+  await weekend(2).fill("16:00");
+  assert.equal(await weekend(1).inputValue(), "14:00");
+  await removeFirst.click();
+  await weekend(1).fill("10:00");
   const zone = section.getByLabel("Time zone");
   assert.equal(await zone.inputValue(), "");
   await zone.selectOption("Europe/London");
@@ -383,10 +437,26 @@ test("a credential's delivery changes from its row in Settings and stays chosen 
   // Its interruptions and sources are in the row once it folds open.
   await row.getByRole("button", { name: "More for T3" }).click();
   await row.getByText("No interruptions yet.", { exact: true }).waitFor();
-  await row.getByRole("checkbox", { name: "GitHub" }).check();
+  await row
+    .getByRole("group", { name: "Sources T3 may name" })
+    .getByRole("checkbox", { name: "GitHub" })
+    .check();
   await row.getByRole("button", { name: "Save sources" }).click();
   await row.getByText("Read and write · GitHub", { exact: true }).waitFor();
   assert.deepEqual(f.service.credentials.list()[0]?.apps, ["github"]);
+
+  // A choice that couldn't be saved goes back, and says why under the row, not in its control.
+  await page.route(/\/credentials\/[^/]+\/delivery$/, (route) => route.abort());
+  await delivery.selectOption("time-sensitive");
+  const why = row.getByRole("alert");
+  await why.getByText("Couldn't save its delivery. Try again.").waitFor();
+  await until(async () => (await delivery.inputValue()) === "muted");
+  const [select, alert] = [
+    await delivery.boundingBox(),
+    await why.boundingBox(),
+  ];
+  assert.ok(select && alert && alert.width > 2 * select.width);
+  assert.ok(alert.y >= select.y + select.height);
 });
 
 test("Settings lists every browser with alerts on, marks this one, and turns another off", async (t, browser) => {

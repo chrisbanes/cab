@@ -60,7 +60,7 @@ properties and maps the shadcn names onto them. Keep this table in step with it.
 | `--ink-hover` | `#2B3140` | `#2B3140` | A control's hover and open state on ink |
 | `--on-ink` | `#FFFFFF` | `#FFFFFF` | Text on ink, such as the Undo bar's |
 | `--accent-fill-muted-text` | `#3A2C00` | `#3A2C00` | Secondary text on amber, such as a recommended option's consequence |
-| `--scrim` | `#0B0D1280` | `#0B0D1280` | Behind a phone's menu sheet |
+| `--scrim` | `#0B0D1280` | `#0B0D1280` | Behind a phone's menu sheet and Settings' dialogs and sheets |
 | `--shimmer` | `#11131A` | `#EEF1F7` | Highlight sweeping across live status text |
 | `--accent-fill` | `#FBBF24` | `#FBBF24` | Primary action fill (shadcn `--primary`) |
 | `--accent-fill-hover` | `#F5B30B` | `#F5B30B` | Primary action fill on hover |
@@ -173,9 +173,10 @@ plain-language state, never the headline.
 | Radio buttons, checkboxes | Native, checked in ink through `accent-color: var(--fg)`. A question's options draw their own: 20px, a 1.5px `--line-strong` outline (at least 3:1), a radio filled with an ink ring and a checkbox with ink fill and a Lucide `Check` when chosen; the input keeps its role and state |
 | Primary button | Amber `--accent-fill` fill, `--primary-foreground` text, 1px `--accent-fill-border` border; one per view |
 | Secondary button | `--raised` fill, `--line-strong` border |
+| Ghost button | `--fg-2` text, with a glyph where it adds something, and no fill or border at rest; `--raised` on hover. For Cancel and the lesser of two actions |
 | Icon buttons | Icon-only buttons and tools (the thread pin, Collapse thread list, Today's icon tools): 28px square, 16px Lucide glyph in `--fg-2`, no fill or border at rest, `--raised` on hover, the 2px `--focus` outline on keyboard focus. A pressed one (a pinned thread) turns its glyph `--fg`. With a touch pointer or at phone width the tap target grows to 44px square and stays transparent. The message bar's round Send is not one |
 | Destructive button | `--risk-soft` fill with a `--risk` border (at least 3:1) and `--risk` text, never solid red |
-| Panels, cards, dialogs | 8px radius, 1px `--line` border, `--surface` fill; header row separated by a hairline |
+| Panels, cards, dialogs | 8px radius (12px on the top corners of Settings' phone sheets, square at the screen's edge), 1px `--line` border, `--surface` fill; header row separated by a hairline |
 | Evidence blocks, chips | `--raised` fill, 6px radius |
 | Keyboard keys | 18px high, 4px radius, `--bg` fill, mono 11px |
 | Selection in lists | `--overlay` fill plus a 2px `--accent-edge` left edge; tabs use a 2px underline. Today's list changes ground only |

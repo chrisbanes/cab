@@ -635,6 +635,13 @@ test("Settings adds, changes, removes and restores a repository, and Today witho
     .getByText("Slots are a number from 1 to 20.")
     .waitFor();
   assert.equal(await slots.inputValue(), "50");
+  // Saving the other leaves the refusal, as the slots shown still aren't saved.
+  await merge.click();
+  await until(() => String(saved()) === "5,0");
+  assert.equal(await slots.inputValue(), "50");
+  assert.ok(await alpha.getByRole("alert").isVisible());
+  await merge.click();
+  await until(() => String(saved()) === "5,1");
   await slots.fill("4");
   await slots.press("ArrowUp");
   await until(() => String(saved()) === "5,1");

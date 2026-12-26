@@ -516,7 +516,9 @@ function RepositoryRow({
     saves.current = saved.catch(() => undefined);
     return saved;
   };
-  const inline = useRequest("save");
+  // One each, so saving one keeps why the other was refused.
+  const slotsSave = useRequest("save");
+  const mergeSave = useRequest("save");
   // What is typed or being saved; otherwise the controls show what is saved.
   const [slots, setSlots] = useState<string | null>(null);
   const [merge, setMerge] = useState<boolean | null>(null);
@@ -526,9 +528,9 @@ function RepositoryRow({
     if (!input) return;
     const typed = input.value;
     if (!input.checkValidity())
-      return inline.refuse("invalid-input", ["slots"]);
+      return slotsSave.refuse("invalid-input", ["slots"]);
     setSlots(typed);
-    void inline
+    void slotsSave
       .run(() => save({ slots: Number(typed) }))
       // Anything typed since stays.
       .then(() => setSlots((now) => (now === typed ? null : now)));
@@ -599,7 +601,7 @@ function RepositoryRow({
               onChange={(event) => {
                 const checked = event.target.checked;
                 setMerge(checked);
-                void inline
+                void mergeSave
                   .run(() => save({ mergeWithoutAsking: checked }))
                   .then(() =>
                     setMerge((now) => (now === checked ? null : now)),
@@ -619,7 +621,8 @@ function RepositoryRow({
           Edit
         </Button>
       </div>
-      {inline.notice}
+      {slotsSave.notice}
+      {mergeSave.notice}
       {editing && (
         <EditLead
           repository={repository}

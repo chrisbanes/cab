@@ -348,7 +348,6 @@ function TimeFields({
 }) {
   /** The field that takes focus as it appears: the form's first, then each one added. */
   const [focused, setFocused] = useState<number | null>(focusFirst ? 0 : null);
-  const nextKey = useRef(times.length);
   const add = useRef<HTMLButtonElement>(null);
   return (
     <div className="check-in-times">
@@ -377,7 +376,12 @@ function TimeFields({
             aria-label={`Remove ${day.toLowerCase()} check-in ${index + 1}`}
             title="Remove"
             onClick={() => {
-              onChange(times.filter((time) => time.key !== key));
+              // The last one is only emptied: with none left, a saved list would mean no check-ins.
+              onChange(
+                times.length > 1
+                  ? times.filter((time) => time.key !== key)
+                  : [{ key, value: "" }],
+              );
               // The pressed button leaves with its time.
               add.current?.focus();
             }}
@@ -392,7 +396,7 @@ function TimeFields({
         variant="ghost"
         aria-label={`Add ${day.toLowerCase()} time`}
         onClick={() => {
-          const key = nextKey.current++;
+          const key = Math.max(...times.map((time) => time.key)) + 1;
           setFocused(key);
           onChange([...times, { key, value: "" }]);
         }}
@@ -683,10 +687,10 @@ function ConnectedAgents({
           };
   const listed = state.data?.credentials;
   const hostConnections = state.data?.hostConnections ?? [];
+  // Keeps the notice: a revoke may have failed while the dialog was open.
   const close = () => {
     setForm(null);
     setPanel(null);
-    setNotice(null);
   };
   const failure = notice && (
     <Alert variant="destructive" role="alert">
@@ -712,7 +716,7 @@ function ConnectedAgents({
         </p>
       </header>
       <div className="settings-content">
-        {!form && failure}
+        {!form && !panel && failure}
         {(!listed || state.error) && (
           <ResourceStatus
             state={state}
@@ -794,6 +798,7 @@ function ConnectedAgents({
                 ) : (
                   <ConnectionOutcome outcome={panel.outcome} />
                 )}
+                {failure}
               </div>
               <footer>
                 <Button type="button" onClick={close}>
@@ -825,6 +830,7 @@ function ConnectedAgents({
               session={session}
               issuing={issuing}
               setIssuing={setIssuing}
+              failure={failure}
               onCancel={close}
               onIssued={(issued) => setPanel({ kind: "issued", issued })}
               // After any outcome: one whose response was lost may still have issued a credential.
@@ -903,6 +909,8 @@ function CredentialRow({
   onAsk: (what: Pending, button: HTMLElement) => void;
 }) {
   const [open, setOpen] = useState(false);
+  /** Why its delivery wasn't saved. */
+  const [refused, setRefused] = useState<string | null>(null);
   const status = credentialState(credential);
   const active = credential.state === "active";
   const more = `credential-more-${credential.id}`;
@@ -939,6 +947,7 @@ function CredentialRow({
             session={session}
             credential={credential}
             onSaved={onSaved}
+            onRefused={setRefused}
           />
         )}
         <IconButton
@@ -958,6 +967,11 @@ function CredentialRow({
           )}
         </IconButton>
       </div>
+      {refused && (
+        <Alert variant="destructive" role="alert">
+          <p className="body">{refused}</p>
+        </Alert>
+      )}
       {/* Kept while folded, so sources checked but not saved stay. */}
       <div id={`${more}-details`} className="settings-more" hidden={!open}>
         <p className="metadata">{credentialDates(credential)}</p>
@@ -1048,7 +1062,7 @@ function ConnectForm({
   busy: boolean;
   issuing: boolean;
   setIssuing: (issuing: boolean) => void;
-  /** Why connecting on cab's host failed. */
+  /** Why connecting on cab's host, or a revoke or disconnect still running, failed. */
   failure: ReactNode;
   onCancel: () => void;
   onHost: (agent: McpClient, button: HTMLElement | null) => void;
@@ -1121,13 +1135,12 @@ function ConnectForm({
           On this machine cab sets it up for you and shows each step. On another
           machine cab shows a token once and the command to run there.
         </p>
-        {notice ? (
+        {notice && (
           <Alert variant="destructive" role="alert">
             <p className="body">{notice}</p>
           </Alert>
-        ) : (
-          failure
         )}
+        {failure}
       </fieldset>
       <footer>
         <Button
@@ -1236,6 +1249,7 @@ function CredentialSources({
     <form className="settings-form" onSubmit={save}>
       <AppChoices
         legend="Sources its decisions may name"
+        label={`Sources ${credential.name} may name`}
         apps={apps}
         onChange={setApps}
         disabled={busy}
@@ -1262,21 +1276,23 @@ function CredentialDelivery({
   session,
   credential,
   onSaved,
+  onRefused,
 }: {
   client: AssistantClient;
   session: Session;
   credential: AssistantCredential;
   onSaved: () => Promise<void>;
+  /** Says why it wasn't saved, or null as another save starts. */
+  onRefused: (why: string | null) => void;
 }) {
   // The choice being saved; otherwise the select shows what was last read back.
   const [pending, setPending] = useState<
     AssistantCredential["delivery"] | null
   >(null);
-  const [notice, setNotice] = useState<string | null>(null);
   const save = async (next: AssistantCredential["delivery"]) => {
     if (pending !== null) return;
     setPending(next);
-    setNotice(null);
+    onRefused(null);
     try {
       await client.setCredentialDelivery(
         credential.id,
@@ -1286,7 +1302,7 @@ function CredentialDelivery({
     } catch (error) {
       const code = codeOf(error);
       if (code !== "unauthenticated")
-        setNotice(credentialDeliveryRefusal(code));
+        onRefused(credentialDeliveryRefusal(code));
     } finally {
       // Read back either way: a lost response may have saved, and a refusal may mean it's revoked.
       await onSaved();
@@ -1311,11 +1327,6 @@ function CredentialDelivery({
           </option>
         ))}
       </select>
-      {notice && (
-        <Alert variant="destructive" role="alert">
-          <p className="body">{notice}</p>
-        </Alert>
-      )}
     </div>
   );
 }
@@ -1323,17 +1334,24 @@ function CredentialDelivery({
 /** A checkbox per source app, in the order cab lists them. */
 function AppChoices({
   legend,
+  label,
   apps,
   onChange,
   disabled = false,
 }: {
   legend: string;
+  /** Its accessible name, where the legend alone doesn't say whose sources they are. */
+  label?: string;
   apps: OutsideApp[];
   onChange: (apps: OutsideApp[]) => void;
   disabled?: boolean;
 }) {
   return (
-    <fieldset className="settings-sources" disabled={disabled}>
+    <fieldset
+      className="settings-sources"
+      aria-label={label}
+      disabled={disabled}
+    >
       <legend className="body">{legend}</legend>
       {outsideApps.map((app) => (
         <label key={app} className="settings-check body">
@@ -1360,6 +1378,7 @@ function IssueForm({
   session,
   issuing: busy,
   setIssuing: setBusy,
+  failure,
   onCancel,
   onIssued,
   onSettled,
@@ -1368,6 +1387,8 @@ function IssueForm({
   session: Session;
   issuing: boolean;
   setIssuing: (issuing: boolean) => void;
+  /** Why a revoke or disconnect still running as this opened failed. */
+  failure: ReactNode;
   onCancel: () => void;
   onIssued: (issued: AssistantCredentialIssued) => void;
   onSettled: () => void;
@@ -1440,6 +1461,7 @@ function IssueForm({
             <p className="body">{notice}</p>
           </Alert>
         )}
+        {failure}
       </fieldset>
       <footer>
         <Button
