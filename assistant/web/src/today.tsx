@@ -2560,6 +2560,15 @@ export function Today({
         .getElementById(`today-row-${openCard}`)
         ?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [openCard]);
+  // A card that changes column remounts, which would drop focus to the body. React sends no blur
+  // for a node its own commit removes, so this still names it.
+  const focusedCard = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (focusedCard.current && document.activeElement === document.body)
+      document
+        .getElementById(focusedCard.current)
+        ?.focus({ preventScroll: true });
+  });
   const open = (item: Item | undefined, replace: boolean) => {
     if (!item) return;
     focusNext.current = paneId(item);
@@ -2827,6 +2836,14 @@ export function Today({
         label={item.label}
         current={current}
         onFollow={follow}
+        onFocus={(event) => {
+          focusedCard.current = event.currentTarget.id;
+        }}
+        onBlur={(event) => {
+          // Leaving the window blurs a card that is still the active element.
+          if (event.currentTarget !== document.activeElement)
+            focusedCard.current = null;
+        }}
       />
     ) : (
       <TodayRow

@@ -510,6 +510,64 @@ test("a card opens by keyboard, and closing its task returns focus to it", async
   await page.locator(`#today-row-${working.id}:focus`).waitFor();
 });
 
+test("J and K go down the board's columns in turn", async (t, browser) => {
+  const { add, page } = await twoRepositories(t, browser);
+  await add("octo/alpha", "Wait for paint", { stage: "held" });
+  await add("octo/alpha", "Hang the lamp", { stage: "reviewing" });
+  await add("octo/beta", "Oil the hinge");
+  await page.locator(".today-column", { hasText: "Wait for paint" }).waitFor();
+  const cards = await page
+    .locator(".today-board .today-row-title")
+    .allTextContents();
+  assert.deepEqual(cards, [
+    "Paint the door",
+    "Oil the hinge",
+    "Wait for paint",
+    "Fix the sign",
+    "Hang the lamp",
+    "Ship the font",
+  ]);
+  const open = (title: string) =>
+    page.locator('[aria-current="true"]', { hasText: title }).waitFor();
+  // From the first question, past the second, then down each column.
+  await open("Merge the sign fix?");
+  for (const title of ["Which captain?", ...cards]) {
+    await page.keyboard.press("j");
+    await open(title);
+  }
+  for (const title of cards.slice(0, -1).reverse()) {
+    await page.keyboard.press("k");
+    await open(title);
+  }
+});
+
+test("a focused card keeps focus when its task changes column, unless the operator has left it", async (t, browser) => {
+  const { credential, f, page, working } = await twoRepositories(t, browser);
+  const move = (stage: "reviewing" | "merging") =>
+    f.service.repositories.updateTask(
+      working.id,
+      credential.id,
+      { stage },
+      f.service.access(),
+      () => {},
+    );
+  const card = page.locator(`#today-row-${working.id}`);
+  await card.focus();
+  await move("reviewing");
+  await page
+    .locator(`[data-column="review"] #today-row-${working.id}:focus`)
+    .waitFor({ timeout: 10_000 });
+  await card.blur();
+  await move("merging");
+  await page
+    .locator(`[data-column="ready"] #today-row-${working.id}`)
+    .waitFor({ timeout: 10_000 });
+  assert.equal(
+    await page.evaluate(() => document.activeElement === document.body),
+    true,
+  );
+});
+
 test("Settings adds, changes, removes and restores a repository, and Today without one looks as before", async (t, browser) => {
   const { page, web } = await signedInPage(t, browser, "/settings");
   const section = page.getByRole("region", { name: "Repositories" });
