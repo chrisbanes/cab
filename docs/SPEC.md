@@ -3724,7 +3724,11 @@ repository, and `owner/repo` without one; agents and the API still know it by `o
 agents then keep those repositories' tasks in cab. Today shows the open questions
 no snooze hides in one Needs you section, in the order above, and every task in one
 Tasks panel: those under way, stopped, up next, held, then finished today. Each task's row says its
-stage, repository, pull request and time. A filter keeps to one repository. A question about a task
+stage, repository, pull request and time. The panel also shows as a board, with a column for Up next,
+Building, In review, Ready and Finished today: a stopped task stays in the column it stopped in, held
+tasks sit at the bottom of Up next, and the questions stay above the columns. Cards cannot be moved
+by hand. With no choice made a desktop or tablet width opens on the board and a phone on the list,
+and the browser remembers a choice. A filter keeps to one repository, in either layout. A question about a task
 names it, while it waits and once it is answered. Opening a task shows its progress, details, the
 agent's note and history. cab runs none of these tasks. It reads whether a pull request has merged from GitHub and
 whether a thread is active from T3 Code, never from an agent, and says when it could not check. Today

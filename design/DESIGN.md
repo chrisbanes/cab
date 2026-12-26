@@ -401,6 +401,31 @@ fixed application dimensions.
   not under way has no bar, and its words are `--fg-2` rather than `--run`. The bar is hidden from assistive technology,
   since the words say the same. The agent's note is only on the task's page.
 
+  Beside the repository filter, a Layout group of two buttons, List and Board, switches how the
+  Tasks panel shows the same tasks; the pressed one is `--bg` text on `--fg`. It shows once the
+  operator has added a repository. With no choice made a window from 720px opens on the board and a
+  phone on the list, and the browser remembers a choice. The filter and the open item stay as they
+  are across a switch, and every other section is as in the list, so Needs you sits above the
+  columns: a question is not a stage.
+
+  On the board the panel keeps its heading and fold, over five columns: Up next, Building (planning
+  and working), In review, Ready (merging) and Finished today. A column heading is 13/600 with a
+  muted count, and an empty column says so in 12px muted text ("Nothing up next", "Nothing
+  building", "Nothing in review", "Nothing ready", "Nothing finished today"). A stopped task stays
+  in the column it stopped in, its progress line reading Stopped; one that never started is in Up
+  next. Held tasks sit at the bottom of Up next. Within a column the oldest comes first, and
+  Finished today lists the newest first. J and K go down each column in turn. A card is the list's
+  row with its own edge: a 1px `--line` border and 6px radius on `--surface`, and `--overlay` with a
+  `--line-strong` border while its task is open. Cards are not dragged, since agents decide when a
+  task moves.
+
+  From 720px the board takes the list's whole width and the pane is left out while nothing is open;
+  an open item sits beside it in a pane 320–420px wide. Columns are at least 200px and scroll
+  sideways inside the panel, and an opened task's card is scrolled into view. On a phone a column
+  is 84% of the panel, so the next one shows, and scrolling snaps to columns; the page itself never
+  scrolls sideways. A card opens as a row does, and closing its task puts focus back on the card or
+  row.
+
   New questions don't move the list while it is open. Opening Today shows every open question;
   after that a question or Notice that arrives, or comes back from a snooze, is held out of the
   list, its count and J and K. Rows already listed may still change section, as when one

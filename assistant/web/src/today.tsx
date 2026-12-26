@@ -113,7 +113,12 @@ import {
   TaskDetail,
   TaskRow,
 } from "./repository-tasks.js";
-import { repositoryLabel } from "./repository-presentation.js";
+import {
+  boardColumns,
+  repositoryLabel,
+  type TodayLayout,
+  todayLayout,
+} from "./repository-presentation.js";
 import { useResource } from "./resource.js";
 import { store, stored } from "./safe-storage.js";
 import { Alert } from "./ui/alert.js";
@@ -2236,6 +2241,11 @@ export function TodayReadProvider({
 }
 
 const foldedKey = "cab.assistant.today.folded.v1";
+const layoutKey = "cab.assistant.today.layout.v1";
+const layouts = [
+  ["list", "List"],
+  ["board", "Board"],
+] as const;
 
 // Where the phone's list was scrolled when a row opened, so Back returns there.
 let listScroll = 0;
@@ -2295,8 +2305,8 @@ function useKeyboardInset() {
 
 /**
  * Today: a list of every open decision no snooze hides (and any at risk despite one), the
- * replies not delivered, the repositories' tasks, the Notices, the snoozed, the recent answers and each thread's latest reply, in sections,
- * beside the one item open at `/today/<id>` (design/DESIGN.md "Today"). Plain `/today` opens the
+ * replies not delivered, the repositories' tasks, the Notices, the snoozed, the recent answers and each thread's latest reply, in sections
+ * (the tasks as rows, or as a board of columns), beside the one item open at `/today/<id>` (design/DESIGN.md "Today"). Plain `/today` opens the
  * first decision beside the list, and on a phone shows the list alone. J and K move between
  * items from anywhere on the page. When the open decision leaves, the next one opens, else the
  * previous, else none; focus follows it from the question pane, and a status line says why.
@@ -2404,8 +2414,19 @@ export function Today({
         : [],
     [today, closed, hidden, listed, admitted, day],
   );
-  const sections = useMemo(
-    () =>
+  const [layout, setLayout] = useState<TodayLayout>(() =>
+    todayLayout(
+      stored(() => localStorage, layoutKey),
+      narrow(),
+    ),
+  );
+  const pickLayout = (next: TodayLayout) => {
+    setLayout(next);
+    store(() => localStorage, layoutKey, next);
+  };
+  const board = layout === "board" && !!repositories?.length;
+  const sections = useMemo(() => {
+    const kept =
       filter === null
         ? everything
         : everything
@@ -2413,9 +2434,20 @@ export function Today({
               ...section,
               items: section.items.filter((i) => itemRepository(i) === filter),
             }))
-            .filter((section) => section.items.length > 0),
-    [everything, filter],
-  );
+            .filter((section) => section.items.length > 0);
+    if (!board) return kept;
+    // In the board's reading order, so J, K and what opens next follow what shows.
+    return kept.map((section) =>
+      section.key === "tasks"
+        ? {
+            ...section,
+            items: boardColumns(
+              section.items.filter((i) => i.kind === "task"),
+            ).flatMap((column) => column.items),
+          }
+        : section,
+    );
+  }, [everything, filter, board]);
   // An address opens its item whichever repository was chosen.
   if (
     filter !== null &&
@@ -2503,10 +2535,31 @@ export function Today({
   const cameFromList = useRef(false);
   const prior = useRef(addressed);
   useLayoutEffect(() => {
-    if (prior.current !== null && addressed === null && narrow())
-      window.scrollTo(0, listScroll);
+    const left = prior.current;
     prior.current = addressed;
+    if (left === null || addressed !== null) return;
+    if (narrow()) window.scrollTo(0, listScroll);
+    // A closed task gives focus back to its row or card, unless the operator has put it elsewhere.
+    const row = document.getElementById(`today-row-${left}`);
+    const active = document.activeElement;
+    if (
+      row?.classList.contains("task-row") &&
+      (!active ||
+        active === document.body ||
+        detail.current?.contains(active) === true)
+    ) {
+      row.focus({ preventScroll: true });
+      row.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
   }, [addressed]);
+  // The pane opening narrows the board, so the open task's card is brought back into view.
+  const openCard = board && selected?.kind === "task" ? selected.id : null;
+  useLayoutEffect(() => {
+    if (openCard)
+      document
+        .getElementById(`today-row-${openCard}`)
+        ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [openCard]);
   const open = (item: Item | undefined, replace: boolean) => {
     if (!item) return;
     focusNext.current = paneId(item);
@@ -2755,8 +2808,45 @@ export function Today({
       </div>
     ) : null;
 
+  const row = (item: Item) => {
+    // A phone's list alone has nothing open beside it.
+    const current = item === selected && !(addressed === null && narrow());
+    const follow = (event: MouseEvent<HTMLAnchorElement>) => {
+      listScroll = window.scrollY;
+      cameFromList.current = addressed === null;
+      focusNext.current = paneId(item);
+      // A phone slides the question in from the list; a desktop pick doesn't move.
+      if (!narrow() || !isPlainClick(event)) return;
+      event.preventDefault();
+      moving("push", () => onSelect(item.id, false));
+    };
+    return item.kind === "task" ? (
+      <TaskRow
+        key={item.id}
+        task={item.task}
+        label={item.label}
+        current={current}
+        onFollow={follow}
+      />
+    ) : (
+      <TodayRow
+        key={item.id}
+        item={item}
+        current={current}
+        unconfirmed={pending.of(item.id)?.phase === "unconfirmed"}
+        onFollow={follow}
+      />
+    );
+  };
+
   return (
-    <div className="today" data-open={addressed !== null || undefined}>
+    <div
+      className="today"
+      data-open={addressed !== null || undefined}
+      data-layout={board ? "board" : undefined}
+      // Whether the pane has anything to show: a board without it takes the whole width.
+      data-detail={selected || elsewhere ? true : undefined}
+    >
       {/* What last left the list and where focus went: shown, and read out. */}
       <p className="today-status body" role="status">
         {announcement}
@@ -2787,6 +2877,19 @@ export function Today({
               value={filter}
               onChange={choose}
             />
+            <fieldset className="today-layout" aria-label="Layout">
+              {layouts.map(([value, label]) => (
+                <Button
+                  key={value}
+                  type="button"
+                  variant="secondary"
+                  aria-pressed={layout === value}
+                  onClick={() => pickLayout(value)}
+                >
+                  {label}
+                </Button>
+              ))}
+            </fieldset>
             {outside.length > 0 && (
               <button
                 type="button"
@@ -2860,43 +2963,41 @@ export function Today({
                 )}
               </button>
             </h2>
-            <ul
-              id={`today-rows-${key}`}
-              className="today-rows"
-              hidden={folded.has(key)}
-            >
-              {rows.map((item) => {
-                // A phone's list alone has nothing open beside it.
-                const current =
-                  item === selected && !(addressed === null && narrow());
-                const follow = (event: MouseEvent<HTMLAnchorElement>) => {
-                  listScroll = window.scrollY;
-                  cameFromList.current = addressed === null;
-                  focusNext.current = paneId(item);
-                  // A phone slides the question in from the list; a desktop pick doesn't move.
-                  if (!narrow() || !isPlainClick(event)) return;
-                  event.preventDefault();
-                  moving("push", () => onSelect(item.id, false));
-                };
-                return item.kind === "task" ? (
-                  <TaskRow
-                    key={item.id}
-                    task={item.task}
-                    label={item.label}
-                    current={current}
-                    onFollow={follow}
-                  />
-                ) : (
-                  <TodayRow
-                    key={item.id}
-                    item={item}
-                    current={current}
-                    unconfirmed={pending.of(item.id)?.phase === "unconfirmed"}
-                    onFollow={follow}
-                  />
-                );
-              })}
-            </ul>
+            {board && key === "tasks" ? (
+              <div
+                id={`today-rows-${key}`}
+                className="today-board"
+                hidden={folded.has(key)}
+              >
+                {boardColumns(rows.filter((i) => i.kind === "task")).map(
+                  (column) => (
+                    <div
+                      key={column.key}
+                      className="today-column"
+                      data-column={column.key}
+                    >
+                      <h3 className="today-column-heading">
+                        {column.title}{" "}
+                        <span className="muted">{column.items.length}</span>
+                      </h3>
+                      {column.items.length > 0 ? (
+                        <ul className="today-rows">{column.items.map(row)}</ul>
+                      ) : (
+                        <p className="metadata muted">{column.empty}</p>
+                      )}
+                    </div>
+                  ),
+                )}
+              </div>
+            ) : (
+              <ul
+                id={`today-rows-${key}`}
+                className="today-rows"
+                hidden={folded.has(key)}
+              >
+                {rows.map(row)}
+              </ul>
+            )}
           </section>
         ))}
       </div>
