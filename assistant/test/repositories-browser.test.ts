@@ -510,18 +510,33 @@ test("a card opens by keyboard, and closing its task returns focus to it", async
   await page.locator(`#today-row-${working.id}:focus`).waitFor();
 });
 
-test("J and K go down the board's columns in turn", async (t, browser) => {
-  const { add, page } = await twoRepositories(t, browser);
+test("J and K go down the filtered board's columns in turn", async (t, browser) => {
+  const { add, credential, f, page } = await twoRepositories(t, browser);
   await add("octo/alpha", "Wait for paint", { stage: "held" });
-  await add("octo/alpha", "Hang the lamp", { stage: "reviewing" });
-  await add("octo/beta", "Oil the hinge");
-  await page.locator(".today-column", { hasText: "Wait for paint" }).waitFor();
+  const stopped = await add("octo/alpha", "Hang the lamp", {
+    stage: "reviewing",
+  });
+  await f.service.repositories.updateTask(
+    stopped.id,
+    credential.id,
+    { stage: "stopped" },
+    f.service.access(),
+    () => {},
+  );
+  await add("octo/alpha", "Tune the bell");
+  await page.locator(`#today-row-${stopped.id}`).getByText("Stopped").waitFor();
+  await page.locator(".today-column", { hasText: "Tune the bell" }).waitFor();
+  await page
+    .getByLabel("Repository", { exact: true })
+    .selectOption("octo/alpha");
+  // The keys are ignored while the filter itself has focus.
+  await page.locator("#today-heading").focus();
   const cards = await page
     .locator(".today-board .today-row-title")
     .allTextContents();
+  // The other repository's task is filtered out, and the held one is last in Up next.
   assert.deepEqual(cards, [
-    "Paint the door",
-    "Oil the hinge",
+    "Tune the bell",
     "Wait for paint",
     "Fix the sign",
     "Hang the lamp",
@@ -529,9 +544,9 @@ test("J and K go down the board's columns in turn", async (t, browser) => {
   ]);
   const open = (title: string) =>
     page.locator('[aria-current="true"]', { hasText: title }).waitFor();
-  // From the first question, past the second, then down each column.
+  // From the question about this repository, then down each column.
   await open("Merge the sign fix?");
-  for (const title of ["Which captain?", ...cards]) {
+  for (const title of cards) {
     await page.keyboard.press("j");
     await open(title);
   }

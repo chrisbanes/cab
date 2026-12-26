@@ -2435,18 +2435,20 @@ export function Today({
               items: section.items.filter((i) => itemRepository(i) === filter),
             }))
             .filter((section) => section.items.length > 0);
-    if (!board) return kept;
-    // In the board's reading order, so J, K and what opens next follow what shows.
-    return kept.map((section) =>
-      section.key === "tasks"
-        ? {
-            ...section,
-            items: boardColumns(
-              section.items.filter((i) => i.kind === "task"),
-            ).flatMap((column) => column.items),
-          }
-        : section,
-    );
+    // The board's columns are worked out here alone: what is drawn, and the reading order that J, K
+    // and what opens next follow.
+    return kept.map((section) => {
+      if (!board || section.key !== "tasks")
+        return { ...section, columns: null };
+      const columns = boardColumns(
+        section.items.filter((i) => i.kind === "task"),
+      );
+      return {
+        ...section,
+        columns,
+        items: columns.flatMap((column) => column.items),
+      };
+    });
   }, [everything, filter, board]);
   // An address opens its item whichever repository was chosen.
   if (
@@ -2564,7 +2566,11 @@ export function Today({
   // for a node its own commit removes, so this still names it.
   const focusedCard = useRef<string | null>(null);
   useLayoutEffect(() => {
-    if (focusedCard.current && document.activeElement === document.body)
+    if (
+      board &&
+      focusedCard.current &&
+      document.activeElement === document.body
+    )
       document
         .getElementById(focusedCard.current)
         ?.focus({ preventScroll: true });
@@ -2955,7 +2961,7 @@ export function Today({
             <p className="body muted">The light comes on when an agent asks.</p>
           </div>
         )}
-        {sections.map(({ key, title, items: rows }) => (
+        {sections.map(({ key, title, items: rows, columns }) => (
           <section
             key={key}
             className="today-section"
@@ -2980,31 +2986,29 @@ export function Today({
                 )}
               </button>
             </h2>
-            {board && key === "tasks" ? (
+            {columns ? (
               <div
                 id={`today-rows-${key}`}
                 className="today-board"
                 hidden={folded.has(key)}
               >
-                {boardColumns(rows.filter((i) => i.kind === "task")).map(
-                  (column) => (
-                    <div
-                      key={column.key}
-                      className="today-column"
-                      data-column={column.key}
-                    >
-                      <h3 className="today-column-heading">
-                        {column.title}{" "}
-                        <span className="muted">{column.items.length}</span>
-                      </h3>
-                      {column.items.length > 0 ? (
-                        <ul className="today-rows">{column.items.map(row)}</ul>
-                      ) : (
-                        <p className="metadata muted">{column.empty}</p>
-                      )}
-                    </div>
-                  ),
-                )}
+                {columns.map((column) => (
+                  <div
+                    key={column.key}
+                    className="today-column"
+                    data-column={column.key}
+                  >
+                    <h3 className="today-column-heading">
+                      {column.title}{" "}
+                      <span className="muted">{column.items.length}</span>
+                    </h3>
+                    {column.items.length > 0 ? (
+                      <ul className="today-rows">{column.items.map(row)}</ul>
+                    ) : (
+                      <p className="metadata muted">{column.empty}</p>
+                    )}
+                  </div>
+                ))}
               </div>
             ) : (
               <ul
