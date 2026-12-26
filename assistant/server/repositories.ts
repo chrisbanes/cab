@@ -738,26 +738,35 @@ export class Repositories {
     apply: (row: TaskRow) => Reason[],
   ): Promise<AssistantRepositoryTaskActionResponse> {
     const { repositoryId } = this.task(taskId);
-    const refusal = this.changing(repositoryId, () => {
-      authorized();
-      const reasons = apply(this.task(taskId));
-      if (reasons === moved)
-        throw new ApiError(
-          409,
-          "conflict",
-          "The task has changed since it was shown.",
-        );
-      return reasons;
-    });
+    const refusal = this.changing(
+      repositoryId,
+      () => {
+        authorized();
+        const reasons = apply(this.task(taskId));
+        if (reasons === moved)
+          throw new ApiError(
+            409,
+            "conflict",
+            "The task has changed since it was shown.",
+          );
+        return reasons;
+      },
+      taskId,
+    );
     this.options.woke?.();
     return this.actionResponse(taskId, refusal, access);
   }
 
   /**
    * Runs `change` in a transaction, then wakes the lead for each queued task it freed: one that
-   * waited, clashed or found no slot, and no longer does.
+   * waited, clashed or found no slot, and no longer does. `pressed` is the task of a button, which
+   * sends its own wake.
    */
-  private changing<T>(repositoryId: string, change: () => T): T {
+  private changing<T>(
+    repositoryId: string,
+    change: () => T,
+    pressed?: string,
+  ): T {
     const { db } = this.options;
     let woke = false;
     const result = transaction(db, () => {
@@ -766,6 +775,7 @@ export class Repositories {
       const after = this.blocked(repositoryId);
       for (const row of this.all(repositoryId))
         if (
+          row.id !== pressed &&
           before.has(row.id) &&
           !after.has(row.id) &&
           row.stage === "queued"

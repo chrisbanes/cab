@@ -119,7 +119,8 @@ test("Start approves a task and wakes the lead; Start anyway only when full slot
   assert.deepEqual(await may(bare.id, "start"), ["no-files"]);
   await update(bare.id, { files: ["src/b.ts"] });
   assert.deepEqual(await may(bare.id, "start"), []);
-  const [wake] = await sent();
+  const [wake, ...more] = await sent();
+  assert.deepEqual(more, []);
   assert.equal(wake!.thread, "lead-thread");
   assert.equal(
     wake!.message,
