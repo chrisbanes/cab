@@ -92,7 +92,7 @@ test("a start is refused while the task is held or stopped, waits, clashes, has 
 });
 
 test("Start approves a task and wakes the lead; Start anyway only when full slots are all that stand", async (t) => {
-  const { repository, add, press, may, sent, task, update } = await cab(t);
+  const { repository, add, press, may, sent, update } = await cab(t);
   await repository("octo/alpha", { slots: 1 });
   await add({ stage: "working", files: ["src/a.ts"] });
   const clashing = await add({ files: ["src/a.ts"] });
