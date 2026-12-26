@@ -257,9 +257,14 @@ function CheckInSettings({
   );
   // Null until it has been opened, so that only closing it moves focus to Edit.
   const [editing, setEditing] = useState<boolean | null>(null);
-  const saved = state.data?.checkIns ?? null;
+  // What a save answered with, shown until it has been read back.
+  const [answered, setAnswered] = useState<AssistantCheckInSettings | null>(
+    null,
+  );
+  const settings =
+    state.status === "fresh" ? state.data : (answered ?? state.data);
   const summary =
-    state.data && checkInSummary(saved, state.data.systemTimeZone);
+    settings && checkInSummary(settings.checkIns, settings.systemTimeZone);
   return (
     <section className="settings-section" aria-labelledby="check-ins-heading">
       <header>
@@ -288,7 +293,7 @@ function CheckInSettings({
             />
           )
         )}
-        {state.data && summary && (
+        {settings && summary && (
           <div className="settings-card">
             <div className="settings-item" data-open={editing || undefined}>
               <div className="settings-row">
@@ -310,10 +315,13 @@ function CheckInSettings({
               </div>
               {editing && (
                 <CheckInForm
-                  settings={state.data}
+                  settings={settings}
                   client={client}
                   session={session}
-                  onSaved={refresh}
+                  onSaved={(next) => {
+                    setAnswered(next);
+                    return refresh();
+                  }}
                   onClose={() => setEditing(false)}
                 />
               )}
@@ -418,7 +426,7 @@ function CheckInForm({
   settings: AssistantCheckInSettings;
   client: AssistantClient;
   session: Session;
-  onSaved: () => Promise<void>;
+  onSaved: (settings: AssistantCheckInSettings) => Promise<void>;
   onClose: () => void;
 }) {
   const saved = settings.checkIns;
@@ -436,9 +444,7 @@ function CheckInForm({
     setBusy(true);
     setNotice(null);
     try {
-      await client.setCheckIns({ checkIns }, session.csrfToken);
-      // Open until the saved values are read back, so the row never shows the old ones as saved.
-      await onSaved();
+      await onSaved(await client.setCheckIns({ checkIns }, session.csrfToken));
       onClose();
     } catch (error) {
       const code = codeOf(error);
@@ -828,6 +834,7 @@ function ConnectedAgents({
             <IssueForm
               client={client}
               session={session}
+              blocked={busy}
               issuing={issuing}
               setIssuing={setIssuing}
               failure={failure}
@@ -1376,6 +1383,7 @@ function AppChoices({
 function IssueForm({
   client,
   session,
+  blocked,
   issuing: busy,
   setIssuing: setBusy,
   failure,
@@ -1385,6 +1393,8 @@ function IssueForm({
 }: {
   client: AssistantClient;
   session: Session;
+  /** While a revoke or disconnect runs: its outcome would take the place of a token shown once. */
+  blocked: boolean;
   issuing: boolean;
   setIssuing: (issuing: boolean) => void;
   /** Why a revoke or disconnect still running as this opened failed. */
@@ -1472,7 +1482,7 @@ function IssueForm({
         >
           Cancel
         </Button>
-        <Button type="submit" disabled={busy || !name.trim()}>
+        <Button type="submit" disabled={blocked || busy || !name.trim()}>
           Issue credential
         </Button>
       </footer>

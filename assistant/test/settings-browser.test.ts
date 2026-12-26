@@ -52,7 +52,11 @@ test("Connect agent sets up an agent on this machine only after confirming, and 
 
   // This machine: a confirmation naming the command and files, with Cancel focused first.
   await opener.click();
-  await focused("Connect agent");
+  await until(() =>
+    connect
+      .getByRole("heading", { name: "Connect agent" })
+      .evaluate((el) => el === document.activeElement),
+  );
   await connect.getByLabel("Agent").selectOption({ label: "Codex" });
   await connect.getByLabel("Where it runs").selectOption("host");
   await connect.getByRole("button", { name: "Connect agent" }).click();
@@ -266,10 +270,14 @@ test("a revoke that fails while Issue credential is open says so there, and stil
   await agents.getByRole("button", { name: "Issue credential" }).click();
   const issue = page.getByRole("dialog", { name: "Issue credential" });
   await issue.getByLabel("Name").fill("Laptop");
+  // No token is issued that the outcome could then replace.
+  const submit = issue.getByRole("button", { name: "Issue credential" });
+  assert.ok(await submit.isDisabled());
   fail();
   const why = "Couldn't revoke. Try again.";
   await issue.getByRole("alert").getByText(why).waitFor();
   assert.equal(await issue.getByLabel("Name").inputValue(), "Laptop");
+  assert.ok(await submit.isEnabled());
   await issue.getByRole("button", { name: "Cancel" }).click();
   await issue.waitFor({ state: "detached" });
   await agents.getByRole("alert").getByText(why).waitFor();
@@ -359,6 +367,21 @@ test("check-ins saved in Settings reach config.json, a refused save keeps the in
     ),
     true,
   );
+
+  // Saved but not read back, the row and the next edit still have what was saved.
+  await page.route("**/settings/check-ins", (route) =>
+    route.request().method() === "GET" ? route.abort() : route.continue(),
+  );
+  await edit.click();
+  await weekday(2).fill("18:00");
+  await save.click();
+  await section
+    .getByRole("heading", { name: "Weekdays 09:00, 18:00" })
+    .waitFor();
+  await edit.click();
+  assert.equal(await weekday(2).inputValue(), "18:00");
+  await section.getByRole("button", { name: "Cancel" }).click();
+  await page.unroute("**/settings/check-ins");
 
   // Cancel drops an edit.
   await edit.click();

@@ -642,11 +642,11 @@ test("Settings adds, changes, removes and restores a repository, and Today witho
   assert.ok(await alpha.getByRole("alert").isVisible());
   await merge.click();
   await until(() => String(saved()) === "5,1");
-  await slots.fill("4");
+  await slots.fill("5");
   await slots.press("ArrowUp");
-  await until(() => String(saved()) === "5,1");
+  await until(() => String(saved()) === "6,1");
   await page.reload();
-  assert.equal(await slots.inputValue(), "5");
+  assert.equal(await slots.inputValue(), "6");
   assert.ok(await merge.isChecked());
   // A name already there is refused, and what was typed stays.
   await addAlpha();
@@ -692,6 +692,66 @@ test("Settings adds, changes, removes and restores a repository, and Today witho
   await page.goto(`${web.origin}/settings`);
   await addAlpha();
   await alpha.waitFor();
+});
+
+test("a repository's next save keeps one whose answer was lost, and removing it waits for a save under way", async (t, browser) => {
+  const { f, page } = await signedInPage(t, browser);
+  f.service.repositories.add(
+    { name: "octo/alpha", leadThread: "lead-thread" },
+    () => {},
+  );
+  await page.getByRole("link", { name: "Settings" }).click();
+  const alpha = page
+    .getByRole("region", { name: "Repositories" })
+    .getByRole("listitem");
+  const slots = alpha.getByLabel("Slots for octo/alpha");
+  const merge = alpha.getByLabel("Merge without asking for octo/alpha");
+  const saved = () => {
+    const row = f.db
+      .prepare("SELECT slots, mergeWithoutAsking FROM repositories")
+      .get();
+    return [row?.slots, row?.mergeWithoutAsking];
+  };
+  await slots.waitFor();
+
+  // Saved, but neither its answer nor the list read after it arrives.
+  const update = /\/repositories\/[^/]+$/;
+  const list = /\/repositories$/;
+  await page.route(update, async (route) => {
+    await page.route(list, (read) => read.abort());
+    await route.fetch();
+    await route.abort();
+  });
+  await slots.fill("5");
+  await slots.press("Enter");
+  await alpha.getByRole("alert").waitFor();
+  assert.deepEqual(saved(), [5, 0]);
+  // With no way to read what cab holds, the next save sends nothing.
+  await merge.click();
+  await until(async () => (await alpha.getByRole("alert").count()) === 2);
+  assert.deepEqual(saved(), [5, 0]);
+  await page.unroute(update);
+  await page.unroute(list);
+  await merge.click();
+  await until(() => String(saved()) === "5,1");
+
+  const sent: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().endsWith("/remove")) sent.push("remove");
+  });
+  await page.route(update, async (route) => {
+    await page.waitForTimeout(300);
+    sent.push("saved");
+    await route.continue();
+  });
+  await slots.fill("7");
+  await alpha.getByRole("button", { name: "Edit octo/alpha" }).click();
+  await page
+    .getByRole("dialog", { name: "octo/alpha's lead" })
+    .getByRole("button", { name: "Remove repository" })
+    .click();
+  await alpha.waitFor({ state: "detached" });
+  assert.deepEqual(sent, ["saved", "remove"]);
 });
 
 test("a repository added with a display name goes by it in Settings and on Today, and by owner/repo once it is cleared", async (t, browser) => {

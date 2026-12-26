@@ -231,7 +231,7 @@ fixed application dimensions.
   honour `env(safe-area-inset-*)`.
 - **Settings:** one page, at most 1000px wide, of hairline-separated sections: Check-ins,
   Notifications, Repositories and Connected agents. Each has its heading and description in
-  a 240px column on the left and one card of summary rows on the right; through 760px they
+  a 240px column on the left and one card of summary rows, on `--bg`, on the right; through 760px they
   stack, and a row's fields move to a line of their own under its name.
   - A row holds what it can edit in place. Check-ins open below their summary (`--raised`
     ground, Cancel and Save), a credential's sources, dates, interruptions, Disconnect and

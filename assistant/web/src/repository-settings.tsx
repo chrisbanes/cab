@@ -483,17 +483,22 @@ function RepositoryRow({
   // What a save answered with, until the list has caught up.
   const [answered, setAnswered] = useState(listed);
   const repository = answered.updatedAt > listed.updatedAt ? answered : listed;
-  const latest = useRef(repository);
-  useEffect(() => {
-    latest.current = repository;
-  }, [repository]);
   const saves = useRef<Promise<unknown>>(Promise.resolve());
-  /** Saves one after another: each sends every setting, so an overlapping one would undo the last. */
+  /**
+   * Saves one after another, each from what cab holds then: it sends every setting, so from an
+   * older copy it would undo a save that overlapped it or whose answer was lost.
+   */
   const save = (change: Partial<AssistantRepositoryUpdate>) => {
     const saved = saves.current.then(async () => {
-      const { leadThread, slots, mergeWithoutAsking, t3Project, displayName } =
-        latest.current;
       try {
+        const { repositories } = await client.readRepositories();
+        const {
+          leadThread,
+          slots,
+          mergeWithoutAsking,
+          t3Project,
+          displayName,
+        } = repositories.find(({ id }) => id === listed.id) ?? repository;
         const { repository: next } = await client.updateRepository(
           listed.id,
           {
@@ -506,7 +511,6 @@ function RepositoryRow({
           },
           session.csrfToken,
         );
-        latest.current = next;
         setAnswered(next);
       } finally {
         // After any outcome, as for Add.
@@ -631,6 +635,8 @@ function RepositoryRow({
           heading={heading}
           onSave={(lead) => save(sent(lead))}
           onRemove={async () => {
+            // A save still under way would otherwise land on it once it is added again.
+            await saves.current;
             try {
               await client.removeRepository(listed.id, session.csrfToken);
               onRemoved();
