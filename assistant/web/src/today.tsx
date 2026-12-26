@@ -111,6 +111,7 @@ import {
   LeadNotes,
   RepositoryFilter,
   TaskDetail,
+  StartTask,
   TaskRow,
 } from "./repository-tasks.js";
 import {
@@ -2774,6 +2775,13 @@ export function Today({
     setChosen(name);
   };
 
+  const controlsFor = (name: string) => ({
+    client,
+    session,
+    tasks: repositories?.find((r) => r.name === name)?.tasks ?? [],
+    onChanged: () => void refresh(),
+  });
+
   const pane = (item: Item) =>
     item.kind === "task" ? (
       <TaskDetail
@@ -2782,6 +2790,7 @@ export function Today({
         repository={item.repository}
         label={item.label}
         questions={listed.filter((d) => d.repositoryTask?.id === item.id)}
+        controls={controlsFor(item.repository)}
       />
     ) : item.kind === "snoozed" ? (
       <SnoozedDecision
@@ -2840,6 +2849,7 @@ export function Today({
         key={item.id}
         task={item.task}
         label={item.label}
+        controls={controlsFor(item.repository)}
         current={current}
         onFollow={follow}
         onFocus={(event) => {
@@ -2913,6 +2923,13 @@ export function Today({
                 </Button>
               ))}
             </fieldset>
+            <StartTask
+              repositories={repositories}
+              chosen={filter}
+              client={client}
+              session={session}
+              onChanged={() => void refresh()}
+            />
             {outside.length > 0 && (
               <button
                 type="button"

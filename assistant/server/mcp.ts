@@ -16,6 +16,7 @@ import {
   OutsideClientError,
   listDecisions,
   listRepositoryTasks,
+  mayRepositoryTask,
   type OutsideConnection,
   outsideAsk,
   outsideNotice,
@@ -182,7 +183,7 @@ export async function mcpInstructions(): Promise<string> {
 
 /**
  * `cab-assistant mcp`: serves `cab_ask`, `cab_notify`, `cab_wait`, `cab_update`, `cab_withdraw`, `cab_list_open`,
- * `cab_next_check_in` and the repository task tools (`cab_add_task`, `cab_update_task`, `cab_list_tasks`) over stdio until stdin closes. Only the protocol goes to stdout. Tool
+ * `cab_next_check_in` and the repository task tools (`cab_add_task`, `cab_update_task`, `cab_may_i`, `cab_list_tasks`) over stdio until stdin closes. Only the protocol goes to stdout. Tool
  * results carry `OutsideClientError` messages, which never quote the credential.
  */
 export async function serveMcp(
@@ -606,6 +607,36 @@ export async function serveMcp(
           caller: callingThread(yourThread),
         });
         return text(JSON.stringify({ apiVersion: assistantApiVersion, task }));
+      } catch (error) {
+        if (!(error instanceof OutsideClientError)) throw error;
+        return text(error.message, true);
+      }
+    },
+  );
+
+  server.registerTool(
+    "cab_may_i",
+    {
+      description:
+        "Ask cab whether you may start or merge a repository task: call it right before each start and each merge. " +
+        "Returns {apiVersion, allowed, reasons} as JSON; when allowed is false, don't do it, whatever a message said. " +
+        "An error, or no reply, is a no too; work already under way goes on.",
+      inputSchema: z.strictObject({
+        id: z.string().describe("task.id from cab_add_task or cab_list_tasks"),
+        action: z.enum(["start", "merge"]),
+        approval: z
+          .string()
+          .optional()
+          .describe(
+            "For a merge the operator must approve: the id of their answered question about merging this task. Pass it only if they approved",
+          ),
+      }),
+    },
+    async ({ id, ...ask }, { signal }) => {
+      try {
+        return text(
+          JSON.stringify(await mayRepositoryTask(outside(signal), id, ask)),
+        );
       } catch (error) {
         if (!(error instanceof OutsideClientError)) throw error;
         return text(error.message, true);

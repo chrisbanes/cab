@@ -22,6 +22,7 @@ import {
   createFixture,
   fakeRepositoryTools,
   recordingPush,
+  repositoryCab,
   sessionClient,
 } from "./fixtures.js";
 
@@ -30,90 +31,8 @@ const cli = fileURLToPath(new URL("../server/cli.js", import.meta.url));
 const minute = 60_000;
 const lead = "lead-thread";
 
-/** A cab on fake `gh` and `t3` commands and a test clock, with an operator and an agent's credential. */
-async function started(t: TestContext) {
-  let now = Date.now();
-  const tools = await fakeRepositoryTools(t);
-  const f = await createFixture(
-    t,
-    { agent: { runtime: "claude" }, sources: tools.sources },
-    () => now,
-  );
-  const web = await f.startWeb();
-  const operator = await sessionClient(web);
-  const { token } = f.service.credentials.issue({
-    name: "Lead bot",
-    scope: "read-write",
-  });
-  const headers = { authorization: `Bearer ${token}` };
-  const agent = {
-    get: (path: string) => fetch(`${web.origin}${path}`, { headers }),
-    post: (path: string, body: unknown) =>
-      fetch(`${web.origin}${path}`, {
-        method: "POST",
-        headers: { ...headers, "content-type": "application/json" },
-        body: JSON.stringify(body),
-      }),
-  };
-  const s = {
-    f,
-    tools,
-    operator,
-    agent,
-    get now() {
-      return now;
-    },
-    advance: (ms: number) => (now += ms),
-    async repository(name = "octo/alpha", settings: object = {}) {
-      const response = await operator.post(`${api}/repositories`, {
-        name,
-        leadThread: lead,
-        ...settings,
-      });
-      assert.equal(response.status, 200);
-      return assistantRepositoryResponseSchema.parse(await response.json())
-        .repository;
-    },
-    async add(body: object, status = 201) {
-      const response = await agent.post(`${api}/repository-tasks`, {
-        commandId: randomUUID(),
-        repository: "octo/alpha",
-        title: "Fix the sign",
-        ...body,
-      });
-      assert.equal(response.status, status);
-      return assistantRepositoryTaskResponseSchema.parse(await response.json())
-        .task;
-    },
-    async update(id: string, body: object) {
-      const response = await agent.post(
-        `${api}/repository-tasks/${id}/update`,
-        body,
-      );
-      assert.equal(response.status, 200);
-      return assistantRepositoryTaskResponseSchema.parse(await response.json())
-        .task;
-    },
-    /** What an agent reads back, once cab has read GitHub and T3. */
-    async list(name = "octo/alpha") {
-      const response = await agent.get(
-        `${api}/repository-tasks?repository=${encodeURIComponent(name)}`,
-      );
-      assert.equal(response.status, 200);
-      return assistantRepositoryTasksResponseSchema.parse(
-        await response.json(),
-      );
-    },
-    today: async () =>
-      assistantTodayResponseSchema.parse(
-        await (await operator.get(`${api}/today`)).json(),
-      ),
-  };
-  return s;
-}
-
 test("only the operator's browser adds, changes or removes a repository; an agent may read them", async (t) => {
-  const { agent, operator, repository } = await started(t);
+  const { agent, operator, repository } = await repositoryCab(t);
   const settings = { leadThread: "mine", slots: 9, mergeWithoutAsking: true };
   const added = await repository();
   assert.equal(added.slots, 3);
@@ -146,7 +65,7 @@ test("only the operator's browser adds, changes or removes a repository; an agen
 });
 
 test("a repository is added once by name, whatever its case, and only as owner/repo", async (t) => {
-  const { operator, repository } = await started(t);
+  const { operator, repository } = await repositoryCab(t);
   await repository();
   for (const [name, status] of [
     ["OCTO/Alpha", 409],
@@ -162,7 +81,7 @@ test("a repository is added once by name, whatever its case, and only as owner/r
 });
 
 test("the local CLI adds a repository that the running service lists at once", async (t) => {
-  const { f, operator } = await started(t);
+  const { f, operator } = await repositoryCab(t);
   const run = (...args: string[]) =>
     spawnSync(
       process.execPath,
@@ -196,7 +115,7 @@ test("the local CLI adds a repository that the running service lists at once", a
 
 test("removing a repository hides its tasks, and adding it again brings them back", async (t) => {
   const { add, agent, list, operator, repository, today, update } =
-    await started(t);
+    await repositoryCab(t);
   const { id } = await repository();
   const task = await add({});
   for (const [body, status] of [
@@ -235,7 +154,8 @@ test("removing a repository hides its tasks, and adding it again brings them bac
 });
 
 test("a task keeps every change an agent makes, the last one winning, and a repeat records nothing", async (t) => {
-  const { add, advance, list, operator, repository, update } = await started(t);
+  const { add, advance, list, operator, repository, update } =
+    await repositoryCab(t);
   await repository();
   const first = await add({ title: "Before", stage: "working" });
   const commandId = randomUUID();
@@ -311,7 +231,7 @@ test("a task keeps every change an agent makes, the last one winning, and a repe
 });
 
 test("a task refuses a secret, and a wait for itself or for another repository's task", async (t) => {
-  const { add, agent, f, repository } = await started(t);
+  const { add, agent, f, repository } = await repositoryCab(t);
   await repository();
   await repository("octo/beta");
   const task = await add({});
@@ -331,7 +251,7 @@ test("a task refuses a secret, and a wait for itself or for another repository's
 });
 
 test("a thread id or repository name that later becomes a secret is left out of links and questions", async (t) => {
-  const { add, agent, f, list, repository, today } = await started(t);
+  const { add, agent, f, list, repository, today } = await repositoryCab(t);
   await repository("octo/hush-hush-alpha", { leadThread: "hush-hush-lead" });
   const task = await add({
     repository: "octo/hush-hush-alpha",
@@ -356,7 +276,7 @@ test("a thread id or repository name that later becomes a secret is left out of 
 });
 
 test("a lead thread id that becomes a secret is withheld wherever repositories are listed", async (t) => {
-  const { add, f, list, operator, repository, today } = await started(t);
+  const { add, f, list, operator, repository, today } = await repositoryCab(t);
   const { id } = await repository("octo/alpha", {
     leadThread: "hush-hush-lead",
   });
@@ -397,7 +317,7 @@ test("a lead thread id that becomes a secret is withheld wherever repositories a
 });
 
 test("the lead's own updates never make it a task's thread; the agent working the task's do", async (t) => {
-  const { add, repository, update } = await started(t);
+  const { add, repository, update } = await repositoryCab(t);
   await repository();
   const task = await add({ stage: "working", caller: lead });
   assert.equal(task.thread, null);
@@ -409,7 +329,8 @@ test("the lead's own updates never make it a task's thread; the agent working th
 });
 
 test("a question can name its task: an agent reads it and the answer back with the repository's tasks", async (t) => {
-  const { add, agent, list, operator, repository, today } = await started(t);
+  const { add, agent, list, operator, repository, today } =
+    await repositoryCab(t);
   await repository();
   const task = await add({});
   const ask = (body: object) =>
@@ -515,7 +436,8 @@ const factOf = (task: AssistantRepositoryTask | undefined) =>
   task?.prFact?.state;
 
 test("a pull request is merged only when GitHub says so, and cab says when it couldn't check", async (t) => {
-  const { add, advance, list, repository, tools, update } = await started(t);
+  const { add, advance, list, repository, tools, update } =
+    await repositoryCab(t);
   await repository();
   await tools.pullRequest("alpha", 12, "OPEN");
   const task = await add({ stage: "merging", pr: 12 });
@@ -534,7 +456,7 @@ test("a pull request is merged only when GitHub says so, and cab says when it co
 });
 
 test("a lead reads quiet once it and its tasks' threads have been still for an hour, and never while cab can't tell", async (t) => {
-  const s = await started(t);
+  const s = await repositoryCab(t);
   const { add, advance, list, repository, tools, update } = s;
   await repository();
   const status = async () => (await list()).repository.lead.status;
@@ -565,7 +487,7 @@ test("a lead reads quiet once it and its tasks' threads have been still for an h
 });
 
 test("Today lists every repository's tasks, finished ones for a week", async (t) => {
-  const { add, advance, repository, today, update } = await started(t);
+  const { add, advance, repository, today, update } = await repositoryCab(t);
   await repository("octo/beta");
   await repository();
   const done = await add({});
@@ -674,7 +596,7 @@ test("upgrading a database from before T3 project folders keeps each repository,
 });
 
 test("a repository takes a display name the operator can change and clear, shown safely, and refuses one too long, on two lines or holding a secret", async (t) => {
-  const { f, list, operator, repository, today } = await started(t);
+  const { f, list, operator, repository, today } = await repositoryCab(t);
   const added = await repository("octo/alpha", {
     displayName: " Garden app ",
   });
@@ -753,7 +675,7 @@ test("upgrading a database from before display names keeps each repository, with
 });
 
 test("a repository keeps the T3 project folder the operator gave, shown safely, and refuses one that isn't a path or holds a secret", async (t) => {
-  const { f, list, operator, repository, today } = await started(t);
+  const { f, list, operator, repository, today } = await repositoryCab(t);
   const added = await repository("octo/alpha", {
     t3Project: "/work/garden",
   });
@@ -808,7 +730,7 @@ test("a repository keeps the T3 project folder the operator gave, shown safely, 
 });
 
 test("the operator's browser lists the open threads of a folder's T3 project safely; an agent may not, and T3 says why when it can't", async (t) => {
-  const { advance, agent, f, operator, tools } = await started(t);
+  const { advance, agent, f, operator, tools } = await repositoryCab(t);
   const folder = "/work/garden";
   const at = (minutes: number) =>
     new Date(Date.UTC(2026, 11, 1, 10, minutes)).toISOString();
@@ -923,7 +845,7 @@ test("the operator's browser lists the open threads of a folder's T3 project saf
 });
 
 test("a lead thread's title is redacted before it is cleaned, so a secret holding spaces, a line break or a bidi character never shows", async (t) => {
-  const { f, operator, tools } = await started(t);
+  const { f, operator, tools } = await repositoryCab(t);
   const thread = (threadId: string, title: string, minutes: number) => ({
     threadId,
     title,

@@ -9,6 +9,9 @@ import {
   type AssistantOutsideDecisionUpdate,
   type AssistantRepositoryTask,
   type AssistantRepositoryTaskCreate,
+  type AssistantRepositoryTaskMay,
+  type AssistantRepositoryTaskMayResponse,
+  assistantRepositoryTaskMayResponseSchema,
   type AssistantRepositoryTasksResponse,
   type AssistantRepositoryTaskUpdate,
   apiErrorSchema,
@@ -313,6 +316,22 @@ export async function updateRepositoryTask(
       undefined,
       "a task",
     ),
+  );
+}
+
+/** "May I?" start or merge a task now. */
+export async function mayRepositoryTask(
+  connection: OutsideConnection,
+  id: string,
+  ask: AssistantRepositoryTaskMay,
+): Promise<AssistantRepositoryTaskMayResponse> {
+  return request(
+    connection,
+    `/repository-tasks/${encodeURIComponent(id)}/may`,
+    assistantRepositoryTaskMayResponseSchema,
+    ask,
+    undefined,
+    "a yes or no",
   );
 }
 

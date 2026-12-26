@@ -120,12 +120,21 @@ One piece of work agents do in a **Repository**, outside cab. cab holds its reco
 and update: stage, note, issue, pull request, what it waits for, files, T3 thread and history. It is
 not a **Task**: it belongs to no **Thread**, has no **Agent run**, and stays when cab's own execution
 is removed. An **Outside decision** may name the one it is about. Shown to the operator as "task".
+The operator's **Stop** or **Hold** on it is lifted only by their Resume or Release.
 _Avoid_: Coding task, ticket
 
 **Lead**:
 The T3 thread the operator named to run a **Repository**'s tasks. It is quiet when tasks are under
 way and neither it nor their threads has been active for 60 minutes.
 _Avoid_: Agent, coordinator
+
+**May I?**:
+What an agent asks cab before it starts or merges a **Repository task**. cab answers yes, or no with
+the reason; no reply is a no.
+
+**Wake**:
+A short message cab sends a **Lead**'s or a task's T3 thread after the operator presses a button or a
+task becomes free. It carries no authority: the agent reads cab.
 
 **Action**:
 An operation that carries out a choice, such as saving a draft or sending a reply.

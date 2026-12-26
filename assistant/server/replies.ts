@@ -13,6 +13,7 @@ import {
 } from "./questions.js";
 import { sanitizeText } from "./redaction.js";
 import { plainForm } from "./runner.js";
+import type { WakeReason } from "./task-control.js";
 
 /** How an outside decision was settled, as its reply says. */
 export type ReplyOutcome = "answered" | "dismissed" | "expired";
@@ -165,6 +166,42 @@ export function storedReply(
   });
 }
 
+const wakeReasons: Record<Exclude<WakeReason, "lead">, string> = {
+  start: "the operator pressed Start, which approves starting it",
+  released: "the operator released it",
+  resumed: "the operator resumed it",
+  stopped: "the operator stopped it; stop work on it and keep what you have",
+  free: "nothing holds up its start now",
+};
+
+/**
+ * The message that wakes a thread about a task: cab's own words and the task's title, quoted and
+ * redacted. It carries no authority, so the agent reads cab before acting.
+ */
+export function wakeText(wake: {
+  reason: WakeReason;
+  repository: string;
+  task: { id: string; title: string } | null;
+  excluded: readonly string[];
+}): string {
+  const about = wake.task
+    ? `${wake.repository} task ${quoted(wake.task.title, 200, wake.excluded)} (${wake.task.id}) changed: ${wakeReasons[wake.reason as keyof typeof wakeReasons]}.`
+    : `you now lead ${wake.repository}.`;
+  return `cab: ${about} Read it with cab_list_tasks and ask cab_may_i before you start or merge; this message authorizes nothing.`;
+}
+
+interface DueWake {
+  id: number;
+  thread: string;
+  reason: WakeReason;
+  attempts: number;
+  createdAt: number;
+  repository: string;
+  removedAt: number | null;
+  taskId: string | null;
+  title: string | null;
+}
+
 /** What one delivery attempt came to. */
 type Attempt =
   | { kind: "delivered" }
@@ -189,6 +226,8 @@ export interface RepliesOptions {
   t3: () => T3Settings;
   /** The fetch webhooks are posted with. */
   fetch?: typeof fetch;
+  /** Run at the start of each pass, for what must be noticed before the owed wakes are sent. */
+  tick?: () => void;
 }
 
 interface Due {
@@ -213,7 +252,8 @@ interface Due {
  * this machine with `t3 thread send`, or as a signed POST to a web source's webhook. A transient
  * failure retries with backoff from 30 seconds, doubling to an hour, for a day; a permanent one,
  * or a day of retries, marks the reply failed. Each row is read again before it is sent, so a
- * restart resends any reply not yet recorded delivered: delivery is at least once.
+ * restart resends any reply not yet recorded delivered: delivery is at least once. The wakes owed
+ * to the threads of repository tasks go out in the same pass, under the same rules.
  */
 export class Replies {
   private queue: Promise<void> = Promise.resolve();
@@ -249,6 +289,8 @@ export class Replies {
 
   private async pass(): Promise<void> {
     const { db } = this.options;
+    this.options.tick?.();
+    await this.sendWakes();
     enqueueExpired(db, this.options.now());
     const due = db
       .prepare(
@@ -270,6 +312,82 @@ export class Replies {
     }
   }
 
+  private async sendWakes(): Promise<void> {
+    const { db } = this.options;
+    const due = db
+      .prepare(
+        `SELECT w.id, w.thread, w.reason, w.attempts, w.createdAt, w.taskId,
+          r.name AS repository, r.removedAt, t.title
+          FROM task_wakes w JOIN repositories r ON r.id = w.repositoryId
+          LEFT JOIN repository_tasks t ON t.id = w.taskId
+          WHERE w.status = 'pending' AND w.nextAttemptAt <= ? ORDER BY w.nextAttemptAt, w.id`,
+      )
+      .all(this.options.now()) as unknown as DueWake[];
+    for (const wake of due) {
+      if (this.stopping.signal.aborted) return;
+      const attempt = await this.attemptWake(wake);
+      const now = this.options.now();
+      const update = (set: string, ...values: (string | number)[]) =>
+        db
+          .prepare(
+            `UPDATE task_wakes SET attempts = attempts + 1, ${set} WHERE id = ? AND status = 'pending'`,
+          )
+          .run(...values, wake.id);
+      if (attempt.kind === "delivered")
+        update("status = 'delivered', deliveredAt = ?", now);
+      else if (
+        attempt.kind === "failed" ||
+        now - wake.createdAt >= replyWindowMs
+      )
+        update("status = 'failed', failure = ?", attempt.reason);
+      else
+        update(
+          "nextAttemptAt = ?",
+          nextAttemptAt(now, wake.attempts, wake.createdAt),
+        );
+    }
+  }
+
+  private async attemptWake(wake: DueWake): Promise<Attempt> {
+    if (wake.removedAt !== null) return failed("repository removed");
+    if (this.options.now() - wake.createdAt >= replyWindowMs)
+      return failed("not delivered within a day");
+    const excluded = this.excluded();
+    if (!excluded) return retry("secrets unreadable");
+    let message: string;
+    try {
+      message = wakeText({
+        reason: wake.reason,
+        repository: wake.repository,
+        task:
+          wake.taskId === null
+            ? null
+            : { id: wake.taskId, title: wake.title ?? "" },
+        excluded,
+      });
+    } catch {
+      return failed("message could not be redacted");
+    }
+    const settings = this.options.t3();
+    const environmentId = await t3EnvironmentId(settings);
+    if (environmentId === undefined)
+      return retry("T3's environment id unreadable");
+    return sendT3(
+      { app: "t3", environmentId, threadId: wake.thread },
+      message,
+      settings,
+      this.stopping.signal,
+    );
+  }
+
+  private excluded(): readonly string[] | undefined {
+    try {
+      return this.options.exclusions();
+    } catch {
+      return undefined;
+    }
+  }
+
   private async attempt(row: Due): Promise<Attempt> {
     if (row.revokedAt !== null) return failed("credential revoked");
     // An expired credential can no longer read the answer, so it is not sent one either.
@@ -278,12 +396,7 @@ export class Replies {
     // Past its day, as after a long outage, a reply fails rather than arriving late.
     if (this.options.now() - row.createdAt >= replyWindowMs)
       return failed("not delivered within a day");
-    let excluded: readonly string[] | undefined;
-    try {
-      excluded = this.options.exclusions();
-    } catch {
-      excluded = undefined;
-    }
+    const excluded = this.excluded();
     if (!excluded) return retry("secrets unreadable");
     let source: OutsideSource, reply: string, apps: unknown;
     try {
@@ -345,13 +458,17 @@ export class Replies {
     else
       update(
         "nextAttemptAt = ?",
-        // The last attempt falls due at the end of the day, which fails it on time.
-        Math.min(
-          now + Math.min(firstRetryMs * 2 ** row.attempts, maxRetryMs),
-          row.createdAt + replyWindowMs,
-        ),
+        nextAttemptAt(now, row.attempts, row.createdAt),
       );
   }
+}
+
+/** When to try again: the last attempt falls due at the end of the day, which fails it on time. */
+function nextAttemptAt(now: number, attempts: number, createdAt: number) {
+  return Math.min(
+    now + Math.min(firstRetryMs * 2 ** attempts, maxRetryMs),
+    createdAt + replyWindowMs,
+  );
 }
 
 /** The id of this machine's T3 environment, or undefined when it cannot be read. */

@@ -11,19 +11,28 @@ import {
   type AssistantDecision,
   type AssistantRepository,
   type AssistantRepositoryTask,
+  type AssistantRepositoryTaskActionResponse,
+  type AssistantRepositoryTaskMayResponse,
   type AssistantRepositoryTasks,
   type AssistantRepositoryTasksResponse,
   assistantApiVersion,
   assistantRepositoryCreateSchema,
   assistantRepositoryListResponseSchema,
   assistantRepositoryResponseSchema,
+  assistantRepositoryTaskActionResponseSchema,
   assistantRepositoryTaskCreateSchema,
+  assistantRepositoryTaskMayResponseSchema,
+  assistantRepositoryTaskMaySchema,
+  assistantRepositoryTaskNewSchema,
+  assistantRepositoryTaskStartSchema,
   assistantRepositoryTaskResponseSchema,
   assistantRepositoryTasksResponseSchema,
   assistantRepositoryTaskUpdateSchema,
   assistantRepositoryUpdateSchema,
   assistantT3ThreadListResponseSchema,
+  type MayReason,
   type RepositoryTaskStage,
+  type TaskWake,
   t3IdSchema,
   repositoryTaskChangesSchema,
   repositoryTaskFilesSchema,
@@ -35,9 +44,19 @@ import { type Database, transaction } from "./db.js";
 import { shownSource } from "./outside.js";
 import { intact, sanitizeText } from "./redaction.js";
 import type { RepositoryFacts } from "./repository-facts.js";
+import {
+  type ControlTask,
+  enqueueWake,
+  mayI,
+  type Reason,
+  standing,
+  type WakeReason,
+} from "./task-control.js";
 
 /** How long a lead and its tasks' threads may be still before the lead reads quiet. */
 export const quietAfterMs = 60 * 60_000;
+/** How long a delivered wake may go unanswered before a task says so. */
+const silentAfterMs = 10 * 60_000;
 /** How long a finished task is still listed. */
 const finishedListedMs = 7 * 24 * 60 * 60_000;
 /** How long an agent's list waits for GitHub and T3; it reads once, where Today polls. */
@@ -71,6 +90,12 @@ interface TaskRow {
   waitsFor: string;
   files: string;
   thread: string | null;
+  control: "stopped" | "held" | null;
+  resumeStage: RepositoryTaskStage | null;
+  stoppingSince: number | null;
+  startApprovedAt: number | null;
+  slotsOverride: 0 | 1;
+  mergeRefusal: string | null;
   createdAt: number;
   updatedAt: number;
   finishedAt: number | null;
@@ -105,6 +130,8 @@ export interface RepositoriesOptions {
     repositoryId: string,
     access: AssistantAccess,
   ) => Promise<AssistantDecision[]>;
+  /** A wake was recorded, to be delivered now rather than at the next tick. */
+  woke?: () => void;
 }
 
 function named(db: Database, name: string): RepositoryRow | undefined {
@@ -181,8 +208,11 @@ export class Repositories {
     const request = assistantRepositoryUpdateSchema.parse(input);
     this.checkSettings(request);
     const { db, now } = this.options;
-    transaction(db, () => {
+    this.changing(id, () => {
       authorized();
+      const prior = db
+        .prepare("SELECT leadThread FROM repositories WHERE id = ?")
+        .get(id) as Pick<RepositoryRow, "leadThread"> | undefined;
       const { changes } = db
         .prepare(
           "UPDATE repositories SET leadThread = ?, slots = ?, mergeWithoutAsking = ?, t3Project = ?, displayName = ?, updatedAt = ? WHERE id = ? AND removedAt IS NULL",
@@ -197,6 +227,17 @@ export class Repositories {
           id,
         );
       if (!changes) throw new ApiError(404, "not-found");
+      if (prior?.leadThread !== request.leadThread)
+        enqueueWake(
+          db,
+          {
+            repositoryId: id,
+            taskId: null,
+            thread: request.leadThread,
+            reason: "lead",
+          },
+          now(),
+        );
     });
     return this.response(id);
   }
@@ -302,7 +343,7 @@ export class Repositories {
       assistantRepositoryTaskUpdateSchema.parse(input);
     const excluded = await access.exclusions(taskId);
     const { db, now } = this.options;
-    transaction(db, () => {
+    this.changing(this.task(taskId).repositoryId, () => {
       authorized();
       const row = this.task(taskId);
       const before = stored(row);
@@ -323,11 +364,19 @@ export class Repositories {
           .map((field) => [field, after[field]]),
       ) as Changes;
       if (!Object.keys(changes).length) return;
+      if (row.control !== null && changes.stage !== undefined)
+        throw new ApiError(
+          409,
+          "conflict",
+          row.control === "stopped"
+            ? "The operator stopped this task in cab. Its stage can't change until they resume it."
+            : "The operator held this task in cab. Its stage can't change until they release it.",
+        );
       this.check(taskId, row.repositoryId, changes, caller, excluded);
       const at = now();
       db.prepare(
         `UPDATE repository_tasks SET title = ?, stage = ?, note = ?, issue = ?, pr = ?, waitsFor = ?, files = ?,
-          thread = ?, updatedAt = ?, finishedAt = ? WHERE id = ?`,
+          thread = ?, updatedAt = ?, finishedAt = ?, mergeRefusal = iif(?, NULL, mergeRefusal) WHERE id = ?`,
       ).run(
         after.title,
         after.stage,
@@ -339,11 +388,232 @@ export class Repositories {
         after.thread,
         at,
         finished(after.stage) ? (row.finishedAt ?? at) : null,
+        changes.stage === undefined ? 0 : 1,
         taskId,
       );
       this.record(taskId, credentialId, caller, changes, at);
     });
     return this.taskResponse(taskId, access);
+  }
+
+  /** Whether an agent may start or merge a task now. A no is an answer, not an error. */
+  may(
+    taskId: string,
+    input: unknown,
+    authorized: () => void,
+  ): AssistantRepositoryTaskMayResponse {
+    const request = assistantRepositoryTaskMaySchema.parse(input);
+    authorized();
+    const row = this.task(taskId);
+    const approved =
+      request.approval !== undefined &&
+      !!this.options.db
+        .prepare(
+          `SELECT 1 FROM questions q JOIN outside_tasks o ON o.taskId = q.taskId
+            WHERE q.id = ? AND o.repositoryTaskId = ? AND o.notice = 0 AND q.status = 'answered'`,
+        )
+        .get(request.approval, taskId);
+    const tasks = this.all(row.repositoryId);
+    const reasons = mayI(
+      controlled(row),
+      settings(this.repository(row)),
+      tasks.map(controlled),
+      request.action,
+      approved,
+    );
+    if (request.action === "merge")
+      this.options.db
+        .prepare("UPDATE repository_tasks SET mergeRefusal = ? WHERE id = ?")
+        .run(
+          reasons.length
+            ? JSON.stringify({ at: this.options.now(), reasons })
+            : null,
+          taskId,
+        );
+    const excluded = this.options.exclusions();
+    return validated(assistantRepositoryTaskMayResponseSchema, {
+      apiVersion: assistantApiVersion,
+      allowed: !reasons.length,
+      reasons: reasons.map((reason) => shownReason(reason, tasks, excluded)),
+    });
+  }
+
+  /** The operator's Start, which approves it and wakes the lead; refused with reasons. */
+  start(
+    taskId: string,
+    input: unknown,
+    access: AssistantAccess,
+    authorized: () => void,
+  ) {
+    const { anyway } = assistantRepositoryTaskStartSchema.parse(input);
+    return this.act(taskId, access, authorized, (row) => {
+      if (row.stage !== "queued" || row.control !== null) return moved;
+      const reasons = standing(
+        mayI(
+          controlled(row),
+          settings(this.repository(row)),
+          this.all(row.repositoryId).map(controlled),
+          "start",
+        ),
+      );
+      const full = reasons.length === 1 && reasons[0]?.code === "slots-full";
+      if (reasons.length && !(anyway && full)) return reasons;
+      const at = this.options.now();
+      this.options.db
+        .prepare(
+          "UPDATE repository_tasks SET startApprovedAt = ?, slotsOverride = MAX(slotsOverride, ?), updatedAt = ? WHERE id = ?",
+        )
+        .run(at, anyway && full ? 1 : 0, at, taskId);
+      this.record(
+        taskId,
+        null,
+        undefined,
+        { approval: anyway && full ? "start-anyway" : "start" },
+        at,
+      );
+      this.wake(row, "start");
+      return [];
+    });
+  }
+
+  /** The operator's "Start a task": a queued task already approved, and the lead woken. */
+  async startNew(
+    input: unknown,
+    access: AssistantAccess,
+    authorized: () => void,
+  ): Promise<AssistantRepositoryTaskActionResponse> {
+    const request = assistantRepositoryTaskNewSchema.parse(input);
+    const excluded = await access.exclusions("");
+    const { db, now } = this.options;
+    const id = randomUUID();
+    transaction(db, () => {
+      authorized();
+      const repository = this.named(request.repository);
+      if (!repository || repository.removedAt !== null)
+        throw new ApiError(404, "not-found");
+      const title = request.title ?? `Issue #${request.issue}`;
+      if (
+        request.issue !== undefined &&
+        db
+          .prepare(
+            "SELECT 1 FROM repository_tasks WHERE repositoryId = ? AND issue = ? AND finishedAt IS NULL",
+          )
+          .get(repository.id, request.issue)
+      )
+        throw new ApiError(
+          409,
+          "conflict",
+          `cab already has a task for issue #${request.issue}.`,
+        );
+      this.check(id, repository.id, { title }, undefined, excluded);
+      const at = now();
+      db.prepare(
+        `INSERT INTO repository_tasks (id, repositoryId, title, stage, issue, waitsFor, files, startApprovedAt, createdAt, updatedAt)
+          VALUES (?, ?, ?, 'queued', ?, '[]', '[]', ?, ?, ?)`,
+      ).run(id, repository.id, title, request.issue ?? null, at, at, at);
+      this.record(
+        id,
+        null,
+        undefined,
+        {
+          title,
+          stage: "queued",
+          ...(request.issue === undefined ? {} : { issue: request.issue }),
+          approval: "start",
+        },
+        at,
+      );
+      this.wake(this.task(id), "start");
+    });
+    this.options.woke?.();
+    return this.actionResponse(id, [], access);
+  }
+
+  /** Holds a queued task until it is released. */
+  hold(
+    taskId: string,
+    input: unknown,
+    access: AssistantAccess,
+    authorized: () => void,
+  ) {
+    z.object({}).strict().parse(input);
+    return this.act(taskId, access, authorized, (row) => {
+      if (row.stage !== "queued") return moved;
+      this.move(row, "held", { control: "held" });
+      return [];
+    });
+  }
+
+  release(
+    taskId: string,
+    input: unknown,
+    access: AssistantAccess,
+    authorized: () => void,
+  ) {
+    z.object({}).strict().parse(input);
+    return this.act(taskId, access, authorized, (row) => {
+      if (row.stage !== "held") return moved;
+      this.move(row, "queued", { control: null });
+      this.wake(row, "released");
+      return [];
+    });
+  }
+
+  /** Stops a task under way: "may I?" is no from here on, and its agent is told. */
+  stop(
+    taskId: string,
+    input: unknown,
+    access: AssistantAccess,
+    authorized: () => void,
+  ) {
+    z.object({}).strict().parse(input);
+    return this.act(taskId, access, authorized, (row) => {
+      if (!underWayStages.has(row.stage)) return moved;
+      this.move(row, "stopped", {
+        control: "stopped",
+        resumeStage: row.stage,
+        // Without a thread there is no agent to wait for.
+        stoppingSince: row.thread === null ? null : this.options.now(),
+      });
+      this.wake(row, "stopped", row.thread);
+      return [];
+    });
+  }
+
+  resume(
+    taskId: string,
+    input: unknown,
+    access: AssistantAccess,
+    authorized: () => void,
+  ) {
+    z.object({}).strict().parse(input);
+    return this.act(taskId, access, authorized, (row) => {
+      if (row.control !== "stopped") return moved;
+      this.move(row, row.resumeStage ?? "queued", { control: null });
+      this.wake(row, "resumed");
+      return [];
+    });
+  }
+
+  /**
+   * Ends "Stopping…" for each task whose thread T3 has read idle since the Stop. Run before each
+   * delivery pass; a slot or files it frees wake the lead as any other change does.
+   */
+  tick(): void {
+    const { db, facts } = this.options;
+    const stopping = db
+      .prepare("SELECT * FROM repository_tasks WHERE stoppingSince IS NOT NULL")
+      .all() as unknown as TaskRow[];
+    for (const row of stopping)
+      if (
+        row.thread === null ||
+        facts.thread(row.thread, row.stoppingSince!).state === "idle"
+      )
+        this.changing(row.repositoryId, () => {
+          db.prepare(
+            "UPDATE repository_tasks SET stoppingSince = NULL WHERE id = ? AND stoppingSince = ?",
+          ).run(row.id, row.stoppingSince);
+        });
   }
 
   /** Every repository in cab with its tasks, for Today: what GitHub and T3 said last, at once. */
@@ -457,6 +727,143 @@ export class Repositories {
         );
   }
 
+  /**
+   * One button: `apply` changes the record, or gives the reasons it was refused. `moved` says the
+   * task is no longer where the button applies.
+   */
+  private async act(
+    taskId: string,
+    access: AssistantAccess,
+    authorized: () => void,
+    apply: (row: TaskRow) => Reason[],
+  ): Promise<AssistantRepositoryTaskActionResponse> {
+    const { repositoryId } = this.task(taskId);
+    const refusal = this.changing(repositoryId, () => {
+      authorized();
+      const reasons = apply(this.task(taskId));
+      if (reasons === moved)
+        throw new ApiError(
+          409,
+          "conflict",
+          "The task has changed since it was shown.",
+        );
+      return reasons;
+    });
+    this.options.woke?.();
+    return this.actionResponse(taskId, refusal, access);
+  }
+
+  /**
+   * Runs `change` in a transaction, then wakes the lead for each queued task it freed: one that
+   * waited, clashed or found no slot, and no longer does.
+   */
+  private changing<T>(repositoryId: string, change: () => T): T {
+    const { db } = this.options;
+    let woke = false;
+    const result = transaction(db, () => {
+      const before = this.blocked(repositoryId);
+      const result = change();
+      const after = this.blocked(repositoryId);
+      for (const row of this.all(repositoryId))
+        if (
+          before.has(row.id) &&
+          !after.has(row.id) &&
+          row.stage === "queued"
+        ) {
+          this.wake(row, "free");
+          woke = true;
+        }
+      return result;
+    });
+    if (woke) this.options.woke?.();
+    return result;
+  }
+
+  /** The queued tasks something other than a missing file list keeps from starting. */
+  private blocked(repositoryId: string): Set<string> {
+    const repository = this.options.db
+      .prepare("SELECT * FROM repositories WHERE id = ? AND removedAt IS NULL")
+      .get(repositoryId) as RepositoryRow | undefined;
+    if (!repository) return new Set();
+    const tasks = this.all(repositoryId).map(controlled);
+    return new Set(
+      tasks
+        .filter(
+          (task) =>
+            task.stage === "queued" &&
+            standing(mayI(task, settings(repository), tasks, "start")).length,
+        )
+        .map(({ id }) => id),
+    );
+  }
+
+  /** Records a wake for `thread`, the task's own, or else its repository's lead. */
+  private wake(
+    row: TaskRow,
+    reason: WakeReason,
+    thread: string | null = null,
+  ): void {
+    enqueueWake(
+      this.options.db,
+      {
+        repositoryId: row.repositoryId,
+        taskId: row.id,
+        thread: thread ?? this.repository(row).leadThread,
+        reason,
+      },
+      this.options.now(),
+    );
+  }
+
+  /** The operator moves a task, and the history says so. */
+  private move(
+    row: TaskRow,
+    stage: RepositoryTaskStage,
+    set: {
+      control: TaskRow["control"];
+      resumeStage?: RepositoryTaskStage;
+      stoppingSince?: number | null;
+    },
+  ): void {
+    const at = this.options.now();
+    this.options.db
+      .prepare(
+        "UPDATE repository_tasks SET stage = ?, control = ?, resumeStage = ?, stoppingSince = ?, mergeRefusal = NULL, updatedAt = ? WHERE id = ?",
+      )
+      .run(
+        stage,
+        set.control,
+        set.resumeStage ?? null,
+        set.stoppingSince ?? null,
+        at,
+        row.id,
+      );
+    this.record(row.id, null, undefined, { stage }, at);
+  }
+
+  private all(repositoryId: string): TaskRow[] {
+    return this.options.db
+      .prepare(
+        "SELECT * FROM repository_tasks WHERE repositoryId = ? ORDER BY createdAt, rowid",
+      )
+      .all(repositoryId) as unknown as TaskRow[];
+  }
+
+  private async actionResponse(
+    id: string,
+    refusal: readonly Reason[],
+    access: AssistantAccess,
+  ): Promise<AssistantRepositoryTaskActionResponse> {
+    const { task } = await this.taskResponse(id, access);
+    const tasks = this.all(this.task(id).repositoryId);
+    const excluded = await access.exclusions(id);
+    return validated(assistantRepositoryTaskActionResponseSchema, {
+      apiVersion: assistantApiVersion,
+      task,
+      refusal: refusal.map((reason) => shownReason(reason, tasks, excluded)),
+    });
+  }
+
   private environmentId() {
     return this.options.facts.environmentId();
   }
@@ -516,7 +923,8 @@ export class Repositories {
       apiVersion: assistantApiVersion,
       task: this.shownTask(
         row,
-        this.repository(row).name,
+        this.repository(row),
+        this.all(row.repositoryId),
         excluded,
         environmentId,
         this.options.t3WebUrl(),
@@ -564,7 +972,7 @@ export class Repositories {
 
   private record(
     taskId: string,
-    credentialId: string,
+    credentialId: string | null,
     caller: string | undefined,
     changes: Changes,
     at: number,
@@ -589,6 +997,7 @@ export class Repositories {
       )
       .all(row.id, now() - finishedListedMs) as unknown as TaskRow[];
     const underWay = tasks.filter((task) => underWayStages.has(task.stage));
+    const all = this.all(row.id);
     // An idle lead is normal, so nothing is asked about it.
     const lead = underWay.length ? facts.thread(row.leadThread) : null;
     return {
@@ -610,14 +1019,15 @@ export class Repositories {
         links: this.links(row.leadThread, excluded, environmentId, webUrl),
       },
       tasks: tasks.map((task) =>
-        this.shownTask(task, row.name, excluded, environmentId, webUrl),
+        this.shownTask(task, row, all, excluded, environmentId, webUrl),
       ),
     };
   }
 
   private shownTask(
     row: TaskRow,
-    repository: string,
+    repository: RepositoryRow,
+    all: readonly TaskRow[],
     excluded: readonly string[] | undefined,
     environmentId: string | undefined,
     webUrl: string | undefined,
@@ -629,13 +1039,13 @@ export class Repositories {
     const events = db
       .prepare(
         `SELECT e.createdAt, e.thread, e.changes, c.name FROM repository_task_events e
-          JOIN credentials c ON c.id = e.credentialId WHERE e.taskId = ? ORDER BY e.id`,
+          LEFT JOIN credentials c ON c.id = e.credentialId WHERE e.taskId = ? ORDER BY e.id`,
       )
       .all(row.id) as {
       createdAt: number;
       thread: string | null;
       changes: string;
-      name: string;
+      name: string | null;
     }[];
     return {
       id: row.id,
@@ -644,7 +1054,8 @@ export class Repositories {
       note: maybe(task.note),
       issue: task.issue,
       pr: task.pr,
-      prFact: task.pr === null ? null : facts.pullRequest(repository, task.pr),
+      prFact:
+        task.pr === null ? null : facts.pullRequest(repository.name, task.pr),
       waitsFor: task.waitsFor.map((id) => {
         const { title, stage } = db
           .prepare("SELECT title, stage FROM repository_tasks WHERE id = ?")
@@ -661,6 +1072,20 @@ export class Repositories {
         task.thread === null || finished(task.stage)
           ? null
           : facts.thread(task.thread),
+      control: row.control,
+      stoppingSince: row.stoppingSince,
+      startApprovedAt: row.startApprovedAt,
+      blockers:
+        task.stage === "queued"
+          ? mayI(
+              controlled(row),
+              settings(repository),
+              all.map(controlled),
+              "start",
+            ).map((reason) => shownReason(reason, all, excluded))
+          : [],
+      mergeRefused: shownRefusal(row, all, excluded),
+      wake: this.shownWake(row, excluded, environmentId, webUrl),
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
       finishedAt: row.finishedAt,
@@ -671,7 +1096,7 @@ export class Repositories {
         );
         return {
           at: event.createdAt,
-          by: event.name,
+          by: event.name ?? "You",
           thread: maybe(event.thread),
           changes: {
             ...changes,
@@ -690,6 +1115,54 @@ export class Repositories {
           },
         };
       }),
+    };
+  }
+
+  /** The latest wake about an unfinished task. */
+  private shownWake(
+    row: TaskRow,
+    excluded: readonly string[] | undefined,
+    environmentId: string | undefined,
+    webUrl: string | undefined,
+  ): TaskWake | null {
+    if (finished(row.stage)) return null;
+    const { db, now, facts } = this.options;
+    const wake = db
+      .prepare(
+        "SELECT thread, reason, status, createdAt, deliveredAt FROM task_wakes WHERE taskId = ? ORDER BY id DESC LIMIT 1",
+      )
+      .get(row.id) as
+      | (Pick<TaskWake, "reason" | "status" | "deliveredAt"> & {
+          thread: string;
+          createdAt: number;
+        })
+      | undefined;
+    if (!wake) return null;
+    const { deliveredAt } = wake;
+    let silent = false;
+    if (
+      deliveredAt !== null &&
+      now() - deliveredAt > silentAfterMs &&
+      // A change an agent recorded since is a reaction too.
+      !db
+        .prepare(
+          "SELECT 1 FROM repository_task_events WHERE taskId = ? AND credentialId IS NOT NULL AND createdAt > ?",
+        )
+        .get(row.id, deliveredAt)
+    ) {
+      const fact = facts.thread(wake.thread);
+      silent =
+        fact.state === "idle" &&
+        fact.lastActiveAt !== null &&
+        fact.lastActiveAt <= deliveredAt;
+    }
+    return {
+      reason: wake.reason,
+      at: wake.createdAt,
+      status: wake.status,
+      deliveredAt,
+      silent,
+      links: this.links(wake.thread, excluded, environmentId, webUrl),
     };
   }
 
@@ -715,6 +1188,59 @@ export class Repositories {
       ? links
       : null;
   }
+}
+
+/** The answer of a button pressed on a task that has since moved. */
+const moved: Reason[] = [];
+
+function controlled(row: TaskRow): ControlTask {
+  const { id, stage, control, stoppingSince } = row;
+  const { waitsFor, files } = stored(row);
+  return {
+    id,
+    stage,
+    control,
+    stoppingSince,
+    slotsOverride: row.slotsOverride === 1,
+    waitsFor,
+    files,
+  };
+}
+
+const settings = (row: RepositoryRow) => ({
+  slots: row.slots,
+  mergeWithoutAsking: row.mergeWithoutAsking === 1,
+});
+
+/** A reason as reads show it, the tasks it names by their redacted titles. */
+function shownReason(
+  reason: Reason,
+  tasks: readonly TaskRow[],
+  excluded: readonly string[] | undefined,
+): MayReason {
+  return {
+    code: reason.code,
+    tasks: reason.tasks.map((id) => ({
+      id,
+      title: safe(tasks.find((t) => t.id === id)!.title, excluded),
+    })),
+  };
+}
+
+function shownRefusal(
+  row: TaskRow,
+  tasks: readonly TaskRow[],
+  excluded: readonly string[] | undefined,
+) {
+  if (row.mergeRefusal === null) return null;
+  const { at, reasons } = JSON.parse(row.mergeRefusal) as {
+    at: number;
+    reasons: Reason[];
+  };
+  return {
+    at,
+    reasons: reasons.map((reason) => shownReason(reason, tasks, excluded)),
+  };
 }
 
 /** Stored text as it may be shown, against the exclusions; none read means none of it may. */

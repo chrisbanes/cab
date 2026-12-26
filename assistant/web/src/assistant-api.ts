@@ -36,6 +36,8 @@ import {
   type AssistantPushSubscribe,
   type AssistantDecisionSnooze,
   type AssistantRepositoryCreate,
+  type AssistantRepositoryTaskNew,
+  assistantRepositoryTaskActionResponseSchema,
   type AssistantRepositoryUpdate,
   type AssistantSnooze,
   type AssistantStandingInstructionWithdraw,
@@ -573,6 +575,29 @@ export class AssistantClient {
       assistantRepositoryListResponseSchema,
       `${assistantApiPrefix}/repositories`,
       signal ? { signal } : {},
+    );
+  }
+
+  /** "Start a task": adds a queued one, approved, and wakes the lead. */
+  startNewTask(input: AssistantRepositoryTaskNew, csrfToken: string) {
+    return this.request(
+      assistantRepositoryTaskActionResponseSchema,
+      `${assistantApiPrefix}/repository-tasks/start`,
+      post(input, csrfToken),
+    );
+  }
+
+  /** A task's button; `refusal` in the answer says why a Start changed nothing. */
+  pressTask(
+    id: string,
+    action: "start" | "hold" | "release" | "stop" | "resume",
+    input: { anyway?: true },
+    csrfToken: string,
+  ) {
+    return this.request(
+      assistantRepositoryTaskActionResponseSchema,
+      `${assistantApiPrefix}/repository-tasks/${encodeURIComponent(id)}/${action}`,
+      post(input, csrfToken),
     );
   }
 

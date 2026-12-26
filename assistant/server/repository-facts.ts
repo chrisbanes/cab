@@ -61,6 +61,8 @@ interface Entry<T> {
   fact: T;
   /** When it was read; null before the first read ends. */
   readAt: number | null;
+  /** When the read that gave the fact began. */
+  begunAt?: number;
   reading: boolean;
 }
 
@@ -125,7 +127,8 @@ export class RepositoryFacts {
     );
   }
 
-  thread(id: string): ThreadFact {
+  /** `since`: a fact read before then isn't good enough, and reads `checking` until read again. */
+  thread(id: string, since = 0): ThreadFact {
     return this.current(
       this.threads,
       id,
@@ -155,6 +158,8 @@ export class RepositoryFacts {
           lastActiveAt: Date.parse(thread.updatedAt),
         };
       },
+      () => false,
+      since,
     );
   }
 
@@ -241,6 +246,7 @@ export class RepositoryFacts {
     unavailable: T,
     read: () => Promise<T>,
     final: (fact: T) => boolean = () => false,
+    since = 0,
   ): T {
     let entry = entries.get(key);
     if (!entry) {
@@ -248,15 +254,20 @@ export class RepositoryFacts {
       entries.set(key, entry);
     }
     if (final(entry.fact)) return entry.fact;
-    const age = this.options.now() - (entry.readAt ?? -Infinity);
+    const outdated = (entry.begunAt ?? 0) < since;
+    const age = outdated
+      ? Infinity
+      : this.options.now() - (entry.readAt ?? -Infinity);
     if (age >= freshMs && !entry.reading && !this.stopping.signal.aborted) {
       const refreshed = entry;
       refreshed.reading = true;
+      const begunAt = this.options.now();
       const work = this.limited(this.factsGate, read)
         .catch(() => unavailable)
         .then((fact) => {
           refreshed.fact = fact;
           refreshed.readAt = this.options.now();
+          refreshed.begunAt = begunAt;
           refreshed.reading = false;
           this.pending.delete(work);
         });

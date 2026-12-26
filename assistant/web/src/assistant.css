@@ -1748,6 +1748,22 @@ html,
   overflow-wrap: anywhere;
 }
 
+.task-controls {
+  display: grid;
+  gap: 4px;
+  padding: 0 0 8px;
+}
+.task-controls [role="status"]:empty {
+  display: none;
+}
+.task-refusal {
+  color: var(--risk);
+}
+.task-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
 .task-link {
   display: inline-flex;
   align-items: center;

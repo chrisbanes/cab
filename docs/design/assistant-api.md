@@ -98,6 +98,10 @@ and `/api/logout`.
 | `GET /repository-tasks` | `repository` only: `owner/repo` | `200` with `{apiVersion: 1, repository, questions}`: its settings, its lead's state, its tasks and the questions about them |
 | `POST /repository-tasks` | `{commandId, repository, title, stage?, note?, issue?, pr?, waitsFor?, files?, thread?, caller?}`; bearer only | `201` with `{apiVersion: 1, task}`; `200` with it on a replay |
 | `POST /repository-tasks/{id}/update` | any of `title`, `stage`, `note`, `issue`, `pr`, `waitsFor`, `files`, `thread`, with `caller?`; bearer only | `200` with `{apiVersion: 1, task}` |
+| `POST /repository-tasks/{id}/may` | `{action: "start" \| "merge", approval?}`; bearer only | `200` with `{apiVersion: 1, allowed, reasons}`; see [Task control](#task-control) |
+| `POST /repository-tasks/start` | `{repository, issue}` or `{repository, title}`; browser session only | `200` with `{apiVersion: 1, task, refusal}`; `409 conflict` when an unfinished task has the issue |
+| `POST /repository-tasks/{id}/start` | `{anyway?: true}`; browser session only | `200` with `{apiVersion: 1, task, refusal}`; `409 conflict` when the task is not queued |
+| `POST /repository-tasks/{id}/{hold\|release\|stop\|resume}` | `{}`; browser session only | `200` with `{apiVersion: 1, task, refusal: []}`; `409 conflict` when the button no longer applies |
 | `GET /standing-instructions` | no query | `200` with every standing instruction, active first (see [Standing instructions](#standing-instructions)) |
 | `POST /standing-instructions/{id}/withdraw` | `{commandId, revision}` | `200` with the standing instruction, the same on a replay |
 
@@ -531,7 +535,8 @@ credential gets `403 forbidden`.
 
 Removing one hides it and its tasks from every read, and refuses changes to them with
 `404 not-found`. Adding the same name again brings back its tasks, under the settings given then.
-cab stores the slots and merge setting and gives them to agents; it does not enforce them.
+cab gives agents the slots and merge setting and answers ["may I?"](#task-control) by them; it does
+not enforce them.
 
 **The agents' part.** Any `read-write` credential may add a task to any repository in cab, or update
 one. An update holds only what changed; `null` clears `note`, `issue`, `pr` or `thread`. The last
@@ -559,6 +564,60 @@ task = {
 repository's lead. Text holding a configured secret value is refused with `400 invalid-input`, and
 reads are redacted like the rest of cab. A finished task (done or cancelled) is listed for 7 days
 and then kept but no longer listed.
+
+### Task control
+
+The operator steers tasks from a signed-in browser; a bearer credential gets `403 forbidden` on
+every button's route. Each button changes cab's record first, then owes a T3 thread a wake.
+
+| Button | Applies to | Effect |
+| --- | --- | --- |
+| Start | a queued task | records `startApprovedAt`, the operator's approval of the start, and wakes the lead |
+| Start anyway | a queued task only full slots refuse | Start, and full slots no longer refuse this task |
+| Start a task | a repository, with an issue number or a description | adds a queued task, approved, and wakes the lead |
+| Hold | a queued task | `held` |
+| Release | a held task | `queued`, and wakes the lead |
+| Stop | a task under way | `stopped`, and wakes its thread, or the lead without one |
+| Resume | a task the operator stopped | the stage it was stopped in, and wakes the lead |
+
+A Start that is refused changes nothing and returns `refusal`, the reasons below. The operator's
+Start ignores `no-files`, which the lead settles by listing the files before it asks "may I?".
+
+A task reads with `control` (`stopped` or `held`: the operator's own, which no agent's update
+lifts — a change of its `stage` is `409 conflict`), `startApprovedAt`, `stoppingSince`, `blockers`
+(why a queued task may not start now), `mergeRefused` (the last "may I merge?" answered no, until
+one is answered yes or the stage changes), and `wake`: `{reason, at, status, deliveredAt, silent, links}`,
+the latest message about it, or null. History entries the operator made are `by: "You"`, and
+a Start's `changes` hold `approval: "start" | "start-anyway"`.
+
+**May I?** An agent asks before each start and right before each merge. A no is an answer,
+`allowed: false` with `reasons: [{code, tasks}]`, not an error:
+
+| `code` | Refuses | When |
+| --- | --- | --- |
+| `stopped`, `held` | start, merge | the task is stopped or held |
+| `finished` | start, merge | it is done or cancelled |
+| `slots-full` | start | as many tasks as `slots` use one, and the operator didn't start it anyway |
+| `waiting-for` | start | a task it waits for isn't done; `tasks` names them |
+| `files-clash` | start | one of its files equals, holds or lies in one of a slot-using task's; `tasks` names them |
+| `no-files` | start | it lists no files |
+| `needs-approval` | merge | `mergeWithoutAsking` is false and `approval` isn't the id of an answered question about this task |
+
+A task uses a slot while it is planning, working, reviewing or merging, or stopping. cab cannot
+read what an answer said: an agent passes `approval` only when the operator approved. cab enforces
+none of this on GitHub; an agent that doesn't ask can still merge.
+
+**Next start.** When a change frees a queued task that waited, clashed or found no slot, cab wakes
+the lead once for it; a missing file list doesn't count against that.
+
+**Stopping.** A stopped task with a thread reads `stoppingSince` until T3 has read that thread idle
+since the Stop. cab does not interrupt the thread itself: the web app links to it.
+
+**Wakes.** A wake goes to the T3 thread with `t3 thread send`, retried and given up as a reply is
+([Outside decisions](#outside-decisions)). It is fixed text naming the repository, the task's id,
+its quoted and redacted title and why, and says it authorizes nothing: the agent reads cab. A
+change of a repository's `leadThread` wakes the new lead. `wake.silent` is true when it was
+delivered more than 10 minutes ago and neither the thread nor the task has moved since.
 
 **What cab reads itself.** Whether a pull request has merged comes from `gh pr view` run as the
 service's user, against github.com, and whether a thread is running and when it was last active from

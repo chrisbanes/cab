@@ -4,7 +4,7 @@
 as Claude Code, Codex or Antigravity, ten tools: `cab_ask` asks you a decision, which shows in Today
 named by the credential that asked it, `cab_notify` posts a Notice, which asks nothing, `cab_wait` waits for your answer, `cab_update`
 changes a decision in place, `cab_withdraw` takes back a decision that no longer matters,
-`cab_list_open` lists what it has asked and posted, `cab_next_check_in` says when you next check in, and `cab_add_task`, `cab_update_task` and `cab_list_tasks` keep [repository tasks](#repository-tasks). An agent ends its turn after
+`cab_list_open` lists what it has asked and posted, `cab_next_check_in` says when you next check in, and `cab_add_task`, `cab_update_task`, `cab_may_i` and `cab_list_tasks` keep [repository tasks](#repository-tasks). An agent ends its turn after
 `cab_ask` rather than waiting; see [Waiting](#waiting). It is a client
 of the [outside decision routes](design/assistant-api.md#outside-decisions), like
 [`cab-assistant ask`](ask.md), and follows the same rules.
@@ -396,9 +396,14 @@ or changes its lead, slots or merge setting.
 | ----------------- | ------------------------------------------------------------------------ |
 | `cab_add_task`    | `repository` (`owner/repo`) and `title`, with optional `stage` (`queued` by default), `note`, `issue`, `pr`, `waitsFor`, `files`, `thread` and `commandId`. |
 | `cab_update_task` | `id`, and only the fields that changed; `null` clears `note`, `issue`, `pr` or `thread`. |
+| `cab_may_i`       | `id` and `action` (`start` or `merge`), with `approval`, the id of the answered question approving a merge. |
 | `cab_list_tasks`  | `repository`.                                                            |
 
-The first two return `{"apiVersion":1,"task":{…}}`. `cab_list_tasks` returns
+`cab_may_i` returns `{"apiVersion":1,"allowed":…,"reasons":[…]}`; its
+[reasons](design/assistant-api.md#task-control) are what cab refuses a start or a merge for. An
+agent calls it right before each, and treats an error or no reply as a no; work under way goes on.
+
+`cab_add_task` and `cab_update_task` return `{"apiVersion":1,"task":{…}}`. `cab_list_tasks` returns
 `{"apiVersion":1,"repository":{…},"questions":[…],"yourThread":…}`: the repository's settings and
 lead, its unfinished tasks and those finished in the last 7 days, and the questions about them with
 your answers, so an agent that lost its context can carry on from it alone. It gives the last 10
@@ -408,7 +413,7 @@ history entries of each unfinished task and none of a finished one.
 It is recorded with each change, and returned as `yourThread`. When `thread` is left out, a task under
 way that has none takes the calling thread, unless that thread is the repository's lead. When a client
 does not pass the variable on, `yourThread` comes back null and the agent passes its own thread id as
-the optional `yourThread` argument, which all three tools take. The variable wins when both are given.
+the optional `yourThread` argument, which the add, update and list tools take. The variable wins when both are given.
 cab does not check a thread the agent names.
 
 ## Waiting
