@@ -60,13 +60,19 @@ other developers, after a two-week own-use pilot
   ([#2327](https://github.com/chrisbanes/cab/issues/2327)).** Add a GitHub repository in Settings,
   or with `cab-assistant repository add` on the cab machine,
   with the T3 Code thread that leads it, its slots and whether it merges without asking. Agents then
-  keep its tasks in cab with the `cab_add_task`, `cab_update_task` and `cab_list_tasks`
+  keep its tasks in cab with the `cab_add_task`, `cab_update_task`, `cab_may_i` and `cab_list_tasks`
   [tools](docs/mcp.md#repository-tasks), following the `cab-lead` and `cab-task`
   [skills](docs/mcp.md#repository-skills), and Today lists them beside your questions, by stage and
   with a filter by repository, as a list or as a board with a column for each stage. cab runs none of
   these tasks. It reads for itself whether a pull request
   has merged and whether a thread is running, says when it couldn't check, and shows a lead that has
   gone quiet for 60 minutes with tasks under way.
+- **Start and stop from cab
+  ([#2328](https://github.com/chrisbanes/cab/issues/2328), prototype).** Start, Hold, Release, Stop
+  and Resume on each task, and "Start a task" with an issue number or a description. cab records the
+  press and wakes the lead or the task's agent in T3 Code, and the agent asks `cab_may_i` before
+  each start and merge ([task control](docs/design/assistant-api.md#task-control)). It relies on
+  agents asking: cab enforces nothing on GitHub and does not interrupt a running agent.
 - **End the turn after asking
   ([#2229](https://github.com/chrisbanes/cab/issues/2229)).** `cab_ask` and the
   [waiting guidance](docs/mcp.md#waiting) tell an agent to end its turn after asking and,

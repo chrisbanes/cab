@@ -1,0 +1,117 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import type { TestContext } from "node:test";
+import type { Browser, Page } from "playwright";
+import {
+  browserTest as test,
+  fakeRepositoryTools,
+  signedInPage,
+  until,
+} from "./fixtures.js";
+
+/** Today on a repository with one slot, a task under way, one behind it and one that clashes. */
+async function oneRepository(t: TestContext, browser: Browser) {
+  const tools = await fakeRepositoryTools(t);
+  await tools.thread("worker", "running", Date.now());
+  const signedIn = await signedInPage(t, browser, "/today", {
+    agent: { runtime: "claude" },
+    sources: tools.sources,
+  });
+  const { service } = signedIn.f;
+  const { credential } = service.credentials.issue({
+    name: "Lead bot",
+    scope: "read-write",
+  });
+  service.repositories.add(
+    { name: "octo/alpha", leadThread: "lead-thread", slots: 1 },
+    () => {},
+  );
+  const add = async (title: string, more: object = {}) =>
+    (
+      await service.repositories.addTask(
+        credential.id,
+        {
+          commandId: randomUUID(),
+          repository: "octo/alpha",
+          title,
+          ...more,
+        },
+        service.access(),
+        () => {},
+      )
+    ).response.task;
+  const working = await add("Fix the sign", {
+    stage: "working",
+    thread: "worker",
+    files: ["sign.ts"],
+  });
+  await add("Light the sign", {
+    files: ["light.ts"],
+    waitsFor: [working.id],
+  });
+  await add("Paint the door", { files: ["door.ts"] });
+  await signedIn.page.reload();
+  return { ...signedIn, working };
+}
+
+const button = (page: Page, label: string, title: string) =>
+  page
+    .locator(".today-list")
+    .getByRole("button", { name: `${label}: ${title}`, exact: true });
+
+async function pressThrough(page: Page) {
+  // Start anyway shows only where full slots stand alone.
+  await button(page, "Start anyway", "Paint the door").waitFor();
+  assert.equal(await button(page, "Start anyway", "Light the sign").count(), 0);
+  await button(page, "Start", "Light the sign").click();
+  await page.getByText(/^Not started: .*it waits for “Fix the sign”/).waitFor();
+  await button(page, "Hold", "Paint the door").click();
+  // The pressed button is gone; the task keeps keyboard focus.
+  await page.locator(".task-controls:focus").first().waitFor();
+  await button(page, "Release", "Paint the door").click();
+  await button(page, "Start anyway", "Paint the door").click();
+  await page.getByText("You approved its start.").waitFor();
+
+  await button(page, "Stop", "Fix the sign").click();
+  const dialog = page.getByRole("dialog");
+  await dialog
+    .getByText(/branch, worktree and pull request are kept/)
+    .waitFor();
+  await dialog.getByText("Waiting behind it: “Light the sign”.").waitFor();
+  // The safe choice has focus, and keeping it running changes nothing.
+  assert.equal(
+    await page.evaluate(() => document.activeElement?.textContent),
+    "Keep it running",
+  );
+  await page.keyboard.press("Enter");
+  await button(page, "Stop", "Fix the sign").click();
+  await dialog.getByRole("button", { name: "Stop task" }).click();
+  await page.getByText("Stopping…").waitFor();
+  await button(page, "Resume", "Fix the sign").click();
+  await button(page, "Stop", "Fix the sign").waitFor();
+}
+
+test("each button works from the board on a desktop", async (t, browser) => {
+  const { page } = await oneRepository(t, browser);
+  await page.locator(".today-board").waitFor();
+  await pressThrough(page);
+  await page.getByRole("button", { name: "Start a task" }).click();
+  const dialog = page.getByRole("dialog", { name: "Start a task" });
+  await dialog.getByLabel("Issue number or description").fill("#41");
+  await dialog.getByRole("button", { name: "Start", exact: true }).click();
+  await dialog.waitFor({ state: "detached" });
+  await page.getByText("Issue #41").first().waitFor();
+});
+
+test("each button works from the list at phone width, which never scrolls sideways", async (t, browser) => {
+  const { page } = await oneRepository(t, browser);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.reload();
+  await page.locator('[data-section="tasks"] .today-rows').waitFor();
+  await pressThrough(page);
+  await until(() =>
+    page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+  );
+});

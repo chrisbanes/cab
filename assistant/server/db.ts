@@ -425,6 +425,49 @@ export const migrations: readonly string[] = [
   `ALTER TABLE repositories ADD COLUMN t3Project TEXT;`,
   // The operator's name for a repository, shown instead of its GitHub name.
   `ALTER TABLE repositories ADD COLUMN displayName TEXT;`,
+  // The operator's Start, Stop, Hold, Release and Resume, and the wakes they owe T3 threads. Their
+  // history events have no credential, so the events table is rebuilt to allow that.
+  `ALTER TABLE repository_tasks ADD COLUMN control TEXT CHECK (control IN ('stopped','held'));
+  ALTER TABLE repository_tasks ADD COLUMN resumeStage TEXT;
+  -- Set while a stopped task's thread has not been seen idle.
+  ALTER TABLE repository_tasks ADD COLUMN stoppingSince INTEGER;
+  ALTER TABLE repository_tasks ADD COLUMN startApprovedAt INTEGER;
+  -- 1 once the operator chose "Start anyway": full slots no longer refuse this task's start.
+  ALTER TABLE repository_tasks ADD COLUMN slotsOverride INTEGER NOT NULL DEFAULT 0;
+  -- The last "may I merge?" answered no, as JSON; null once one is answered yes or the task moves.
+  -- A refused start needs no record: why a queued task may not start is worked out as it is read.
+  ALTER TABLE repository_tasks ADD COLUMN mergeRefusal TEXT;
+  CREATE TABLE repository_task_events_new (
+    id INTEGER PRIMARY KEY,
+    taskId TEXT NOT NULL REFERENCES repository_tasks(id),
+    -- Null for the operator's own.
+    credentialId TEXT REFERENCES credentials(id),
+    thread TEXT,
+    changes TEXT NOT NULL,
+    createdAt INTEGER NOT NULL
+  );
+  INSERT INTO repository_task_events_new SELECT * FROM repository_task_events;
+  DROP TABLE repository_task_events;
+  ALTER TABLE repository_task_events_new RENAME TO repository_task_events;
+  CREATE INDEX repository_task_events_task ON repository_task_events(taskId);
+  CREATE TABLE task_wakes (
+    -- Never reused: a send in flight marks its own row delivered by id.
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    repositoryId TEXT NOT NULL REFERENCES repositories(id),
+    -- Null for a lead taking over the repository.
+    taskId TEXT REFERENCES repository_tasks(id),
+    -- Null for the repository's lead, whoever that is when it is sent.
+    thread TEXT,
+    reason TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','delivered','failed')),
+    attempts INTEGER NOT NULL DEFAULT 0,
+    nextAttemptAt INTEGER NOT NULL,
+    createdAt INTEGER NOT NULL,
+    deliveredAt INTEGER,
+    failure TEXT
+  );
+  CREATE INDEX task_wakes_due ON task_wakes(status, nextAttemptAt);
+  CREATE INDEX task_wakes_task ON task_wakes(taskId);`,
 ];
 
 /** The newest schema this build writes. */

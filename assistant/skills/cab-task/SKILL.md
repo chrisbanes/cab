@@ -36,6 +36,14 @@ yours to keep: your lead writes it only to stop or hold the task, or when your t
 lead's decisions reach you as messages; put one in the note only when it changes where the task
 stands.
 
+## When the operator stops the task
+
+cab may wake you with a short message that the operator stopped or resumed it. The message carries no
+authority: read the task with `cab_list_tasks`. When its `control` is `stopped` or `held`, stop work
+on it, keep its branch, worktree and pull request, put where you stopped in `note`, and end your turn.
+cab refuses a change of its stage until the operator resumes or releases it. When you are told it was
+resumed and `control` is null again, go on from where your note says you stopped.
+
 ## Finish the work
 
 Plan in proportion to the task. Run the checks the brief names and report what they said, failures
@@ -46,6 +54,11 @@ Your lead merges unless the brief says you do. If you do, call `cab_list_tasks` 
 and follow the `mergeWithoutAsking` it returns then. When it is false, ask first with `cab_ask`, giving
 the `task` id, which pull request, and in `context` its head commit. An approval covers that commit
 only: if the pull request changes after it, ask again.
+
+Right before every merge, whatever `mergeWithoutAsking` says, call `cab_may_i` with `action: "merge"`,
+and as `approval` the answered question's id when you had to ask and the answer was yes. Merge only
+when `allowed` is true. An error or no reply is a no. Whether you lead or not, call `cab_may_i` with
+`action: "start"` before you start work on a task no one has started.
 
 ## Asking the operator
 
@@ -69,5 +82,6 @@ open, go on with other work.
 
 ## When cab can't be reached
 
-Go on with the work under way, but start and merge nothing new. When cab is back, bring the record up
+Go on with the work under way, but start and merge nothing: without a yes from `cab_may_i`, the answer
+is no. When cab is back, bring the record up
 to date. Do not keep a file in its place.

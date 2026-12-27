@@ -204,6 +204,10 @@ export function changesNote(
 ): string {
   const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
   return [
+    changes.approval &&
+      (changes.approval === "start"
+        ? "You pressed Start"
+        : "You pressed Start anyway"),
     changes.title !== undefined && `Title: ${changes.title}`,
     changes.stage && `Moved to ${stageLabels[changes.stage]}`,
     changes.issue !== undefined &&

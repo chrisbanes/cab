@@ -737,6 +737,12 @@ html,
   }
 }
 
+@media (pointer: coarse), (max-width: 676px) {
+  .task-buttons [data-slot="button"] {
+    min-height: 44px;
+  }
+}
+
 /* Settings: hairline-separated sections, each a heading and description beside its summaries. */
 .settings {
   max-width: 1000px;
@@ -1748,6 +1754,27 @@ html,
   overflow-wrap: anywhere;
 }
 
+.task-controls {
+  display: grid;
+  gap: 4px;
+  padding: 0 0 8px;
+}
+/* In line with the row's own text. */
+.today-rows .task-controls {
+  padding-inline: var(--space-8);
+}
+/* Takes no room while empty, and stays in the tree to be announced. */
+.task-controls [role="status"]:empty {
+  position: absolute;
+}
+.task-refusal {
+  color: var(--risk);
+}
+.task-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
 .task-link {
   display: inline-flex;
   align-items: center;

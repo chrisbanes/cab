@@ -123,6 +123,13 @@ const REPOSITORY_TASKS = `${assistantApiPrefix}/repository-tasks`;
 const REPOSITORY_TASK_UPDATE = new RegExp(
   `^${REPOSITORY_TASKS}/([^/]+)/update$`,
 );
+/** "May I?", asked by an agent before it starts or merges. */
+const REPOSITORY_TASK_MAY = new RegExp(`^${REPOSITORY_TASKS}/([^/]+)/may$`);
+/** The operator's buttons: "Start a task", and each task's. */
+const REPOSITORY_TASK_NEW = `${REPOSITORY_TASKS}/start`;
+const REPOSITORY_TASK_BUTTON = new RegExp(
+  `^${REPOSITORY_TASKS}/([^/]+)/(start|hold|release|stop|resume)$`,
+);
 /** Push routes serve a signed-in browser only. */
 const PUSH_KEY = `${assistantApiPrefix}/push/key`;
 const PUSH_SUBSCRIPTIONS = `${assistantApiPrefix}/push/subscriptions`;
@@ -611,7 +618,9 @@ export class AssistantHttp {
       return method === "POST"
         ? { method: "POST", kind: "command", path, bearerOnly: true }
         : { method: "GET", kind: "read", path };
-    if (REPOSITORY_TASK_UPDATE.test(path))
+    if (path === REPOSITORY_TASK_NEW || REPOSITORY_TASK_BUTTON.test(path))
+      return { method: "POST", kind: "command", path, sessionOnly: true };
+    if (REPOSITORY_TASK_UPDATE.test(path) || REPOSITORY_TASK_MAY.test(path))
       return { method: "POST", kind: "command", path, bearerOnly: true };
     if (path === LOOKS)
       return method === "POST"
@@ -925,6 +934,25 @@ export class AssistantHttp {
       );
       return { status: added.created ? 201 : 200, body: added.response };
     }
+    if (path === REPOSITORY_TASK_NEW)
+      return {
+        status: 200,
+        body: await repositories.startNew(body, access, authorized),
+      };
+    const button = REPOSITORY_TASK_BUTTON.exec(path);
+    if (button)
+      return {
+        status: 200,
+        body: await repositories[
+          button[2] as "start" | "hold" | "release" | "stop" | "resume"
+        ](segment(button[1]), body, access, authorized),
+      };
+    const mayI = REPOSITORY_TASK_MAY.exec(path);
+    if (mayI)
+      return {
+        status: 200,
+        body: repositories.may(segment(mayI[1]), body, authorized),
+      };
     const taskUpdate = REPOSITORY_TASK_UPDATE.exec(path);
     if (taskUpdate)
       return {

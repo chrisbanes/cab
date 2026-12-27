@@ -217,6 +217,7 @@ export class AssistantService {
       now,
       exclusions: () => this.exclusions(),
       t3: () => this.config()?.sources?.t3 ?? {},
+      tick: () => this.repositories.tick(),
     });
     this.facts = new RepositoryFacts({
       now,
@@ -230,6 +231,7 @@ export class AssistantService {
       t3WebUrl: () => this.config()?.sources?.t3?.webUrl,
       exclusions: () => this.exclusions(),
       questions: (id, access) => this.assistant.repositoryQuestions(id, access),
+      woke: () => void this.replies.deliver(),
     });
     this.runner = new Runner({
       db,

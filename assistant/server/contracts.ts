@@ -631,7 +631,11 @@ const repositoryTaskChanges = {
 };
 /** What one change to a task records, and its lists, as the database keeps them in JSON. */
 export const repositoryTaskChangesSchema = z
-  .object(repositoryTaskChanges)
+  .object({
+    ...repositoryTaskChanges,
+    /** The operator pressed Start; no agent can record one. */
+    approval: z.enum(["start", "start-anyway"]).optional(),
+  })
   .strict();
 export const repositoryTaskWaitsForSchema = repositoryTaskFields.waitsFor;
 export const repositoryTaskFilesSchema = repositoryTaskFields.files;
@@ -673,6 +677,84 @@ export const threadFactSchema = z
   .strict();
 export type ThreadFact = z.infer<typeof threadFactSchema>;
 
+/** The operator's own Stop or Hold, which no agent's update lifts. */
+export const taskControlSchema = z.enum(["stopped", "held"]);
+/** Why a task may not be started or merged. */
+export const mayReasonCodeSchema = z.enum([
+  "stopped",
+  "held",
+  "finished",
+  "slots-full",
+  "waiting-for",
+  "files-clash",
+  "no-files",
+  "needs-approval",
+]);
+export type MayReasonCode = z.infer<typeof mayReasonCodeSchema>;
+const mayReasonSchema = z
+  .object({
+    code: mayReasonCodeSchema,
+    /** The tasks waited for, or clashed with; empty for the other reasons. */
+    tasks: z.array(z.object({ id: uuid, title: z.string() }).strict()),
+  })
+  .strict();
+export type MayReason = z.infer<typeof mayReasonSchema>;
+/** An agent asks whether it may start a task, or merge it, right before it does. */
+export const assistantRepositoryTaskMaySchema = z
+  .object({
+    action: z.enum(["start", "merge"]),
+    /** For a merge: the id of the answered question in which the operator approved it. */
+    approval: uuid.optional(),
+  })
+  .strict();
+export type AssistantRepositoryTaskMay = z.infer<
+  typeof assistantRepositoryTaskMaySchema
+>;
+export const assistantRepositoryTaskMayResponseSchema = z
+  .object({
+    apiVersion: z.literal(assistantApiVersion),
+    allowed: z.boolean(),
+    reasons: z.array(mayReasonSchema),
+  })
+  .strict();
+export type AssistantRepositoryTaskMayResponse = z.infer<
+  typeof assistantRepositoryTaskMayResponseSchema
+>;
+/** The operator's Start; `anyway` starts past full slots, for this task alone. */
+export const assistantRepositoryTaskStartSchema = z
+  .object({ anyway: z.literal(true).optional() })
+  .strict();
+/** The operator's "Start a task": an issue of the repository, or a description. */
+export const assistantRepositoryTaskNewSchema = z
+  .object({
+    repository: repositoryNameSchema,
+    issue: githubNumber.optional(),
+    title: oneLine(200).optional(),
+  })
+  .strict()
+  .refine((t) => (t.issue === undefined) !== (t.title === undefined), {
+    message: "give an issue number or a description",
+    path: ["title"],
+  });
+export type AssistantRepositoryTaskNew = z.input<
+  typeof assistantRepositoryTaskNewSchema
+>;
+
+/** The latest message cab owes or sent a T3 thread about a task. */
+const taskWakeSchema = z
+  .object({
+    reason: z.enum(["start", "released", "resumed", "stopped", "free"]),
+    at: timestamp,
+    status: z.enum(["pending", "delivered", "failed"]),
+    deliveredAt: timestamp.nullable(),
+    /** Delivered over 10 minutes ago, with nothing from the thread or the task since. */
+    silent: z.boolean(),
+    /** The woken thread: the task's own, or the lead's. */
+    links: threadLinks,
+  })
+  .strict();
+export type TaskWake = z.infer<typeof taskWakeSchema>;
+
 /** A task as reads show it. Its text is redacted at read time, so it has no length of its own. */
 export const assistantRepositoryTaskSchema = z
   .object({
@@ -698,6 +780,20 @@ export const assistantRepositoryTaskSchema = z
     threadLinks,
     /** Null without a `thread`, and once the task is finished. */
     threadFact: threadFactSchema.nullable(),
+    /** The operator's Stop or Hold; null without one. */
+    control: taskControlSchema.nullable(),
+    /** Set while a stopped task's thread has not been seen idle. */
+    stoppingSince: timestamp.nullable(),
+    /** When the operator last pressed Start for it, which approves its start. */
+    startApprovedAt: timestamp.nullable(),
+    /** Why a queued task may not be started now; empty for any other. */
+    blockers: z.array(mayReasonSchema),
+    /** The last "may I merge?" answered no, until one is answered yes or the stage changes. */
+    mergeRefused: z
+      .object({ at: timestamp, reasons: z.array(mayReasonSchema) })
+      .strict()
+      .nullable(),
+    wake: taskWakeSchema.nullable(),
     createdAt: timestamp,
     updatedAt: timestamp,
     /** When it became done or cancelled; null otherwise. */
@@ -719,6 +815,7 @@ export const assistantRepositoryTaskSchema = z
               waitsFor: z.array(uuid).optional(),
               files: z.array(z.string()).optional(),
               thread: z.string().nullable().optional(),
+              approval: z.enum(["start", "start-anyway"]).optional(),
             })
             .strict(),
         })
@@ -735,6 +832,18 @@ export const assistantRepositoryTaskResponseSchema = z
     task: assistantRepositoryTaskSchema,
   })
   .strict();
+
+/** A button's result: the task, and why nothing changed when it was refused. */
+export const assistantRepositoryTaskActionResponseSchema = z
+  .object({
+    apiVersion: z.literal(assistantApiVersion),
+    task: assistantRepositoryTaskSchema,
+    refusal: z.array(mayReasonSchema),
+  })
+  .strict();
+export type AssistantRepositoryTaskActionResponse = z.infer<
+  typeof assistantRepositoryTaskActionResponseSchema
+>;
 
 /** A repository with its tasks: every unfinished one and those finished in the last 7 days, oldest first. */
 export const assistantRepositoryTasksSchema = assistantRepositorySchema

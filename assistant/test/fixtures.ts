@@ -7,7 +7,14 @@ import {
   randomUUID,
 } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
@@ -15,6 +22,13 @@ import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { type Browser, chromium, type Page } from "playwright";
 import { PasswordAuth } from "../server/auth.js";
+import {
+  assistantApiPrefix,
+  assistantRepositoryResponseSchema,
+  assistantRepositoryTaskResponseSchema,
+  assistantRepositoryTasksResponseSchema,
+  assistantTodayResponseSchema,
+} from "../server/contracts.js";
 import { AssistantHttp } from "../server/http.js";
 import { shellWord } from "../server/mcp-setup.js";
 import type { PushRequest, PushTransport } from "../server/push.js";
@@ -406,14 +420,18 @@ export async function fakeRepositoryTools(t: Pick<TestContext, "after">) {
   };
   // gh pr view NUMBER --repo OWNER/REPO …
   const gh = await command("gh", `cat "${dir}/pr-$(basename "$5")-$3"`);
-  // t3 thread show … -- ID, or t3 thread list … --project=FOLDER --json, as T3 Code answers a folder
-  // no project holds.
+  // t3 thread show … -- ID, t3 thread send … -- ID - (kept for `sent`), or t3 thread list …
+  // --project=FOLDER --json, as T3 Code answers a folder no project holds.
   const t3 = await command(
     "t3",
     `if [ "$2" = list ]; then for a; do case "$a" in --project=*) p="\${a#--project=}";; esac; done
 f="${dir}/list-$(printf %s "$p" | tr / _)"
 [ -e "$f" ] || { echo "No T3 Code project matches '$p'. Pass a project id or a path inside a project." >&2; exit 1; }
 cat "$f"; exit; fi
+if [ "$2" = send ]; then while [ "$1" != -- ]; do shift; done
+message="$(cat | tr '\\n' ' ')"; : > "${dir}/sending"
+while [ -e "${dir}/hold" ]; do sleep 0.05; done
+printf '%s\\t%s\\n' "$2" "$message" >> "${dir}/sent"; exit; fi
 for id; do :; done; cat "${dir}/thread-$id"`,
   );
   return {
@@ -454,10 +472,32 @@ for id; do :; done; cat "${dir}/thread-$id"`,
         join(dir, `list-${folder.replaceAll("/", "_")}`),
         typeof threads === "string" ? threads : JSON.stringify(threads),
       ),
+    /** Each message sent to a thread with `t3 thread send`, oldest first. */
+    async sent() {
+      const log = await readFile(join(dir, "sent"), "utf8").catch(() => "");
+      return log
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => {
+          const [thread, message] = line.split("\t");
+          return { thread: thread!, message: message!.trim() };
+        });
+    },
+    /** Keeps sends from finishing until `releaseSends`. */
+    holdSends: () => writeFile(join(dir, "hold"), ""),
+    releaseSends: () => rm(join(dir, "hold")),
+    /** A send has begun. */
+    sending: () =>
+      readFile(join(dir, "sending")).then(
+        () => true,
+        () => false,
+      ),
     /** The pull request or thread can no longer be read. */
     lose: (file: `pr-${string}` | `thread-${string}`) => rm(join(dir, file)),
     /** T3's environment id can no longer be read. */
     loseEnvironment: () => rm(join(dir, "userdata", "environment-id")),
+    restoreEnvironment: () =>
+      writeFile(join(dir, "userdata", "environment-id"), "env-1\n"),
   };
 }
 
@@ -820,4 +860,92 @@ export async function fakeMcpClients(
     await writeFile(join(dir, name), `#!/bin/sh\n${dispatch(name)}\nexit 2\n`);
     await chmod(join(dir, name), 0o755);
   }
+}
+
+/** A cab on fake `gh` and `t3` commands and a test clock, with an operator and an agent's credential. */
+export async function repositoryCab(t: Pick<TestContext, "after">) {
+  let now = Date.now();
+  const tools = await fakeRepositoryTools(t);
+  const f = await createFixture(
+    t,
+    { agent: { runtime: "claude" }, sources: tools.sources },
+    () => now,
+  );
+  const web = await f.startWeb();
+  const operator = await sessionClient(web);
+  const { token } = f.service.credentials.issue({
+    name: "Lead bot",
+    scope: "read-write",
+  });
+  const headers = { authorization: `Bearer ${token}` };
+  const agent = {
+    get: (path: string) => fetch(`${web.origin}${path}`, { headers }),
+    post: (path: string, body: unknown) =>
+      fetch(`${web.origin}${path}`, {
+        method: "POST",
+        headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+  };
+  const s = {
+    f,
+    tools,
+    operator,
+    agent,
+    get now() {
+      return now;
+    },
+    advance: (ms: number) => (now += ms),
+    async repository(name = "octo/alpha", settings: object = {}) {
+      const response = await operator.post(
+        `${assistantApiPrefix}/repositories`,
+        {
+          name,
+          leadThread: "lead-thread",
+          ...settings,
+        },
+      );
+      assert.equal(response.status, 200);
+      return assistantRepositoryResponseSchema.parse(await response.json())
+        .repository;
+    },
+    async add(body: object, status = 201) {
+      const response = await agent.post(
+        `${assistantApiPrefix}/repository-tasks`,
+        {
+          commandId: randomUUID(),
+          repository: "octo/alpha",
+          title: "Fix the sign",
+          ...body,
+        },
+      );
+      assert.equal(response.status, status);
+      return assistantRepositoryTaskResponseSchema.parse(await response.json())
+        .task;
+    },
+    async update(id: string, body: object) {
+      const response = await agent.post(
+        `${assistantApiPrefix}/repository-tasks/${id}/update`,
+        body,
+      );
+      assert.equal(response.status, 200);
+      return assistantRepositoryTaskResponseSchema.parse(await response.json())
+        .task;
+    },
+    /** What an agent reads back, once cab has read GitHub and T3. */
+    async list(name = "octo/alpha") {
+      const response = await agent.get(
+        `${assistantApiPrefix}/repository-tasks?repository=${encodeURIComponent(name)}`,
+      );
+      assert.equal(response.status, 200);
+      return assistantRepositoryTasksResponseSchema.parse(
+        await response.json(),
+      );
+    },
+    today: async () =>
+      assistantTodayResponseSchema.parse(
+        await (await operator.get(`${assistantApiPrefix}/today`)).json(),
+      ),
+  };
+  return s;
 }

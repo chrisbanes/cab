@@ -1,12 +1,25 @@
 import { ArrowUpRight, TriangleAlert } from "lucide-react";
-import type { FocusEventHandler, MouseEvent, ReactNode } from "react";
+import {
+  type FocusEventHandler,
+  type FormEvent,
+  type MouseEvent,
+  type ReactNode,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import {
   type AssistantDecision,
   type AssistantRepositoryTask,
   type AssistantRepositoryTasks,
+  type MayReason,
+  type Session,
   underWayStages,
 } from "../../server/contracts.js";
-import { InlineText, When } from "./components.js";
+import { ClientError } from "./api.js";
+import type { AssistantClient } from "./assistant-api.js";
+import { FormDialog, InlineText, When } from "./components.js";
 import { cardTitle, sourceLink } from "./decision-presentation.js";
 import { onIos } from "./platform.js";
 import {
@@ -20,7 +33,19 @@ import {
   taskFacts,
   threadNote,
 } from "./repository-presentation.js";
+import {
+  controlNote,
+  newTaskFrom,
+  refusalNote,
+  refusedNote,
+  stopWords,
+  type TaskButton,
+  taskButtonLabels,
+  taskButtons,
+  taskFailureNote,
+} from "./task-control-presentation.js";
 import { Alert } from "./ui/alert.js";
+import { Button } from "./ui/button.js";
 
 /** The link that opens a T3 thread on this device; nothing when none does. */
 function ThreadLink({
@@ -133,6 +158,274 @@ export function TaskProgressLine({
   );
 }
 
+/** What a task's buttons need: the signed-in client, its repository's tasks and a reread. */
+export interface TaskControlProps {
+  client: AssistantClient;
+  session: Session;
+  tasks: readonly AssistantRepositoryTask[];
+  onChanged: () => void;
+}
+
+const failureNote = (error: unknown) =>
+  error instanceof ClientError
+    ? taskFailureNote(error.code, error.fieldPaths)
+    : taskFailureNote("unavailable");
+
+/** A task's buttons with why it may not start, and where cab's last message about it stands. */
+export function TaskControls({
+  task,
+  client,
+  session,
+  tasks,
+  onChanged,
+}: TaskControlProps & { task: AssistantRepositoryTask }) {
+  const [busy, setBusy] = useState(false);
+  // A refused Start or Resume, shown until what refuses the task changes.
+  const [refusal, setRefusal] = useState<{
+    button: TaskButton;
+    reasons: readonly MayReason[];
+    standing: string;
+  } | null>(null);
+  /** What a refusal by `reasons` rests on: the blockers, and where the tasks named are. */
+  const standing = (
+    blockers: AssistantRepositoryTask["blockers"],
+    reasons: readonly MayReason[],
+  ) =>
+    JSON.stringify([
+      blockers,
+      reasons.flatMap((reason) =>
+        reason.tasks.map(({ id }) => {
+          const other = tasks.find((candidate) => candidate.id === id);
+          return [other?.stage, other?.stoppingSince];
+        }),
+      ),
+    ]);
+  const [failure, setFailure] = useState<string | null>(null);
+  const [asking, setAsking] = useState(false);
+  const confirm = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+  const controls = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (asking) confirm.current?.showModal();
+  }, [asking]);
+  const press = async (button: TaskButton) => {
+    setBusy(true);
+    setFailure(null);
+    setRefusal(null);
+    // The pressed button goes, or is disabled, so the task keeps focus.
+    controls.current?.focus();
+    try {
+      const done = await client.pressTask(
+        task.id,
+        button === "start-anyway" ? "start" : button,
+        button === "start-anyway" ? { anyway: true } : {},
+        session.csrfToken,
+      );
+      if (done.refusal.length)
+        setRefusal({
+          button,
+          reasons: done.refusal,
+          standing: standing(done.task.blockers, done.refusal),
+        });
+    } catch (error) {
+      setFailure(failureNote(error));
+    } finally {
+      setBusy(false);
+      onChanged();
+    }
+  };
+  const buttons = taskButtons(task);
+  const note = controlNote(task);
+  const refused =
+    refusal && refusal.standing === standing(task.blockers, refusal.reasons)
+      ? refusedNote(refusal.button, refusal.reasons)
+      : refusalNote(task);
+  const links = task.wake?.links ?? task.threadLinks;
+  if (!buttons.length && !note && !refused && !failure) return null;
+  return (
+    <div className="task-controls" ref={controls} tabIndex={-1}>
+      {/* Mounted before its text arrives, so a screen reader hears it. */}
+      <div role="status">
+        {refused && <div className="metadata task-refusal">{refused}</div>}
+        {note && (
+          <div className="metadata muted">
+            {note}{" "}
+            {(task.stoppingSince !== null ||
+              task.wake?.silent ||
+              (task.wake && task.wake.status !== "delivered")) && (
+              <ThreadLink links={links}>Open in T3 Code</ThreadLink>
+            )}
+          </div>
+        )}
+      </div>
+      <div className="metadata" role="status">
+        {failure}
+      </div>
+      {buttons.length > 0 && (
+        <div className="task-buttons">
+          {buttons.map((button) => (
+            <Button
+              key={button}
+              type="button"
+              variant="secondary"
+              size="sm"
+              disabled={busy}
+              aria-label={`${taskButtonLabels[button]}: ${task.title}`}
+              onClick={() =>
+                button === "stop" ? setAsking(true) : void press(button)
+              }
+            >
+              {taskButtonLabels[button]}
+            </Button>
+          ))}
+        </div>
+      )}
+      {asking && (
+        <dialog
+          ref={confirm}
+          className="watch-confirm"
+          aria-labelledby={titleId}
+          onClose={() => setAsking(false)}
+        >
+          <h2 id={titleId} className="section-heading">
+            Stop “{task.title}”?
+          </h2>
+          {stopWords(task, tasks).map((words) => (
+            <p key={words} className="body">
+              {words}
+            </p>
+          ))}
+          <div className="decision-actions">
+            <Button
+              type="button"
+              variant="secondary"
+              // The safe choice has focus first.
+              autoFocus
+              onClick={() => confirm.current?.close()}
+            >
+              Keep it running
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              onClick={() => {
+                confirm.current?.close();
+                void press("stop");
+              }}
+            >
+              Stop task
+            </Button>
+          </div>
+        </dialog>
+      )}
+    </div>
+  );
+}
+
+/** "Start a task": a repository, and an issue number or a description. */
+export function StartTask({
+  repositories,
+  chosen,
+  client,
+  session,
+  onChanged,
+}: {
+  repositories: readonly AssistantRepositoryTasks[];
+  /** The repository Today is filtered to, offered first. */
+  chosen: string | null;
+  client: AssistantClient;
+  session: Session;
+  onChanged: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  const opener = useRef<HTMLButtonElement>(null);
+  const repositoryId = useId();
+  const taskId = useId();
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const fields = new FormData(event.currentTarget);
+    const task = newTaskFrom(String(fields.get("task")));
+    if (!task) return setFailure("Give an issue number or a description.");
+    setBusy(true);
+    setFailure(null);
+    try {
+      await client.startNewTask(
+        { repository: String(fields.get("repository")), ...task },
+        session.csrfToken,
+      );
+      setOpen(false);
+    } catch (error) {
+      setFailure(failureNote(error));
+    } finally {
+      setBusy(false);
+      onChanged();
+    }
+  };
+  return (
+    <>
+      <Button
+        ref={opener}
+        type="button"
+        variant="secondary"
+        onClick={() => {
+          setFailure(null);
+          setOpen(true);
+        }}
+      >
+        Start a task
+      </Button>
+      {open && (
+        <FormDialog
+          title="Start a task"
+          detail="cab adds it and asks the repository's lead to start it."
+          locked={busy}
+          returnTo={opener}
+          fallback={opener}
+          onClose={() => setOpen(false)}
+        >
+          <form className="form-dialog-content" onSubmit={submit}>
+            <div className="field">
+              <label htmlFor={repositoryId}>Repository</label>
+              <select
+                id={repositoryId}
+                name="repository"
+                data-slot="native-select"
+                defaultValue={chosen ?? repositories[0]?.name}
+              >
+                {repositories.map((repository) => (
+                  <option key={repository.id} value={repository.name}>
+                    {repositoryLabel(repository)}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="field">
+              <label htmlFor={taskId}>Issue number or description</label>
+              <input
+                id={taskId}
+                name="task"
+                data-slot="input"
+                maxLength={200}
+                required
+              />
+            </div>
+            <p className="metadata" role="alert">
+              {failure}
+            </p>
+            <footer>
+              <Button type="submit" disabled={busy}>
+                Start
+              </Button>
+            </footer>
+          </form>
+        </FormDialog>
+      )}
+    </>
+  );
+}
+
 /** A repository task's row in Today's list; it opens the task. */
 export function TaskRow({
   task,
@@ -141,7 +434,9 @@ export function TaskRow({
   onFollow,
   onFocus,
   onBlur,
+  controls,
 }: {
+  controls: TaskControlProps;
   task: AssistantRepositoryTask;
   label: string;
   current: boolean;
@@ -165,6 +460,7 @@ export function TaskRow({
         </span>{" "}
         <TaskProgressLine task={task} label={label} />
       </a>
+      <TaskControls task={task} {...controls} />
     </li>
   );
 }
@@ -175,7 +471,9 @@ export function TaskDetail({
   repository,
   label,
   questions,
+  controls,
 }: {
+  controls: TaskControlProps;
   task: AssistantRepositoryTask;
   /** Its repository's `owner/repo`, for GitHub links. */
   repository: string;
@@ -299,6 +597,7 @@ export function TaskDetail({
           ))}
         </ul>
       )}
+      <TaskControls task={task} {...controls} />
       {/* A stopped, held or cancelled task is at no step; its stage below says so. */}
       {at >= 0 && (
         <ol className="task-progress metadata" aria-label="Progress">

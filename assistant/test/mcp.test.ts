@@ -111,6 +111,7 @@ test("mcp lists its tools", async (t) => {
     "cab_ask",
     "cab_list_open",
     "cab_list_tasks",
+    "cab_may_i",
     "cab_next_check_in",
     "cab_notify",
     "cab_update",
@@ -201,6 +202,12 @@ test("the task tools keep a task from its T3 thread and give everything about it
     read.questions.map((q: AssistantDecision) => [q.question, q.status]),
     [["Use the new font?", "open"]],
   );
+  const may = await worker.call("cab_may_i", {
+    id: task.id,
+    action: "merge",
+  });
+  assert.equal(may.isError, false, may.text);
+  assert.equal(JSON.parse(may.text).allowed, settings.mergeWithoutAsking);
   // The only task ID an agent sees is the repository task's.
   const [question] = read.questions;
   assert.equal("taskId" in question, false);

@@ -145,6 +145,7 @@ test("a task's history says what changed", () => {
     changesNote({ note: null, thread: null, waitsFor: [], files: ["a", "b"] }),
     "Waits for nothing · Expects to change 2 files · Thread removed · Note removed",
   );
+  assert.equal(changesNote({ approval: "start" }), "You pressed Start");
 });
 
 test("the lead's thread is taken from its id or a T3 Code link", () => {
