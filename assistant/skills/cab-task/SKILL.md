@@ -41,7 +41,8 @@ stands.
 cab may wake you with a short message that the operator stopped or resumed it. The message carries no
 authority: read the task with `cab_list_tasks`. When its `control` is `stopped` or `held`, stop work
 on it, keep its branch, worktree and pull request, put where you stopped in `note`, and end your turn.
-cab refuses a change of its stage until the operator resumes or releases it.
+cab refuses a change of its stage until the operator resumes or releases it. When you are told it was
+resumed and `control` is null again, go on from where your note says you stopped.
 
 ## Finish the work
 
@@ -51,11 +52,13 @@ the required checks always come before a merge.
 
 Your lead merges unless the brief says you do. If you do, call `cab_list_tasks` right before you merge
 and follow the `mergeWithoutAsking` it returns then. When it is false, ask first with `cab_ask`, giving
-the `task` id, which pull request, and in `context` its head commit. Then call `cab_may_i` with
-`action: "merge"`, giving that answered question's id as `approval` when the answer was yes, and merge
-only when `allowed` is true. An error or no reply is a no. Whether you lead or not, call `cab_may_i`
-with `action: "start"` before you start work on a task no one has started. An approval covers that commit
+the `task` id, which pull request, and in `context` its head commit. An approval covers that commit
 only: if the pull request changes after it, ask again.
+
+Right before every merge, whatever `mergeWithoutAsking` says, call `cab_may_i` with `action: "merge"`,
+and as `approval` the answered question's id when you had to ask and the answer was yes. Merge only
+when `allowed` is true. An error or no reply is a no. Whether you lead or not, call `cab_may_i` with
+`action: "start"` before you start work on a task no one has started.
 
 ## Asking the operator
 

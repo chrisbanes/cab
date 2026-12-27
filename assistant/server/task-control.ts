@@ -95,7 +95,17 @@ export const standing = (reasons: readonly Reason[]) =>
 export type WakeReason =
   "start" | "released" | "resumed" | "stopped" | "free" | "lead";
 
-/** Records a message owed to a T3 thread, inside the caller's transaction. */
+/** Forgets the messages about a task not yet sent. */
+export function dropPendingWakes(db: Database, taskId: string): void {
+  db.prepare(
+    "DELETE FROM task_wakes WHERE taskId = ? AND status = 'pending'",
+  ).run(taskId);
+}
+
+/**
+ * Records a message owed to a T3 thread, inside the caller's transaction. A button's replaces any
+ * unsent one about the task, so an old "stop" can't arrive after a Resume.
+ */
 export function enqueueWake(
   db: Database,
   wake: {
@@ -106,6 +116,8 @@ export function enqueueWake(
   },
   now: number,
 ): void {
+  if (wake.taskId !== null && wake.reason !== "free")
+    dropPendingWakes(db, wake.taskId);
   db.prepare(
     `INSERT INTO task_wakes (repositoryId, taskId, thread, reason, nextAttemptAt, createdAt)
       VALUES (?, ?, ?, ?, ?, ?)`,

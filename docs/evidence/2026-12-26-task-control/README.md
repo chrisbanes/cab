@@ -27,6 +27,17 @@ after the run; the screenshots show it as aligned.
 
 A Stop left the task "Stopping…" with a link to its thread until T3 read the thread idle.
 
+## Wake paths after review, 2026-12-27
+
+The review changed two wake paths, run again the same way on a fresh data directory with two new
+disposable threads:
+
+- One change (a task marked done) freed two queued tasks. The lead got one message naming both and
+  `cab_may_i` allowed each.
+- The operator stopped a `working` task with its own thread, then resumed it, from the list at 390px
+  (buttons 44px tall). Both wakes went to the task's thread: it stopped and noted where, and after
+  Resume did the next step from that note.
+
 ## Interrupting through T3's MCP address
 
 Not tried. The attempt needed a new `orchestration:operate` session on the operator's T3 server,

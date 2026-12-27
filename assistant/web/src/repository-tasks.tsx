@@ -4,6 +4,7 @@ import {
   type FormEvent,
   type MouseEvent,
   type ReactNode,
+  useEffect,
   useId,
   useRef,
   useState,
@@ -179,15 +180,23 @@ export function TaskControls({
   onChanged,
 }: TaskControlProps & { task: AssistantRepositoryTask }) {
   const [busy, setBusy] = useState(false);
-  const [refusal, setRefusal] = useState<readonly MayReason[]>([]);
+  // A refused Start, shown until what refuses the task changes.
+  const [refusal, setRefusal] = useState<{
+    reasons: readonly MayReason[];
+    blockers: string;
+  } | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
   const confirm = useRef<HTMLDialogElement>(null);
   const titleId = useId();
+  const controls = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (asking) confirm.current?.showModal();
+  }, [asking]);
   const press = async (button: TaskButton) => {
     setBusy(true);
     setFailure(null);
-    setRefusal([]);
+    setRefusal(null);
     try {
       const done = await client.pressTask(
         task.id,
@@ -195,7 +204,11 @@ export function TaskControls({
         button === "start-anyway" ? { anyway: true } : {},
         session.csrfToken,
       );
-      setRefusal(done.refusal);
+      if (done.refusal.length)
+        setRefusal({
+          reasons: done.refusal,
+          blockers: JSON.stringify(done.task.blockers),
+        });
     } catch (error) {
       setFailure(failureNote(error));
     } finally {
@@ -205,16 +218,21 @@ export function TaskControls({
   };
   const buttons = taskButtons(task);
   const note = controlNote(task);
-  const refused = refusal.length ? notStartedNote(refusal) : refusalNote(task);
+  const refused =
+    refusal?.blockers === JSON.stringify(task.blockers)
+      ? notStartedNote(refusal.reasons)
+      : refusalNote(task);
   const links = task.wake?.links ?? task.threadLinks;
   if (!buttons.length && !note && !refused && !failure) return null;
   return (
-    <div className="task-controls">
+    <div className="task-controls" ref={controls} tabIndex={-1}>
       {refused && <div className="metadata task-refusal">{refused}</div>}
       {note && (
         <div className="metadata muted">
           {note}{" "}
-          {(task.stoppingSince !== null || task.wake?.silent) && (
+          {(task.stoppingSince !== null ||
+            task.wake?.silent ||
+            (task.wake && task.wake.status !== "delivered")) && (
             <ThreadLink links={links}>Open in T3 Code</ThreadLink>
           )}
         </div>
@@ -243,10 +261,7 @@ export function TaskControls({
       )}
       {asking && (
         <dialog
-          ref={(dialog) => {
-            confirm.current = dialog;
-            dialog?.showModal();
-          }}
+          ref={confirm}
           className="watch-confirm"
           aria-labelledby={titleId}
           onClose={() => setAsking(false)}
@@ -274,6 +289,8 @@ export function TaskControls({
               variant="destructive"
               onClick={() => {
                 confirm.current?.close();
+                // The Stop button goes with the press, so the task keeps focus.
+                controls.current?.focus();
                 void press("stop");
               }}
             >

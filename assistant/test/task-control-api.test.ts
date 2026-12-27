@@ -11,6 +11,7 @@ import {
 import { repositoryCab, until } from "./fixtures.js";
 
 const api = "/api/assistant/v1";
+type Task = { id: string };
 const minute = 60_000;
 
 async function cab(t: TestContext) {
@@ -124,7 +125,7 @@ test("Start approves a task and wakes the lead; Start anyway only when full slot
   assert.equal(wake!.thread, "lead-thread");
   assert.equal(
     wake!.message,
-    `cab: octo/alpha task "Paint it" (${bare.id}) changed: the operator pressed Start, which approves starting it. Read it with cab_list_tasks and ask cab_may_i before you start or merge; this message authorizes nothing.`,
+    `cab: octo/alpha task "Paint it" (${bare.id}) changed: the operator pressed Start. Read it with cab_list_tasks and ask cab_may_i before you start or merge; this message authorizes nothing.`,
   );
 });
 
@@ -180,6 +181,14 @@ test("Stop refuses a merge from that moment, reads stopping until the thread is 
     { stage: "merging" },
   );
   assert.equal(lifted.status, 409);
+  // Nor swaps the thread "Stopping…" waits on, which would free its slot early.
+  for (const thread of [null, "other"]) {
+    const swapped = await s.agent.post(
+      `${api}/repository-tasks/${task.id}/update`,
+      { thread },
+    );
+    assert.equal(swapped.status, 409, String(thread));
+  }
   await s.update(task.id, { note: "Stopping as asked" });
   const [told] = await s.sent();
   assert.equal(told!.thread, "worker");
@@ -204,7 +213,62 @@ test("Stop refuses a merge from that moment, reads stopping until the thread is 
   assert.equal(resumed.stage, "merging");
   assert.equal(resumed.control, null);
   assert.deepEqual(await s.may(task.id, "merge"), []);
-  assert.match((await s.sent()).at(-1)!.message, /the operator resumed it/);
+  const last = (await s.sent()).at(-1)!;
+  assert.equal(last.thread, "worker");
+  assert.match(last.message, /the operator resumed it/);
+});
+
+test("a task resumed into working is told in its own thread, and a Stop not yet sent is dropped", async (t) => {
+  const { repository, add, press, sent, tools, advance } = await cab(t);
+  await repository();
+  const task = await add({
+    stage: "working",
+    thread: "worker",
+    files: ["a.ts"],
+  });
+  // T3 is away, so the Stop is still unsent when Resume is pressed.
+  await tools.loseEnvironment();
+  await press(task.id, "stop");
+  assert.equal((await press(task.id, "resume")).task.stage, "working");
+  await tools.restoreEnvironment();
+  advance(minute);
+  const [wake, ...more] = await sent();
+  assert.deepEqual(more, []);
+  assert.equal(wake!.thread, "worker");
+  assert.match(wake!.message, /the operator resumed it/);
+});
+
+test("one change that frees several tasks wakes the lead once, naming those still free", async (t) => {
+  const { repository, add, update, sent, tools, advance } = await cab(t);
+  await repository("octo/alpha", { slots: 5 });
+  const first = await add({ stage: "working", files: ["a.ts"] });
+  const waiting = [];
+  for (const file of ["b.ts", "c.ts", "d.ts"])
+    waiting.push(await add({ files: [file], waitsFor: [first.id] }));
+  const [second, third, taken] = waiting as unknown as [Task, Task, Task];
+  await tools.loseEnvironment();
+  await update(first.id, { stage: "done" });
+  // Started by someone else before the message went.
+  await update(taken.id, { stage: "working" });
+  await tools.restoreEnvironment();
+  advance(minute);
+  const [wake, ...more] = await sent();
+  assert.deepEqual(more, []);
+  assert.equal(wake!.thread, "lead-thread");
+  assert.match(wake!.message, new RegExp(`${second.id}.*${third.id}`));
+  assert.doesNotMatch(wake!.message, new RegExp(taken.id));
+});
+
+test("Hold takes back an earlier Start anyway", async (t) => {
+  const { repository, add, press, may, task } = await cab(t);
+  await repository("octo/alpha", { slots: 1 });
+  await add({ stage: "working", files: ["a.ts"] });
+  const next = await add({ files: ["b.ts"] });
+  await press(next.id, "start", { anyway: true });
+  await press(next.id, "hold");
+  await press(next.id, "release");
+  assert.equal((await task(next.id)).startApprovedAt, null);
+  assert.deepEqual(await may(next.id, "start"), ["slots-full"]);
 });
 
 test("Hold and Release, and each button only where it applies", async (t) => {

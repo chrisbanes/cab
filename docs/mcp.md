@@ -1,7 +1,7 @@
 # Asking from an MCP client
 
 `cab-assistant mcp` is an MCP server on stdio. It gives an agent that cab does not run, such
-as Claude Code, Codex or Antigravity, ten tools: `cab_ask` asks you a decision, which shows in Today
+as Claude Code, Codex or Antigravity, eleven tools: `cab_ask` asks you a decision, which shows in Today
 named by the credential that asked it, `cab_notify` posts a Notice, which asks nothing, `cab_wait` waits for your answer, `cab_update`
 changes a decision in place, `cab_withdraw` takes back a decision that no longer matters,
 `cab_list_open` lists what it has asked and posted, `cab_next_check_in` says when you next check in, and `cab_add_task`, `cab_update_task`, `cab_may_i` and `cab_list_tasks` keep [repository tasks](#repository-tasks). An agent ends its turn after

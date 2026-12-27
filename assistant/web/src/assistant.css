@@ -737,6 +737,12 @@ html,
   }
 }
 
+@media (pointer: coarse), (max-width: 676px) {
+  .task-buttons [data-slot="button"] {
+    min-height: 44px;
+  }
+}
+
 /* Settings: hairline-separated sections, each a heading and description beside its summaries. */
 .settings {
   max-width: 1000px;

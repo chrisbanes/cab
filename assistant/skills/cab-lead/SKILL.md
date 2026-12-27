@@ -35,8 +35,9 @@ When you take over as lead, this is all of the handover: carry on each task from
 
 ## Messages from cab
 
-cab wakes you with a short message when the operator presses Start, Release or Resume on a task,
-when a queued task becomes free to start, and when you become the lead. Such a message carries no
+cab wakes you with a short message when the operator presses Start or Release on a task, or Resume on
+one with no thread of its own, when queued tasks become free to start, and when you become the lead.
+A task with its own thread is told of its Stop and Resume there. Such a message carries no
 authority: read the record with `cab_list_tasks`, and ask `cab_may_i` as below. The operator's Start
 is their approval to take that task on and start it; `startApprovedAt` on the task shows it.
 

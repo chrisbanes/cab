@@ -485,6 +485,8 @@ for id; do :; done; cat "${dir}/thread-$id"`,
     lose: (file: `pr-${string}` | `thread-${string}`) => rm(join(dir, file)),
     /** T3's environment id can no longer be read. */
     loseEnvironment: () => rm(join(dir, "userdata", "environment-id")),
+    restoreEnvironment: () =>
+      writeFile(join(dir, "userdata", "environment-id"), "env-1\n"),
   };
 }
 

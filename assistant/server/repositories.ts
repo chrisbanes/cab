@@ -31,6 +31,7 @@ import {
   assistantRepositoryUpdateSchema,
   assistantT3ThreadListResponseSchema,
   type MayReason,
+  mayReasonCodeSchema,
   type RepositoryTaskStage,
   type TaskWake,
   t3IdSchema,
@@ -46,6 +47,7 @@ import { intact, sanitizeText } from "./redaction.js";
 import type { RepositoryFacts } from "./repository-facts.js";
 import {
   type ControlTask,
+  dropPendingWakes,
   enqueueWake,
   mayI,
   type Reason,
@@ -372,6 +374,13 @@ export class Repositories {
             ? "The operator stopped this task in cab. Its stage can't change until they resume it."
             : "The operator held this task in cab. Its stage can't change until they release it.",
         );
+      // "Stopping…" ends when this thread is seen idle, so no agent may swap it for another.
+      if (row.stoppingSince !== null && changes.thread !== undefined)
+        throw new ApiError(
+          409,
+          "conflict",
+          "The operator stopped this task in cab. Its thread can't change until that thread has stopped.",
+        );
       this.check(taskId, row.repositoryId, changes, caller, excluded);
       const at = now();
       db.prepare(
@@ -540,6 +549,13 @@ export class Repositories {
     return this.act(taskId, access, authorized, (row) => {
       if (row.stage !== "queued") return moved;
       this.move(row, "held", { control: "held" });
+      // A Start given before the Hold, "anyway" included, no longer stands, nor does its message.
+      this.options.db
+        .prepare(
+          "UPDATE repository_tasks SET startApprovedAt = NULL, slotsOverride = 0 WHERE id = ?",
+        )
+        .run(taskId);
+      dropPendingWakes(this.options.db, taskId);
       return [];
     });
   }
@@ -590,7 +606,7 @@ export class Repositories {
     return this.act(taskId, access, authorized, (row) => {
       if (row.control !== "stopped") return moved;
       this.move(row, row.resumeStage ?? "queued", { control: null });
-      this.wake(row, "resumed");
+      this.wake(row, "resumed", row.thread);
       return [];
     });
   }
@@ -601,6 +617,7 @@ export class Repositories {
    */
   tick(): void {
     const { db, facts } = this.options;
+    this.dropStaleWakes();
     const stopping = db
       .prepare("SELECT * FROM repository_tasks WHERE stoppingSince IS NOT NULL")
       .all() as unknown as TaskRow[];
@@ -614,6 +631,26 @@ export class Repositories {
             "UPDATE repository_tasks SET stoppingSince = NULL WHERE id = ? AND stoppingSince = ?",
           ).run(row.id, row.stoppingSince);
         });
+  }
+
+  /** Drops an unsent "now free" wake for a task that has since started or been blocked again. */
+  private dropStaleWakes(): void {
+    const { db } = this.options;
+    const pending = db
+      .prepare(
+        `SELECT w.id, w.taskId, w.repositoryId, t.stage FROM task_wakes w JOIN repository_tasks t ON t.id = w.taskId
+          WHERE w.status = 'pending' AND w.reason = 'free'`,
+      )
+      .all() as unknown as (Pick<TaskRow, "repositoryId" | "stage"> & {
+      id: number;
+      taskId: string;
+    })[];
+    for (const wake of pending)
+      if (
+        wake.stage !== "queued" ||
+        this.blocked(wake.repositoryId).has(wake.taskId)
+      )
+        db.prepare("DELETE FROM task_wakes WHERE id = ?").run(wake.id);
   }
 
   /** Every repository in cab with its tasks, for Today: what GitHub and T3 said last, at once. */
@@ -1237,16 +1274,30 @@ function shownReason(
   };
 }
 
+const mergeRefusalSchema = z
+  .object({
+    at: z.number().int(),
+    reasons: z.array(
+      z
+        .object({
+          code: mayReasonCodeSchema,
+          tasks: z.array(z.string().uuid()),
+        })
+        .strict(),
+    ),
+  })
+  .strict();
+
 function shownRefusal(
   row: TaskRow,
   tasks: readonly TaskRow[],
   excluded: readonly string[] | undefined,
 ) {
   if (row.mergeRefusal === null) return null;
-  const { at, reasons } = JSON.parse(row.mergeRefusal) as {
-    at: number;
-    reasons: Reason[];
-  };
+  const { at, reasons } = validated(
+    mergeRefusalSchema,
+    JSON.parse(row.mergeRefusal),
+  );
   return {
     at,
     reasons: reasons.map((reason) => shownReason(reason, tasks, excluded)),

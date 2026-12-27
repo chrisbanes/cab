@@ -575,16 +575,16 @@ every button's route. Each button changes cab's record first, then owes a T3 thr
 | Start | a queued task | records `startApprovedAt`, the operator's approval of the start, and wakes the lead |
 | Start anyway | a queued task only full slots refuse | Start, and full slots no longer refuse this task |
 | Start a task | a repository, with an issue number or a description | adds a queued task, approved, and wakes the lead |
-| Hold | a queued task | `held` |
+| Hold | a queued task | `held`, and drops an earlier Start and its "anyway" |
 | Release | a held task | `queued`, and wakes the lead |
 | Stop | a task under way | `stopped`, and wakes its thread, or the lead without one |
-| Resume | a task the operator stopped | the stage it was stopped in, and wakes the lead |
+| Resume | a task the operator stopped | the stage it was stopped in, and wakes its thread, or the lead without one |
 
 A Start that is refused changes nothing and returns `refusal`, the reasons below. The operator's
 Start ignores `no-files`, which the lead settles by listing the files before it asks "may I?".
 
 A task reads with `control` (`stopped` or `held`: the operator's own, which no agent's update
-lifts — a change of its `stage` is `409 conflict`), `startApprovedAt`, `stoppingSince`, `blockers`
+lifts — a change of its `stage`, or of its `thread` while it is stopping, is `409 conflict`), `startApprovedAt`, `stoppingSince`, `blockers`
 (why a queued task may not start now), `mergeRefused` (the last "may I merge?" answered no, until
 one is answered yes or the stage changes), and `wake`: `{reason, at, status, deliveredAt, silent, links}`,
 the latest message about it, or null. History entries the operator made are `by: "You"`, and
@@ -607,16 +607,19 @@ A task uses a slot while it is planning, working, reviewing or merging, or stopp
 read what an answer said: an agent passes `approval` only when the operator approved. cab enforces
 none of this on GitHub; an agent that doesn't ask can still merge.
 
-**Next start.** When a change frees a queued task that waited, clashed or found no slot, cab wakes
-the lead once for it; a missing file list doesn't count against that.
+**Next start.** When a change frees queued tasks that waited, clashed or found no slot, cab wakes
+the lead with one message naming them; a missing file list doesn't count against that. A task no
+longer free when the message is sent is left out.
 
 **Stopping.** A stopped task with a thread reads `stoppingSince` until T3 has read that thread idle
-since the Stop. cab does not interrupt the thread itself: the web app links to it.
+since the Stop. While T3 can't read the
+thread it stays stopping and keeps its slot; Resume gets out of that. cab does not interrupt the
+thread itself: the web app links to it.
 
 **Wakes.** A wake goes to the T3 thread with `t3 thread send`, retried and given up as a reply is
 ([Outside decisions](#outside-decisions)). It is fixed text naming the repository, the task's id,
 its quoted and redacted title and why, and says it authorizes nothing: the agent reads cab. A
-change of a repository's `leadThread` wakes the new lead. `wake.silent` is true when it was
+button's wake replaces any unsent one about the task. A change of a repository's `leadThread` wakes the new lead. `wake.silent` is true when it was
 delivered more than 10 minutes ago and neither the thread nor the task has moved since.
 
 **What cab reads itself.** Whether a pull request has merged comes from `gh pr view` run as the

@@ -167,7 +167,7 @@ export function storedReply(
 }
 
 const wakeReasons: Record<Exclude<WakeReason, "lead">, string> = {
-  start: "the operator pressed Start, which approves starting it",
+  start: "the operator pressed Start",
   released: "the operator released it",
   resumed: "the operator resumed it",
   stopped: "the operator stopped it; stop work on it and keep what you have",
@@ -175,18 +175,24 @@ const wakeReasons: Record<Exclude<WakeReason, "lead">, string> = {
 };
 
 /**
- * The message that wakes a thread about a task: cab's own words and the task's title, quoted and
- * redacted. It carries no authority, so the agent reads cab before acting.
+ * The message that wakes a thread about its tasks: cab's own words and each title, quoted and
+ * redacted. Only "free" names more than one. It carries no authority, so the agent reads cab before
+ * acting.
  */
 export function wakeText(wake: {
   reason: WakeReason;
   repository: string;
-  task: { id: string; title: string } | null;
+  /** None for a lead taking over. */
+  tasks: readonly { id: string; title: string }[];
   excluded: readonly string[];
 }): string {
-  const about = wake.task
-    ? `${wake.repository} task ${quoted(wake.task.title, 200, wake.excluded)} (${wake.task.id}) changed: ${wakeReasons[wake.reason as keyof typeof wakeReasons]}.`
-    : `you now lead ${wake.repository}.`;
+  const named = wake.tasks.map(
+    ({ id, title }) => `task ${quoted(title, 200, wake.excluded)} (${id})`,
+  );
+  const about =
+    wake.reason === "lead"
+      ? `you now lead ${wake.repository}.`
+      : `${wake.repository} ${named.join(", ")} changed: ${wakeReasons[wake.reason]}.`;
   return `cab: ${about} Read it with cab_list_tasks and ask cab_may_i before you start or merge; this message authorizes nothing.`;
 }
 
@@ -323,34 +329,49 @@ export class Replies {
           WHERE w.status = 'pending' AND w.nextAttemptAt <= ? ORDER BY w.nextAttemptAt, w.id`,
       )
       .all(this.options.now()) as unknown as DueWake[];
+    // The tasks one lead has had freed go in one message.
+    const messages = new Map<string, DueWake[]>();
     for (const wake of due) {
+      const key =
+        wake.reason === "free"
+          ? `free ${wake.repository} ${wake.thread}`
+          : String(wake.id);
+      messages.set(key, [...(messages.get(key) ?? []), wake]);
+    }
+    for (const wakes of messages.values()) {
       if (this.stopping.signal.aborted) return;
-      const attempt = await this.attemptWake(wake);
+      const attempt = await this.attemptWake(wakes);
       const now = this.options.now();
-      const update = (set: string, ...values: (string | number)[]) =>
-        db
-          .prepare(
-            `UPDATE task_wakes SET attempts = attempts + 1, ${set} WHERE id = ? AND status = 'pending'`,
-          )
-          .run(...values, wake.id);
-      if (attempt.kind === "delivered")
-        update("status = 'delivered', deliveredAt = ?", now);
-      else if (
-        attempt.kind === "failed" ||
-        now - wake.createdAt >= replyWindowMs
-      )
-        update("status = 'failed', failure = ?", attempt.reason);
-      else
-        update(
-          "nextAttemptAt = ?",
-          nextAttemptAt(now, wake.attempts, wake.createdAt),
-        );
+      for (const wake of wakes) {
+        const update = (set: string, ...values: (string | number)[]) =>
+          db
+            .prepare(
+              `UPDATE task_wakes SET attempts = attempts + 1, ${set} WHERE id = ? AND status = 'pending'`,
+            )
+            .run(...values, wake.id);
+        if (attempt.kind === "delivered")
+          update("status = 'delivered', deliveredAt = ?", now);
+        else if (
+          attempt.kind === "failed" ||
+          now - wake.createdAt >= replyWindowMs
+        )
+          update("status = 'failed', failure = ?", attempt.reason);
+        else
+          update(
+            "nextAttemptAt = ?",
+            nextAttemptAt(now, wake.attempts, wake.createdAt),
+          );
+      }
     }
   }
 
-  private async attemptWake(wake: DueWake): Promise<Attempt> {
+  /** One message for `wakes`, which share a thread, a repository and a reason. */
+  private async attemptWake(wakes: readonly DueWake[]): Promise<Attempt> {
+    const [wake] = wakes as [DueWake, ...DueWake[]];
     if (wake.removedAt !== null) return failed("repository removed");
-    if (this.options.now() - wake.createdAt >= replyWindowMs)
+    // The newest decides, so one old wake doesn't take the others with it.
+    const newest = Math.max(...wakes.map(({ createdAt }) => createdAt));
+    if (this.options.now() - newest >= replyWindowMs)
       return failed("not delivered within a day");
     const excluded = this.excluded();
     if (!excluded) return retry("secrets unreadable");
@@ -359,10 +380,9 @@ export class Replies {
       message = wakeText({
         reason: wake.reason,
         repository: wake.repository,
-        task:
-          wake.taskId === null
-            ? null
-            : { id: wake.taskId, title: wake.title ?? "" },
+        tasks: wakes.flatMap(({ taskId, title }) =>
+          taskId === null ? [] : [{ id: taskId, title: title ?? "" }],
+        ),
         excluded,
       });
     } catch {
