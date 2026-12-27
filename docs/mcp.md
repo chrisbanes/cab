@@ -169,6 +169,9 @@ claude plugin marketplace add chrisbanes/cab   # or /plugin marketplace add chri
 claude plugin install cab@cab                  # or /plugin install cab@cab
 ```
 
+Claude Code may warn that the plugin's packages were not installed; the warning is harmless,
+because the skills need no packages.
+
 In Codex:
 
 ```sh
@@ -180,7 +183,7 @@ The skills are listed as `cab:cab-lead` and `cab:cab-task`. Remove any copies or
 `cab-lead` and `cab-task` that you made by hand in `~/.claude/skills/` or `~/.codex/skills/`.
 
 The marketplace follows `main`, so the skills can be newer than the `cab-assistant` you run.
-To update them, then restart the agent:
+To update them, run these commands, then restart the agent:
 
 ```sh
 # Claude Code
