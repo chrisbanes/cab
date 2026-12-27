@@ -578,7 +578,7 @@ every button's route. Each button changes cab's record first, then owes a T3 thr
 | Hold | a queued task | `held`, and drops an earlier Start and its "anyway" |
 | Release | a held task | `queued`, and wakes the lead |
 | Stop | a task under way | `stopped`, and wakes its thread, or the lead without one |
-| Resume | a task the operator stopped | the stage it was stopped in, and wakes its thread, or the lead without one |
+| Resume | a task the operator stopped | the stage it was stopped in, and wakes its thread, or the lead without one; refused with `files-clash` while another slot-using task holds one of its files |
 
 A Start that is refused changes nothing and returns `refusal`, the reasons below. The operator's
 Start ignores `no-files`, which the lead settles by listing the files before it asks "may I?".
@@ -599,7 +599,7 @@ a Start's `changes` hold `approval: "start" | "start-anyway"`.
 | `finished` | start, merge | it is done or cancelled |
 | `slots-full` | start | as many tasks as `slots` use one, and the operator didn't start it anyway |
 | `waiting-for` | start | a task it waits for isn't done; `tasks` names them |
-| `files-clash` | start | one of its files equals, holds or lies in one of a slot-using task's; `tasks` names them |
+| `files-clash` | start | one of its files equals, holds or lies in one of a slot-using task's, compared as normalised paths from the root (`.` holds everything); `tasks` names them |
 | `no-files` | start | it lists no files |
 | `needs-approval` | merge | `mergeWithoutAsking` is false and `approval` isn't the id of an answered question about this task |
 
@@ -619,7 +619,8 @@ thread itself: the web app links to it.
 **Wakes.** A wake goes to the T3 thread with `t3 thread send`, retried and given up as a reply is
 ([Outside decisions](#outside-decisions)). It is fixed text naming the repository, the task's id,
 its quoted and redacted title and why, and says it authorizes nothing: the agent reads cab. A
-button's wake replaces any unsent one about the task. A change of a repository's `leadThread` wakes the new lead. `wake.silent` is true when it was
+button's wake replaces any unsent one about the task. A wake for the lead goes to whoever leads when
+it is sent. A change of a repository's `leadThread` wakes the new lead. `wake.silent` is true when it was
 delivered more than 10 minutes ago and neither the thread nor the task has moved since.
 
 **What cab reads itself.** Whether a pull request has merged comes from `gh pr view` run as the

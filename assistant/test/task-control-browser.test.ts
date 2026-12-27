@@ -66,6 +66,8 @@ async function pressThrough(page: Page) {
   await button(page, "Start", "Light the sign").click();
   await page.getByText(/^Not started: .*it waits for “Fix the sign”/).waitFor();
   await button(page, "Hold", "Paint the door").click();
+  // The pressed button is gone; the task keeps keyboard focus.
+  await page.locator(".task-controls:focus").first().waitFor();
   await button(page, "Release", "Paint the door").click();
   await button(page, "Start anyway", "Paint the door").click();
   await page.getByText("You approved its start.").waitFor();

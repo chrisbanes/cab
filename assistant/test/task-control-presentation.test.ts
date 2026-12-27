@@ -4,9 +4,9 @@ import type { MayReason } from "../server/contracts.js";
 import {
   controlNote,
   newTaskFrom,
-  notStartedNote,
   reasonWords,
   refusalNote,
+  refusedNote,
   stopWords,
   taskButtons,
 } from "../web/src/task-control-presentation.js";
@@ -41,9 +41,10 @@ test("each refusal reason is said in plain words", () => {
     ],
   );
   assert.equal(
-    notStartedNote([reason("slots-full"), reason("held")]),
+    refusedNote("start", [reason("slots-full"), reason("held")]),
     "Not started: all its repository's slots are full; it is held.",
   );
+  assert.match(refusedNote("resume", [reason("held")]), /^Not resumed: /);
   assert.equal(
     refusalNote({ blockers: [reason("no-files")], mergeRefused: null }),
     "Can't start yet: it lists no files yet.",
@@ -126,6 +127,8 @@ test("a task says it is stopping, or that its agent hasn't reacted", () => {
 test("Start a task reads an issue number or a description", () => {
   assert.deepEqual(newTaskFrom(" #12 "), { issue: 12 });
   assert.deepEqual(newTaskFrom("12"), { issue: 12 });
+  assert.deepEqual(newTaskFrom("#2147483647"), { issue: 2147483647 });
+  assert.deepEqual(newTaskFrom("#2147483648"), { title: "#2147483648" });
   assert.deepEqual(newTaskFrom("Fix 12 lights"), { title: "Fix 12 lights" });
   assert.equal(newTaskFrom("  "), null);
 });

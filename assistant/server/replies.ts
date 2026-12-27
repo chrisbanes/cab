@@ -186,13 +186,15 @@ export function wakeText(wake: {
   tasks: readonly { id: string; title: string }[];
   excluded: readonly string[];
 }): string {
+  const repository = sanitizeText(wake.repository, wake.excluded);
+  if (repository === undefined) throw new Unredactable();
   const named = wake.tasks.map(
     ({ id, title }) => `task ${quoted(title, 200, wake.excluded)} (${id})`,
   );
   const about =
     wake.reason === "lead"
-      ? `you now lead ${wake.repository}.`
-      : `${wake.repository} ${named.join(", ")} changed: ${wakeReasons[wake.reason]}.`;
+      ? `you now lead ${repository}.`
+      : `${repository} ${named.join(", ")} changed: ${wakeReasons[wake.reason]}.`;
   return `cab: ${about} Read it with cab_list_tasks and ask cab_may_i before you start or merge; this message authorizes nothing.`;
 }
 
@@ -319,55 +321,90 @@ export class Replies {
   }
 
   private async sendWakes(): Promise<void> {
-    const { db } = this.options;
-    const due = db
+    const due = this.options.db
       .prepare(
-        `SELECT w.id, w.thread, w.reason, w.attempts, w.createdAt, w.taskId,
-          r.name AS repository, r.removedAt, t.title
-          FROM task_wakes w JOIN repositories r ON r.id = w.repositoryId
-          LEFT JOIN repository_tasks t ON t.id = w.taskId
-          WHERE w.status = 'pending' AND w.nextAttemptAt <= ? ORDER BY w.nextAttemptAt, w.id`,
+        `SELECT id, repositoryId, reason FROM task_wakes
+          WHERE status = 'pending' AND nextAttemptAt <= ? ORDER BY nextAttemptAt, id`,
       )
-      .all(this.options.now()) as unknown as DueWake[];
+      .all(this.options.now()) as {
+      id: number;
+      repositoryId: string;
+      reason: WakeReason;
+    }[];
     // The tasks one lead has had freed go in one message.
-    const messages = new Map<string, DueWake[]>();
-    for (const wake of due) {
-      const key =
-        wake.reason === "free"
-          ? `free ${wake.repository} ${wake.thread}`
-          : String(wake.id);
-      messages.set(key, [...(messages.get(key) ?? []), wake]);
+    const messages = new Map<string, number[]>();
+    for (const { id, repositoryId, reason } of due) {
+      const key = reason === "free" ? `free ${repositoryId}` : String(id);
+      messages.set(key, [...(messages.get(key) ?? []), id]);
     }
-    for (const wakes of messages.values()) {
+    for (const ids of messages.values()) {
       if (this.stopping.signal.aborted) return;
-      const attempt = await this.attemptWake(wakes);
-      const now = this.options.now();
-      for (const wake of wakes) {
-        const update = (set: string, ...values: (string | number)[]) =>
-          db
-            .prepare(
-              `UPDATE task_wakes SET attempts = attempts + 1, ${set} WHERE id = ? AND status = 'pending'`,
-            )
-            .run(...values, wake.id);
-        if (attempt.kind === "delivered")
-          update("status = 'delivered', deliveredAt = ?", now);
-        else if (
-          attempt.kind === "failed" ||
-          now - wake.createdAt >= replyWindowMs
-        )
-          update("status = 'failed', failure = ?", attempt.reason);
-        else
-          update(
-            "nextAttemptAt = ?",
-            nextAttemptAt(now, wake.attempts, wake.createdAt),
-          );
-      }
+      await this.sendWake(ids);
+    }
+  }
+
+  /** The wakes among `ids` still owed, each with the thread it goes to now. */
+  private owedWakes(ids: readonly number[]): DueWake[] {
+    // What happened during an earlier send may have overtaken one.
+    this.options.tick?.();
+    const read = this.options.db.prepare(
+      `SELECT w.id, COALESCE(w.thread, r.leadThread) AS thread, w.reason, w.attempts, w.createdAt,
+        w.taskId, r.name AS repository, r.removedAt, t.title
+        FROM task_wakes w JOIN repositories r ON r.id = w.repositoryId
+        LEFT JOIN repository_tasks t ON t.id = w.taskId
+        WHERE w.id = ? AND w.status = 'pending'`,
+    );
+    return ids.flatMap(
+      (id) => (read.get(id) as DueWake | undefined) ?? ([] as DueWake[]),
+    );
+  }
+
+  /** Sends one message for those of `ids` still owed, and records what came of it. */
+  private async sendWake(ids: readonly number[]): Promise<void> {
+    const settings = this.options.t3();
+    const environmentId = await t3EnvironmentId(settings);
+    // Read after the last wait before the send.
+    const wakes = this.owedWakes(ids);
+    const [wake] = wakes;
+    if (!wake) return;
+    const attempt = await this.attemptWake(
+      wake,
+      wakes,
+      settings,
+      environmentId,
+    );
+    const now = this.options.now();
+    for (const { id, thread, attempts, createdAt } of wakes) {
+      const update = (set: string, ...values: (string | number)[]) =>
+        this.options.db
+          .prepare(
+            `UPDATE task_wakes SET attempts = attempts + 1, ${set} WHERE id = ? AND status = 'pending'`,
+          )
+          .run(...values, id);
+      // A settled wake keeps the thread it went to.
+      if (attempt.kind === "delivered")
+        update(
+          "status = 'delivered', thread = ?, deliveredAt = ?",
+          thread,
+          now,
+        );
+      else if (attempt.kind === "failed" || now - createdAt >= replyWindowMs)
+        update(
+          "status = 'failed', thread = ?, failure = ?",
+          thread,
+          attempt.reason,
+        );
+      else update("nextAttemptAt = ?", nextAttemptAt(now, attempts, createdAt));
     }
   }
 
   /** One message for `wakes`, which share a thread, a repository and a reason. */
-  private async attemptWake(wakes: readonly DueWake[]): Promise<Attempt> {
-    const [wake] = wakes as [DueWake, ...DueWake[]];
+  private async attemptWake(
+    wake: DueWake,
+    wakes: readonly DueWake[],
+    settings: T3Settings,
+    environmentId: string | undefined,
+  ): Promise<Attempt> {
     if (wake.removedAt !== null) return failed("repository removed");
     // The newest decides, so one old wake doesn't take the others with it.
     const newest = Math.max(...wakes.map(({ createdAt }) => createdAt));
@@ -375,21 +412,23 @@ export class Replies {
       return failed("not delivered within a day");
     const excluded = this.excluded();
     if (!excluded) return retry("secrets unreadable");
+    // A task freed twice before the message went is named once.
+    const tasks = new Map(
+      wakes.flatMap(({ taskId, title }) =>
+        taskId === null ? [] : [[taskId, title ?? ""] as const],
+      ),
+    );
     let message: string;
     try {
       message = wakeText({
         reason: wake.reason,
         repository: wake.repository,
-        tasks: wakes.flatMap(({ taskId, title }) =>
-          taskId === null ? [] : [{ id: taskId, title: title ?? "" }],
-        ),
+        tasks: [...tasks].map(([id, title]) => ({ id, title })),
         excluded,
       });
     } catch {
       return failed("message could not be redacted");
     }
-    const settings = this.options.t3();
-    const environmentId = await t3EnvironmentId(settings);
     if (environmentId === undefined)
       return retry("T3's environment id unreadable");
     return sendT3(

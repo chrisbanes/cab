@@ -1,3 +1,4 @@
+import { posix } from "node:path";
 import {
   type MayReasonCode,
   type RepositoryTaskStage,
@@ -26,7 +27,9 @@ export interface Reason {
 export const usesSlot = (task: Pick<ControlTask, "stage" | "stoppingSince">) =>
   underWayStages.has(task.stage) || task.stoppingSince !== null;
 
-const path = (file: string) => file.replace(/^(\.\/)+/, "").replace(/\/+$/, "");
+/** A listed file as a path from the repository's root, which is "". */
+const path = (file: string) =>
+  posix.normalize(`/${file}`).replace(/^\/|\/$/g, "");
 
 /** Whether two lists of files share one, or a directory holding one. */
 export function filesClash(a: readonly string[], b: readonly string[]) {
@@ -35,7 +38,12 @@ export function filesClash(a: readonly string[], b: readonly string[]) {
     .map(path)
     .some((x) =>
       others.some(
-        (y) => x === y || x.startsWith(`${y}/`) || y.startsWith(`${x}/`),
+        (y) =>
+          x === y ||
+          x === "" ||
+          y === "" ||
+          x.startsWith(`${y}/`) ||
+          y.startsWith(`${x}/`),
       ),
     );
 }
@@ -111,7 +119,8 @@ export function enqueueWake(
   wake: {
     repositoryId: string;
     taskId: string | null;
-    thread: string;
+    /** Null for the repository's lead at the time of sending. */
+    thread: string | null;
     reason: WakeReason;
   },
   now: number,

@@ -36,8 +36,8 @@ import {
 import {
   controlNote,
   newTaskFrom,
-  notStartedNote,
   refusalNote,
+  refusedNote,
   stopWords,
   type TaskButton,
   taskButtonLabels,
@@ -180,11 +180,26 @@ export function TaskControls({
   onChanged,
 }: TaskControlProps & { task: AssistantRepositoryTask }) {
   const [busy, setBusy] = useState(false);
-  // A refused Start, shown until what refuses the task changes.
+  // A refused Start or Resume, shown until what refuses the task changes.
   const [refusal, setRefusal] = useState<{
+    button: TaskButton;
     reasons: readonly MayReason[];
-    blockers: string;
+    standing: string;
   } | null>(null);
+  /** What a refusal by `reasons` rests on: the blockers, and where the tasks named are. */
+  const standing = (
+    blockers: AssistantRepositoryTask["blockers"],
+    reasons: readonly MayReason[],
+  ) =>
+    JSON.stringify([
+      blockers,
+      reasons.flatMap((reason) =>
+        reason.tasks.map(({ id }) => {
+          const other = tasks.find((candidate) => candidate.id === id);
+          return [other?.stage, other?.stoppingSince];
+        }),
+      ),
+    ]);
   const [failure, setFailure] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
   const confirm = useRef<HTMLDialogElement>(null);
@@ -197,6 +212,8 @@ export function TaskControls({
     setBusy(true);
     setFailure(null);
     setRefusal(null);
+    // The pressed button goes, or is disabled, so the task keeps focus.
+    controls.current?.focus();
     try {
       const done = await client.pressTask(
         task.id,
@@ -206,8 +223,9 @@ export function TaskControls({
       );
       if (done.refusal.length)
         setRefusal({
+          button,
           reasons: done.refusal,
-          blockers: JSON.stringify(done.task.blockers),
+          standing: standing(done.task.blockers, done.refusal),
         });
     } catch (error) {
       setFailure(failureNote(error));
@@ -219,24 +237,27 @@ export function TaskControls({
   const buttons = taskButtons(task);
   const note = controlNote(task);
   const refused =
-    refusal?.blockers === JSON.stringify(task.blockers)
-      ? notStartedNote(refusal.reasons)
+    refusal && refusal.standing === standing(task.blockers, refusal.reasons)
+      ? refusedNote(refusal.button, refusal.reasons)
       : refusalNote(task);
   const links = task.wake?.links ?? task.threadLinks;
   if (!buttons.length && !note && !refused && !failure) return null;
   return (
     <div className="task-controls" ref={controls} tabIndex={-1}>
-      {refused && <div className="metadata task-refusal">{refused}</div>}
-      {note && (
-        <div className="metadata muted">
-          {note}{" "}
-          {(task.stoppingSince !== null ||
-            task.wake?.silent ||
-            (task.wake && task.wake.status !== "delivered")) && (
-            <ThreadLink links={links}>Open in T3 Code</ThreadLink>
-          )}
-        </div>
-      )}
+      {/* Mounted before its text arrives, so a screen reader hears it. */}
+      <div role="status">
+        {refused && <div className="metadata task-refusal">{refused}</div>}
+        {note && (
+          <div className="metadata muted">
+            {note}{" "}
+            {(task.stoppingSince !== null ||
+              task.wake?.silent ||
+              (task.wake && task.wake.status !== "delivered")) && (
+              <ThreadLink links={links}>Open in T3 Code</ThreadLink>
+            )}
+          </div>
+        )}
+      </div>
       <div className="metadata" role="status">
         {failure}
       </div>
@@ -289,8 +310,6 @@ export function TaskControls({
               variant="destructive"
               onClick={() => {
                 confirm.current?.close();
-                // The Stop button goes with the press, so the task keeps focus.
-                controls.current?.focus();
                 void press("stop");
               }}
             >

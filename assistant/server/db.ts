@@ -451,11 +451,13 @@ export const migrations: readonly string[] = [
   ALTER TABLE repository_task_events_new RENAME TO repository_task_events;
   CREATE INDEX repository_task_events_task ON repository_task_events(taskId);
   CREATE TABLE task_wakes (
-    id INTEGER PRIMARY KEY,
+    -- Never reused: a send in flight marks its own row delivered by id.
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
     repositoryId TEXT NOT NULL REFERENCES repositories(id),
     -- Null for a lead taking over the repository.
     taskId TEXT REFERENCES repository_tasks(id),
-    thread TEXT NOT NULL,
+    -- Null for the repository's lead, whoever that is when it is sent.
+    thread TEXT,
     reason TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','delivered','failed')),
     attempts INTEGER NOT NULL DEFAULT 0,

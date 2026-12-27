@@ -1763,8 +1763,9 @@ html,
 .today-rows .task-controls {
   padding-inline: var(--space-8);
 }
+/* Takes no room while empty, and stays in the tree to be announced. */
 .task-controls [role="status"]:empty {
-  display: none;
+  position: absolute;
 }
 .task-refusal {
   color: var(--risk);

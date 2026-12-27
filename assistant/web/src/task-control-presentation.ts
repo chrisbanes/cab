@@ -41,9 +41,12 @@ export function refusalNote(
     : null;
 }
 
-/** What a Start that changed nothing says. */
-export const notStartedNote = (reasons: readonly MayReason[]) =>
-  `Not started: ${reasonsWords(reasons)}.`;
+/** What a Start or Resume that changed nothing says. */
+export const refusedNote = (
+  button: TaskButton,
+  reasons: readonly MayReason[],
+) =>
+  `Not ${button === "resume" ? "resumed" : "started"}: ${reasonsWords(reasons)}.`;
 
 export type TaskButton =
   "start" | "start-anyway" | "hold" | "release" | "stop" | "resume";
@@ -126,8 +129,9 @@ export function newTaskFrom(
   text: string,
 ): { issue: number } | { title: string } | null {
   const given = text.trim();
-  const issue = /^#?([1-9]\d{0,8})$/.exec(given)?.[1];
-  if (issue) return { issue: Number(issue) };
+  const issue = Number(/^#?([1-9]\d{0,9})$/.exec(given)?.[1]);
+  // The server's bound on an issue number.
+  if (issue <= 2_147_483_647) return { issue };
   return given ? { title: given } : null;
 }
 

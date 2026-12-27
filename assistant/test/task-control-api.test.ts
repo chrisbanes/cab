@@ -8,6 +8,7 @@ import {
   type AssistantRepositoryTaskMay,
   type MayReasonCode,
 } from "../server/contracts.js";
+import { wakeText } from "../server/replies.js";
 import { repositoryCab, until } from "./fixtures.js";
 
 const api = "/api/assistant/v1";
@@ -248,6 +249,9 @@ test("one change that frees several tasks wakes the lead once, naming those stil
   const [second, third, taken] = waiting as unknown as [Task, Task, Task];
   await tools.loseEnvironment();
   await update(first.id, { stage: "done" });
+  // Blocked and freed again before the message went, so owed twice.
+  await update(second.id, { waitsFor: [taken.id] });
+  await update(second.id, { waitsFor: [] });
   // Started by someone else before the message went.
   await update(taken.id, { stage: "working" });
   await tools.restoreEnvironment();
@@ -257,6 +261,90 @@ test("one change that frees several tasks wakes the lead once, naming those stil
   assert.equal(wake!.thread, "lead-thread");
   assert.match(wake!.message, new RegExp(`${second.id}.*${third.id}`));
   assert.doesNotMatch(wake!.message, new RegExp(taken.id));
+  assert.equal(wake!.message.split(second.id).length, 2);
+});
+
+test("a wake replaced or withdrawn during a send is not marked by it, nor sent", async (t) => {
+  const { repository, add, press, sent, tools } = await cab(t);
+  await repository();
+  const working = await add({
+    stage: "working",
+    thread: "worker",
+    files: ["a.ts"],
+  });
+  const next = await add({ files: ["b.ts"] });
+  await tools.holdSends();
+  await press(working.id, "stop");
+  await until(() => tools.sending());
+  // Queued behind the Stop in flight: one is replaced by Resume, the other withdrawn by Hold.
+  await press(working.id, "resume");
+  await press(next.id, "start");
+  await press(next.id, "hold");
+  await tools.releaseSends();
+  assert.deepEqual(
+    (await sent()).map(({ message }) => message.split(": ")[2]?.split(";")[0]),
+    [
+      "the operator stopped it",
+      "the operator resumed it. Read it with cab_list_tasks and ask cab_may_i before you start or merge",
+    ],
+  );
+});
+
+test("a wake owed to the lead goes to whoever leads when it is sent", async (t) => {
+  const { repository, add, press, operator, sent, tools, advance } =
+    await cab(t);
+  const { id } = await repository();
+  const task = await add({ files: ["a.ts"] });
+  await tools.loseEnvironment();
+  await press(task.id, "start");
+  for (const leadThread of ["second-lead", "third-lead"])
+    await operator.post(`${api}/repositories/${id}`, {
+      slots: 3,
+      mergeWithoutAsking: false,
+      leadThread,
+    });
+  await tools.restoreEnvironment();
+  advance(minute);
+  assert.deepEqual(
+    (await sent()).map(({ thread }) => thread),
+    ["third-lead", "third-lead"],
+  );
+});
+
+test("equivalent paths clash, and Resume waits for another task to give its files back", async (t) => {
+  const { repository, add, press, may, update, task } = await cab(t);
+  await repository();
+  const first = await add({
+    stage: "working",
+    files: ["src/a.ts"],
+  });
+  for (const file of ["src/./a.ts", "/src//a.ts", "lib/../src/a.ts", "."]) {
+    const same = await add({ files: [file] });
+    assert.deepEqual(await may(same.id, "start"), ["files-clash"], file);
+  }
+  const sibling = await add({ files: ["src/a.tsx"] });
+  assert.deepEqual(await may(sibling.id, "start"), []);
+  await press(first.id, "stop");
+  const taker = await add({ files: ["src/a.ts"] });
+  await update(taker.id, { stage: "working" });
+  const refused = await press(first.id, "resume");
+  assert.deepEqual(
+    refused.refusal.map(({ code, tasks }) => [code, tasks.map((o) => o.id)]),
+    [["files-clash", [taker.id]]],
+  );
+  assert.equal((await task(first.id)).control, "stopped");
+  await update(taker.id, { stage: "done" });
+  assert.equal((await press(first.id, "resume")).task.stage, "working");
+});
+
+test("a wake redacts the repository's name", () => {
+  const text = wakeText({
+    reason: "lead",
+    repository: "octo/hunter2-secret",
+    tasks: [],
+    excluded: ["hunter2-secret"],
+  });
+  assert.doesNotMatch(text, /hunter2/);
 });
 
 test("Hold takes back an earlier Start anyway", async (t) => {

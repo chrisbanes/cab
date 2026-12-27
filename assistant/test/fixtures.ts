@@ -429,7 +429,9 @@ f="${dir}/list-$(printf %s "$p" | tr / _)"
 [ -e "$f" ] || { echo "No T3 Code project matches '$p'. Pass a project id or a path inside a project." >&2; exit 1; }
 cat "$f"; exit; fi
 if [ "$2" = send ]; then while [ "$1" != -- ]; do shift; done
-printf '%s\\t%s\\n' "$2" "$(cat | tr '\\n' ' ')" >> "${dir}/sent"; exit; fi
+message="$(cat | tr '\\n' ' ')"; : > "${dir}/sending"
+while [ -e "${dir}/hold" ]; do sleep 0.05; done
+printf '%s\\t%s\\n' "$2" "$message" >> "${dir}/sent"; exit; fi
 for id; do :; done; cat "${dir}/thread-$id"`,
   );
   return {
@@ -481,6 +483,15 @@ for id; do :; done; cat "${dir}/thread-$id"`,
           return { thread: thread!, message: message!.trim() };
         });
     },
+    /** Keeps sends from finishing until `releaseSends`. */
+    holdSends: () => writeFile(join(dir, "hold"), ""),
+    releaseSends: () => rm(join(dir, "hold")),
+    /** A send has begun. */
+    sending: () =>
+      readFile(join(dir, "sending")).then(
+        () => true,
+        () => false,
+      ),
     /** The pull request or thread can no longer be read. */
     lose: (file: `pr-${string}` | `thread-${string}`) => rm(join(dir, file)),
     /** T3's environment id can no longer be read. */

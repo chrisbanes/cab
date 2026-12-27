@@ -30,7 +30,7 @@ A Stop left the task "Stopping…" with a link to its thread until T3 read the t
 ## Wake paths after review, 2026-12-27
 
 The review changed two wake paths, run again the same way on a fresh data directory with two new
-disposable threads:
+disposable threads, on the tree committed as `98e939903c`:
 
 - One change (a task marked done) freed two queued tasks. The lead got one message naming both and
   `cab_may_i` allowed each.

@@ -49,10 +49,12 @@ import {
   type ControlTask,
   dropPendingWakes,
   enqueueWake,
+  filesClash,
   mayI,
   type Reason,
   standing,
   type WakeReason,
+  usesSlot,
 } from "./task-control.js";
 
 /** How long a lead and its tasks' threads may be still before the lead reads quiet. */
@@ -229,17 +231,17 @@ export class Repositories {
           id,
         );
       if (!changes) throw new ApiError(404, "not-found");
-      if (prior?.leadThread !== request.leadThread)
+      if (prior?.leadThread !== request.leadThread) {
+        // An unsent one would reach the new lead twice.
+        db.prepare(
+          "DELETE FROM task_wakes WHERE repositoryId = ? AND reason = 'lead' AND status = 'pending'",
+        ).run(id);
         enqueueWake(
           db,
-          {
-            repositoryId: id,
-            taskId: null,
-            thread: request.leadThread,
-            reason: "lead",
-          },
+          { repositoryId: id, taskId: null, thread: null, reason: "lead" },
           now(),
         );
+      }
     });
     return this.response(id);
   }
@@ -605,6 +607,17 @@ export class Repositories {
     z.object({}).strict().parse(input);
     return this.act(taskId, access, authorized, (row) => {
       if (row.control !== "stopped") return moved;
+      // Its files may have been handed to another task since the Stop.
+      const clashes = this.all(row.repositoryId)
+        .map(controlled)
+        .filter(
+          (other) =>
+            other.id !== taskId &&
+            usesSlot(other) &&
+            filesClash(controlled(row).files, other.files),
+        );
+      if (clashes.length)
+        return [{ code: "files-clash", tasks: clashes.map(({ id }) => id) }];
       this.move(row, row.resumeStage ?? "queued", { control: null });
       this.wake(row, "resumed", row.thread);
       return [];
@@ -844,7 +857,7 @@ export class Repositories {
     );
   }
 
-  /** Records a wake for `thread`, the task's own, or else its repository's lead. */
+  /** Records a wake for `thread`, the task's own, or else its repository's lead when sent. */
   private wake(
     row: TaskRow,
     reason: WakeReason,
@@ -855,7 +868,7 @@ export class Repositories {
       {
         repositoryId: row.repositoryId,
         taskId: row.id,
-        thread: thread ?? this.repository(row).leadThread,
+        thread,
         reason,
       },
       this.options.now(),
@@ -1176,7 +1189,9 @@ export class Repositories {
     const { db, now, facts } = this.options;
     const wake = db
       .prepare(
-        "SELECT thread, reason, status, createdAt, deliveredAt FROM task_wakes WHERE taskId = ? ORDER BY id DESC LIMIT 1",
+        `SELECT COALESCE(w.thread, r.leadThread) AS thread, w.reason, w.status, w.createdAt, w.deliveredAt
+          FROM task_wakes w JOIN repositories r ON r.id = w.repositoryId
+          WHERE w.taskId = ? ORDER BY w.id DESC LIMIT 1`,
       )
       .get(row.id) as
       | (Pick<TaskWake, "reason" | "status" | "deliveredAt"> & {
