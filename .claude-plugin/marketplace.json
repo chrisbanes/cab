@@ -1,0 +1,14 @@
+{
+  "name": "cab",
+  "owner": { "name": "chrisbanes" },
+  "description": "Skills for repository tasks kept in cab",
+  "plugins": [
+    {
+      "name": "cab",
+      "source": "./",
+      "strict": false,
+      "description": "Lead and task skills for repository tasks kept in cab",
+      "skills": ["./assistant/skills/cab-lead", "./assistant/skills/cab-task"]
+    }
+  ]
+}

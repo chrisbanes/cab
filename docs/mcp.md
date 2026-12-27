@@ -161,12 +161,37 @@ guidance's asks fall back to asking without a source.
 Two more skills ship in the package for [repository tasks](#repository-tasks):
 [`cab-lead`](../assistant/skills/cab-lead/SKILL.md) for the thread that leads a repository, and
 [`cab-task`](../assistant/skills/cab-task/SKILL.md) for one that does a task. They cover GitHub and
-T3 Code only. `connect` installs neither. To use them, copy or link both directories into the
-agent's skills directory, such as `~/.claude/skills/` or `~/.codex/skills/`:
+T3 Code only. `connect` installs neither. Both come in one plugin, `cab`, from this repository's
+marketplace. In Claude Code:
 
 ```sh
-mkdir -p ~/.claude/skills
-cp -R "$(npm root -g)/@chrisbanes/cab/assistant/skills/"cab-{lead,task} ~/.claude/skills/
+claude plugin marketplace add chrisbanes/cab   # or /plugin marketplace add chrisbanes/cab
+claude plugin install cab@cab                  # or /plugin install cab@cab
+```
+
+Claude Code may warn that the plugin's packages were not installed; the warning is harmless,
+because the skills need no packages.
+
+In Codex:
+
+```sh
+codex plugin marketplace add chrisbanes/cab
+codex plugin add cab@cab
+```
+
+The skills are listed as `cab:cab-lead` and `cab:cab-task`. Remove any copies or links of
+`cab-lead` and `cab-task` that you made by hand in `~/.claude/skills/` or `~/.codex/skills/`.
+
+The marketplace follows `main`, so the skills can be newer than the `cab-assistant` you run.
+To update them, run these commands, then restart the agent:
+
+```sh
+# Claude Code
+claude plugin marketplace update cab
+claude plugin update cab@cab
+
+# Codex
+codex plugin marketplace upgrade cab
 ```
 
 ## Credential and address
