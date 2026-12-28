@@ -9,13 +9,13 @@ const buttonVariants = cva(
     variants: {
       variant: {
         default:
-          "border-(--accent-fill-border) bg-primary text-primary-foreground hover:bg-(--accent-fill-hover)",
+          "border-(--accent-fill-border) bg-primary bg-(image:--enamel) text-primary-foreground shadow-(--enamel-shadow) hover:bg-(image:--enamel-hover)",
         destructive:
           "border-(--risk) bg-(--nova-destructive-bg) text-(--nova-destructive-fg) hover:bg-(--nova-destructive-bg)/70",
         outline:
-          "border-input bg-(--nova-outline-bg) text-foreground hover:bg-accent hover:text-accent-foreground",
+          "border-input bg-(--nova-outline-bg) text-foreground hover:bg-(--raised)",
         secondary:
-          "border-(--line-strong) bg-secondary text-secondary-foreground hover:bg-accent",
+          "border-input bg-(--nova-outline-bg) text-foreground hover:bg-(--raised)",
         ghost:
           "text-(--fg-2) hover:bg-(--raised) hover:text-foreground aria-pressed:text-foreground",
         link: "text-foreground underline-offset-4 hover:underline",

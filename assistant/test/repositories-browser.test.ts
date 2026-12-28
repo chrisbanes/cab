@@ -87,8 +87,10 @@ test("Today lists every repository's tasks in one Tasks panel after the question
   assert.equal(await row.locator("[data-reached]").count(), 2);
   assert.match(
     (await row.textContent())!,
-    /^Fix the sign Working octo\/alpha · [^·]+$/,
+    /^Needs you Fix the sign Working octo\/alpha · [^·]+$/,
   );
+  // Only a task with an open question says it needs the operator.
+  assert.equal(await page.locator(".task-needs").count(), 1);
   assert.equal(
     await page.locator(`#today-row-${queued.id} .task-bar`).count(),
     0,

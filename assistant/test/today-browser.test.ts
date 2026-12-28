@@ -1276,7 +1276,7 @@ async function barInViewPastEvidence(page: Page, card: Locator) {
 
 /**
  * Scrolls Today's open question to its last option: its heading scrolls away under the pane's
- * top, and its message bar stays at the window's bottom, in view, below that option.
+ * top, and its message bar stays at the bottom of the pane, in view, below that option.
  */
 async function rowInViewPastEvidence(page: Page, card: Locator) {
   await card.getByLabel("Drop it").scrollIntoViewIfNeeded();
@@ -1291,9 +1291,12 @@ async function rowInViewPastEvidence(page: Page, card: Locator) {
     "the heading scrolled away",
   );
   assert.ok(row.y >= 0 && row.y + row.height <= viewport.height, "row in view");
+  // On a wide window the pane, on its sheet, ends just above the window's bottom.
+  const bottom = Math.min(viewport.height, pane.y + pane.height);
+  assert.ok(viewport.height - bottom <= 8, "the pane reaches the bottom");
   assert.ok(
-    viewport.height - (row.y + row.height) <= 1,
-    `row at the bottom: ${row.y + row.height} of ${viewport.height}`,
+    bottom - (row.y + row.height) <= 1,
+    `row at the bottom: ${row.y + row.height} of ${bottom}`,
   );
   assert.ok(last.y + last.height <= row.y, "last option above the row");
 }
