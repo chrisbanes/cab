@@ -404,11 +404,14 @@ test("asked to settle, the Mac app's pages say when an ended session or a stoppe
   await popover.locator(`#decision-${first}`).waitFor();
   await page.locator(`#decision-${first}`).waitFor();
 
-  // The session ends, then the question is answered in both: the sign-in form covers a held answer.
-  await context.clearCookies();
+  // Answered in both, and the session ends before either is sent: a page that finds that out by
+  // itself replaces the question with the sign-in form, which covers a held answer.
   for (const shown of [popover, page]) {
     await shown.locator(`#decision-${first}`).focus();
     await shown.keyboard.press("1");
+  }
+  await context.clearCookies();
+  for (const shown of [popover, page]) {
     assert.equal(await settle(shown), false);
     await shown.getByLabel("Password").waitFor();
     assert.equal(await settle(shown), false);
