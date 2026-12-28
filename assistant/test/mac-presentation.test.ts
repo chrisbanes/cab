@@ -41,3 +41,15 @@ test("answering the last question puts out a check-in's light", () => {
   memory = afterRead(memory, { ...read, waiting: 0, now: 110 });
   assert.equal(memory.due, false);
 });
+
+test("a check-in seen in the popover stays out when it closes before the next read lands", () => {
+  let memory = afterRead(noCheckIn, read);
+  memory = afterRead(memory, { ...read, now: 110, shown: true });
+  // Closed, the page still holds the read that named the check-in just seen.
+  memory = afterRead(memory, { ...read, now: 112 });
+  assert.equal(isLit(calm, memory), false);
+  memory = afterRead(memory, { ...read, now: 115, nextCheckInAt: 200 });
+  assert.equal(isLit(calm, memory), false);
+  memory = afterRead(memory, { ...read, now: 200, nextCheckInAt: 300 });
+  assert.equal(isLit(calm, memory), true);
+});

@@ -24,6 +24,7 @@ import {
   DecisionCard,
   focusAfterLeaving,
   TodayRow,
+  useCommands,
   useTodayRead,
   useWaiting,
   WaitingSign,
@@ -121,6 +122,8 @@ export function Popover({
   const [shown, setShown] = useState(popoverShown);
   // An answer the service refused because another was recorded first.
   const [lost, setLost] = useState<string | null>(null);
+  // Kept here: another question replaces the card while its End snooze may be unconfirmed.
+  const snoozes = useCommands(refresh);
   const page = useRef<HTMLElement>(null);
   const before = useRef<string[]>([]);
   // The picked question stays while it waits, whatever arrives; when it leaves, the next opens.
@@ -288,6 +291,7 @@ export function Popover({
           client={client}
           session={session}
           onSnoozed={() => void refresh()}
+          snoozing={snoozes(current.id)}
           threadLink
           today
           active

@@ -36,10 +36,11 @@ if (
   // commit is one squashed PR.
   const paths = execFileSync(
     "git",
-    ["diff", "--name-only", "--no-renames", "HEAD^1", "HEAD"],
+    // NUL-separated: git quotes a path that isn't ASCII otherwise.
+    ["diff", "--name-only", "-z", "--no-renames", "HEAD^1", "HEAD"],
     { encoding: "utf8" },
   )
-    .split("\n")
+    .split("\0")
     .filter(Boolean);
   const run =
     process.env.GITHUB_EVENT_NAME !== "pull_request" || !docsOnly(paths);

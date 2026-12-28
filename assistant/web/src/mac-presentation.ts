@@ -7,9 +7,15 @@ export interface CheckInMemory {
   next: number | null;
   /** A check-in window opened with questions waiting, and the popover hasn't been opened since. */
   due: boolean;
+  /** The last check-in found opened: the same read, looked at again, doesn't open it twice. */
+  opened: number | null;
 }
 
-export const noCheckIn: CheckInMemory = { next: null, due: false };
+export const noCheckIn: CheckInMemory = {
+  next: null,
+  due: false,
+  opened: null,
+};
 
 /** The memory after a read: a reported check-in now in the past opened its window. */
 export function afterRead(
@@ -22,8 +28,12 @@ export function afterRead(
     shown: boolean;
   },
 ): CheckInMemory {
-  const opened = memory.next !== null && memory.next <= read.now;
+  const opened =
+    memory.next !== null &&
+    memory.next <= read.now &&
+    memory.next !== memory.opened;
   return {
+    opened: opened ? memory.next : memory.opened,
     next: read.nextCheckInAt,
     due: !read.shown && read.waiting > 0 && (memory.due || opened),
   };

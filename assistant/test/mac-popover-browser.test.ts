@@ -463,3 +463,35 @@ test("the menu bar item stays unlit while the Mac popover is open, also when it 
   await tell(page, "shown");
   await until(async () => (await sent(page, "lit")).at(-1)?.lit === false);
 });
+
+test("an unconfirmed End snooze keeps its Retry in the Mac popover while another question is shown", async (t, browser) => {
+  const f = await createFixture(t);
+  const web = await f.startWeb();
+  // At risk, so it stays among the questions although it is snoozed.
+  const id = await asked(f, choiceForm, "Ship tonight?", Date.now() + 60_000);
+  const other = await asked(f, choiceForm, "Who reviews it?");
+  await f.service.assistant.snoozeDecision(
+    id,
+    { commandId: randomUUID(), until: Date.now() + 3_600_000 },
+    f.service.access(),
+    () => {},
+  );
+  const page = await openPopover(browser, web.origin);
+  await signInPopover(page, web.password);
+  await page.locator(`#decision-${id}`).waitFor();
+  const snooze = "**/api/**/snooze";
+  await page.route(snooze, (route) => route.abort());
+  await page.getByRole("button", { name: "End snooze" }).click();
+  const retry = page.getByRole("button", { name: "Retry" });
+  await retry.waitFor();
+  await page.locator(`#decision-${id}`).focus();
+  await page.keyboard.press("j");
+  await page.locator(`#decision-${other}`).waitFor();
+  assert.equal(await retry.count(), 0);
+  await page.keyboard.press("k");
+  await page.unroute(snooze);
+  await retry.click();
+  await page.getByRole("button", { name: "End snooze" }).waitFor({
+    state: "detached",
+  });
+});

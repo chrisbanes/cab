@@ -1,5 +1,14 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -58,4 +67,35 @@ test("the Mac job runs for a change under mac/, and always in a run started by h
   // Its branch may hold more commits than the one that is compared.
   for (const event of ["workflow_dispatch", "schedule", undefined])
     assert.equal(macSelected(event, others), true);
+});
+
+test("the change check sees a path under mac/ whose name isn't ASCII", (t) => {
+  const repository = mkdtempSync(join(tmpdir(), "cab-changes-"));
+  t.after(() => rmSync(repository, { recursive: true, force: true }));
+  const git = (...args: string[]) =>
+    execFileSync(
+      "git",
+      ["-c", "user.name=Test", "-c", "user.email=test@example.com", ...args],
+      { cwd: repository, stdio: "ignore" },
+    );
+  git("init");
+  git("commit", "--allow-empty", "-m", "First");
+  mkdirSync(join(repository, "mac"));
+  writeFileSync(join(repository, "mac/Café.swift"), "");
+  git("add", ".");
+  git("commit", "-m", "Second");
+  const output = join(repository, "output");
+  execFileSync(
+    process.execPath,
+    [fileURLToPath(new URL("check-changes.mjs", scripts))],
+    {
+      cwd: repository,
+      env: {
+        ...process.env,
+        GITHUB_EVENT_NAME: "pull_request",
+        GITHUB_OUTPUT: output,
+      },
+    },
+  );
+  assert.equal(readFileSync(output, "utf8"), "run=true\nmac=true\n");
 });
