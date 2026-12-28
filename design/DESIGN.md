@@ -253,9 +253,9 @@ fixed application dimensions.
   Threads and Settings, each a 22px Lucide icon over its name at 12px, 56px high plus the
   bottom safe area. A tab is `--fg-2`; the open page's is `--fg` at 600 with `aria-current`.
   Today's icon carries the waiting count in ink on an amber pill, left out at none. An open
-  question, task or thread hides the tabs, so its answers or reply have the bottom of the
-  window. The header's Menu still holds every destination, and alone holds Automations, New thread,
-  Repositories and Sign out.
+  question or task, or a thread shown without its list (through 676px), hides the tabs, so its
+  answers or reply have the bottom of the window. The header's Menu still holds every
+  destination, and alone holds Automations, New thread, Repositories and Sign out.
 - **Alerts bell:** an icon button named "Alerts" that turns this browser's alerts on and
   off: `Bell` and pressed while they are on, `BellOff` otherwise, its tooltip saying which
   ("Alerts on", "Alerts off", "Alerts stopped for this browser", "Couldn't check alerts"). A failure, alerts found
@@ -374,8 +374,9 @@ fixed application dimensions.
 - **Pending actions:** an answer, dismissal or snooze started anywhere in the app is written
   to the tab's storage, then waits five seconds while the operator carries on. Its question
   leaves Today's list, the waiting count and the sign at once, and the next question opens.
-  An Undo bar at the bottom of the window (above the message bar or the tab bar on a phone, beside the
-  sidebar from 1100px) says what is waiting, "Answering “Hold off”", "Snoozing until 13:00",
+  An Undo bar at the bottom of the window (above the answers or the tab bar on a phone, over the
+  list from 720px and beside the sidebar from 1100px) says what is waiting,
+  "Answering “Hold off”", "Snoozing until 13:00",
   'Dismissing “Ship 4.2?”', with Undo and a draining line; it follows the operator to other
   pages. Undo or Escape takes back the latest action first and reopens its question with
   focus. Two starts within half a second count as one tap. Leaving doesn't drop an action: a

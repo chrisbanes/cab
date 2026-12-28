@@ -1706,6 +1706,133 @@ test("a focused option is clear of a tall draft's message bar, and focusing one 
   }
 });
 
+test("a text field reached by Tab in a form of several questions stays clear of its Answer bar while typed in", async (t, browser) => {
+  const { f, page } = await signedInPage(t, browser);
+  const choice = {
+    kind: "single-choice",
+    required: true,
+    customAllowed: false,
+    options: ["North", "South", "East", "West"].map((label) => ({
+      id: label.toLowerCase(),
+      label,
+      description: "Goes there.",
+    })),
+  };
+  const [id] = await askedThree(f, page, [
+    {
+      form: {
+        version: 1,
+        questions: [
+          { ...choice, id: "way", label: "Which area?" },
+          {
+            id: "why",
+            kind: "free-text",
+            label: "Why?",
+            required: true,
+          },
+          {
+            ...choice,
+            id: "back",
+            label: "Which one?",
+            customAllowed: true,
+          },
+        ],
+      },
+      evidence: Array.from({ length: 5 }, (_, n) => ({
+        kind: "fact",
+        label: `Check ${n + 1}`,
+        value: "Passed on every platform. ".repeat(12),
+      })),
+    },
+  ]);
+  const card = page.locator(`#decision-${id}`);
+  for (const [width, height] of [
+    [390, 844],
+    [800, 768],
+    [1366, 900],
+  ]) {
+    await page.setViewportSize({ width: width!, height: height! });
+    await page.goto(new URL(`/today/${id}`, page.url()).href);
+    const fields = card.locator("textarea, input[type=text]");
+    await fields.first().waitFor();
+    assert.equal(await fields.count(), 2);
+    await card.focus();
+    for (const field of await fields.all()) {
+      const focused = () => field.evaluate((e) => e === document.activeElement);
+      for (let n = 0; n < 12 && !(await focused()); n++)
+        await page.keyboard.press("Tab");
+      assert.ok(await focused());
+      const clear = async (when: string) =>
+        assert.ok(
+          (await gap(field, card.locator(".decision-bottom"))) >= 0,
+          `${when} at ${width}x${height}`,
+        );
+      await clear("focused");
+      await page.keyboard.type("because");
+      await clear("typed in");
+      await field.fill("");
+    }
+  }
+});
+
+test("the Undo bar never covers the next question's pinned options", async (t, browser) => {
+  const { f, page } = await signedInPage(t, browser);
+  const two = (id: string, customAllowed: boolean) => ({
+    form: {
+      version: 1,
+      questions: [
+        {
+          id,
+          kind: "single-choice",
+          label: `Merge ${id}?`,
+          required: true,
+          customAllowed,
+          options: ["Merge it", "Hold off"].map((label, n) => ({
+            id: `o${n}`,
+            label,
+            description: `${label} and carry on.`,
+          })),
+        },
+      ],
+    },
+  });
+  const ids = await askedThree(f, page, [
+    two("one", true),
+    two("two", true),
+    two("three", false),
+    two("four", false),
+  ]);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(new URL(`/today/${ids[0]}`, page.url()).href);
+  const answer = (id: string) =>
+    page
+      .locator(`#decision-${id}`)
+      .getByRole("button", { name: "Merge it" })
+      .click();
+  const clear = async (id: string, beside = false) => {
+    const answers = page.locator(`#decision-${id} .decision-answers`);
+    await answers.waitFor();
+    await until(async () => {
+      const [bar, box] = await Promise.all([
+        undoBar(page).boundingBox(),
+        answers.boundingBox(),
+      ]);
+      if (!bar || !box) return false;
+      return beside
+        ? bar.x + bar.width <= box.x
+        : bar.y >= 60 && bar.y + bar.height <= box.y;
+    });
+  };
+  await answer(ids[0]!);
+  await clear(ids[1]!);
+  await afterTap(page);
+  await answer(ids[1]!);
+  await clear(ids[2]!);
+  // Beside them on a tablet.
+  await page.setViewportSize({ width: 800, height: 768 });
+  await clear(ids[2]!, true);
+});
+
 test("a question with room to spare shows every option before any scroll", async (t, browser) => {
   const { card, openAt } = await openRoutes(t, browser, 5, []);
   await openAt(800, 1000);
@@ -2655,6 +2782,24 @@ test("on a phone the tabs lead to Today, Tasks, Threads and Settings from the wi
   await tabs.waitFor();
   await undoBar(page).getByText("Answering “This one”").waitFor();
   await until(async () => (await gap(undoBar(page), tabs)) >= 0);
+});
+
+test("an open thread keeps the tabs while its list shows beside it, and has the window's bottom alone", async (t, browser) => {
+  const { f, page } = await signedInPage(t, browser);
+  await askedThree(f, page);
+  await page.goto(new URL("/threads", page.url()).href);
+  await page.getByRole("link", { name: "Plan the trip" }).click();
+  const tabs = page.getByRole("navigation", { name: "Tabs" });
+  for (const [width, shown] of [
+    [719, true],
+    [677, true],
+    [676, false],
+    [390, false],
+  ] as const) {
+    await page.setViewportSize({ width, height: 800 });
+    for (const part of [tabs, page.locator(".thread-workspace-list")])
+      assert.equal(await part.isVisible(), shown, `${width}`);
+  }
 });
 
 test("on a phone the header stays pinned at the top, and is as high on New thread as on Today", async (t, browser) => {

@@ -519,7 +519,7 @@ select {
 }
 
 /* A phone's tabs, on the header's lacquer: the shell's last row, kept at the window's bottom. An
-   open question, task or thread has the bottom to itself. */
+   open question or task, or a thread shown without its list, has the bottom to itself. */
 .tab-bar {
   display: none;
 }
@@ -527,10 +527,6 @@ select {
 @media (max-width: 719px) {
   html {
     --tab-bar-height: calc(56px + env(safe-area-inset-bottom));
-  }
-
-  html:has(:is(.today[data-open], .thread-workspace[data-selected])) {
-    --tab-bar-height: 0px;
   }
 
   .tab-bar {
@@ -544,11 +540,6 @@ select {
     padding-bottom: env(safe-area-inset-bottom);
     background: var(--ink);
     color-scheme: dark;
-  }
-
-  .shell:has(:is(.today[data-open], .thread-workspace[data-selected]))
-    .tab-bar {
-    display: none;
   }
 
   .tab-bar > a {
@@ -584,6 +575,24 @@ select {
     left: calc(50% + 4px);
     padding-block: 0;
     transform: none;
+  }
+
+  html:has(.today[data-open]) {
+    --tab-bar-height: 0px;
+  }
+
+  .shell:has(.today[data-open]) .tab-bar {
+    display: none;
+  }
+}
+
+@media (max-width: 676px) {
+  html:has(.thread-workspace[data-selected]) {
+    --tab-bar-height: 0px;
+  }
+
+  .shell:has(.thread-workspace[data-selected]) .tab-bar {
+    display: none;
   }
 }
 

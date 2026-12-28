@@ -1966,28 +1966,33 @@ html,
 }
 
 /* A focused control scrolls clear of the action row, even wrapped to two rows, and of pinned
-   answers, whose height the open question measures. */
-.today-detail :is(a, button, input, select, summary, textarea),
-.decision > [role="alert"] {
-  scroll-margin-bottom: max(
+   answers and a grown message bar, whose heights the open question measures. Padding on what
+   scrolls, not a margin on the control: a text field scrolls to its caret, which ignores it.
+   5rem is the rest of an empty field below its first line. */
+html {
+  --answers-clearance: max(
     calc(7rem + env(safe-area-inset-bottom)),
     var(--answers-height, 0px) +
-    var(--space-8)
+    var(--space-8),
+    var(--message-bar-height, 0px) +
+    5rem
   );
 }
 
-/* Pinned answers are in view already, and clear their own message bar. */
+.today-detail {
+  scroll-padding-bottom: var(--answers-clearance);
+}
+
+/* Focus inside pinned answers is in view already, and they clear their own message bar. */
 @media (min-height: 600px) {
-  .today-detail
-    > .decision
-    > .decision-answers[data-tap]
-    :is(a, button, input, select, summary, textarea) {
-    scroll-margin-bottom: 0;
+  html:has(.today-detail .decision-answers[data-tap]:focus-within),
+  .today-detail:has(.decision-answers[data-tap]:focus-within) {
+    scroll-padding-bottom: 0;
   }
 }
 
 .decision > [role="alert"] {
-  scroll-margin-top: calc(7rem + env(safe-area-inset-bottom));
+  scroll-margin-block: calc(7rem + env(safe-area-inset-bottom));
 }
 
 /* Options are raised rows with room between them. A tap answers with one when they are buttons;
@@ -2306,12 +2311,7 @@ input:checked + .decision-check {
   }
 
   html {
-    scroll-padding-bottom: calc(7rem + env(safe-area-inset-bottom));
-  }
-
-  /* Its controls keep their own clearance. */
-  html:has(.today[data-open]) {
-    scroll-padding-bottom: 0;
+    scroll-padding-bottom: var(--answers-clearance);
   }
 
   /* An open question fills the window under the header. */
@@ -2924,7 +2924,15 @@ kbd {
   }
 }
 
-/* On a phone, across the bottom above the message bar and keyboard, or the tabs; never over an open sheet. */
+/* Beside a tablet's list (320px), no wider than it, so it never covers the question's answers. */
+@media (min-width: 720px) and (max-width: 1099px) {
+  .undo-bar {
+    width: calc(320px - 2 * var(--space-12));
+  }
+}
+
+/* On a phone, across the bottom above the message bar and keyboard, pinned answers or the tabs;
+   never over an open sheet. */
 @media (max-width: 719px) {
   .undo-bar {
     left: var(--space-12);
@@ -2934,6 +2942,8 @@ kbd {
       var(--message-bar-height, 0px) +
       var(--keyboard-inset, 0px) +
       max(var(--space-12), env(safe-area-inset-bottom)),
+      var(--answers-height, 0px) +
+      var(--space-12),
       var(--tab-bar-height, 0px) +
       var(--space-12)
     );
