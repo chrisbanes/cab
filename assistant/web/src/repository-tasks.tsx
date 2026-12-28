@@ -430,6 +430,7 @@ export function StartTask({
 export function TaskRow({
   task,
   label,
+  needsYou,
   current,
   onFollow,
   onFocus,
@@ -439,6 +440,8 @@ export function TaskRow({
   controls: TaskControlProps;
   task: AssistantRepositoryTask;
   label: string;
+  /** A question about it waits on the operator. */
+  needsYou: boolean;
   current: boolean;
   onFollow: (event: MouseEvent<HTMLAnchorElement>) => void;
   onFocus: FocusEventHandler<HTMLAnchorElement>;
@@ -455,6 +458,16 @@ export function TaskRow({
         onFocus={onFocus}
         onBlur={onBlur}
       >
+        {needsYou && (
+          <>
+            <span className="task-needs metadata">
+              <svg width="16" height="8" viewBox="0 0 16 8" aria-hidden="true">
+                <path d="M3.6 0H12.4Q13.2 0 13.5.8L15.8 6.8Q16.2 8 15 8H1Q-.2 8 .2 6.8L2.5.8Q2.8 0 3.6 0Z" />
+              </svg>
+              Needs you
+            </span>{" "}
+          </>
+        )}
         <span className="today-row-title">
           <InlineText text={task.title} />
         </span>{" "}

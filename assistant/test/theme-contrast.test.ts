@@ -114,6 +114,7 @@ for (const theme of themes)
       for (const outline of [
         "line-strong",
         "focus",
+        "accent-fill-border",
         destructiveOutline,
         ...glyphs,
       ])
@@ -122,9 +123,33 @@ for (const theme of themes)
     // Filled controls: the "N new" button and its hover, amber, and ink.
     reaches("bg", "--fg", token("fg", theme), 4.5);
     reaches("bg", "--fg-2", token("fg-2", theme), 4.5);
-    for (const fill of ["accent-fill", "accent-fill-hover"]) {
+    // Enamel runs between these fills.
+    for (const fill of [
+      "accent-fill-top",
+      "accent-fill",
+      "accent-fill-hover",
+    ]) {
       reaches("primary-foreground", fill, token(fill, theme), 4.5);
       reaches("accent-fill-muted-text", fill, token(fill, theme), 4.5);
     }
     reaches("on-ink", "--ink", token("ink", theme), 4.5);
   });
+
+test("on the lacquer, from ink to its sheen, the navigation's dark text reaches 4.5:1 and its outlines 3:1", () => {
+  for (const name of ["ink", "ink-sheen"]) {
+    const ground = token(name, "dark");
+    for (const [colour, least] of [
+      ["fg", 4.5],
+      ["fg-2", 4.5],
+      ["fg-3", 4.5],
+      ["line-strong", 3],
+      ["focus", 3],
+    ] as const) {
+      const ratio = contrast(token(colour, "dark"), ground);
+      assert.ok(
+        ratio >= least,
+        `--${colour} on --${name}: ${ratio.toFixed(2)}:1, needs ${least}:1`,
+      );
+    }
+  }
+});

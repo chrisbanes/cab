@@ -21,13 +21,14 @@
   display: grid;
   gap: var(--space-8);
   padding: var(--space-16);
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--surface);
+  border-radius: var(--radius-xl);
+  background: var(--overlay);
+  box-shadow: var(--lift);
 }
 
 .thread-message[data-author="operator"] {
   background: var(--raised);
+  box-shadow: none;
 }
 
 .thread-message-text {
@@ -75,9 +76,9 @@
   display: grid;
   gap: var(--space-8);
   padding: var(--space-16);
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--surface);
+  border-radius: var(--radius-xl);
+  background: var(--overlay);
+  box-shadow: var(--lift);
 }
 
 .task:focus-visible {
@@ -139,6 +140,8 @@
 
 .context-add {
   display: grid;
+  /* A long thread title in its select must not widen the page. */
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-12);
 }
 
@@ -159,9 +162,9 @@
   display: grid;
   gap: var(--space-8);
   padding: var(--space-16);
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--surface);
+  border-radius: var(--radius-xl);
+  background: var(--overlay);
+  box-shadow: var(--lift);
 }
 
 .decision:focus-visible {
@@ -265,7 +268,7 @@
   align-items: center;
   padding-block: var(--space-8) max(var(--space-8), env(safe-area-inset-bottom));
   border-top: 1px solid var(--line);
-  background: var(--surface);
+  background: var(--overlay);
 }
 
 /* A focused field scrolls clear of the row, even wrapped to two rows. */
@@ -370,10 +373,9 @@ html,
   gap: var(--space-8);
 }
 
-/* The decision a link opened: the list selection edge. */
+/* The decision a link opened: ringed in ink. */
 .decision[data-highlighted] {
-  border-left: 2px solid var(--accent-edge);
-  background: var(--overlay);
+  box-shadow: 0 0 0 1.5px var(--accent-edge);
 }
 
 .decision-checks {
@@ -390,7 +392,7 @@ html,
   /* Separate borders, so the radius rounds the corners. */
   border-collapse: separate;
   border-spacing: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-lg);
   background: var(--raised);
   overflow: hidden;
   overflow-wrap: anywhere;
@@ -469,8 +471,7 @@ html,
   gap: var(--space-8);
   width: min(280px, calc(100vw - var(--space-16)));
   padding: var(--space-8) var(--space-4) var(--space-8) var(--space-12);
-  border: 1px solid var(--line-strong);
-  border-radius: 8px;
+  border-radius: 14px;
   background: var(--popover);
   box-shadow: var(--menu-shadow);
 }
@@ -542,7 +543,6 @@ html,
 
 .watch-health {
   border-collapse: collapse;
-  font-variant-numeric: tabular-nums;
 }
 
 .watch-health th,
@@ -574,14 +574,28 @@ html,
   margin: auto;
   max-width: 480px;
   padding: var(--space-16);
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--surface);
+  border: 0;
+  border-radius: 14px;
+  background: var(--overlay);
+  box-shadow: var(--menu-shadow);
   color: var(--foreground);
 }
 
 .watch-confirm::backdrop {
   background: rgb(0 0 0 / 0.4);
+}
+
+/* Panes that scroll apart keep to the sheet's rounded corners. */
+@media (min-width: 677px) {
+  .page.thread-workspace {
+    overflow: clip;
+  }
+}
+
+@media (min-width: 720px) {
+  .page.today-page {
+    overflow: clip;
+  }
 }
 
 /* Threads: the thread list beside the selected thread; narrow screens show one or the other. */
@@ -657,13 +671,12 @@ html,
 
 .thread-list .thread-row {
   padding: var(--space-8);
-  border-left: 2px solid transparent;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
 }
 
 .thread-list .thread-row:has(> a[aria-current]) {
-  border-left-color: var(--accent-edge);
   background: var(--overlay);
+  box-shadow: var(--lift);
 }
 
 .thread-list .thread-row > a[data-thread-row] {
@@ -786,8 +799,9 @@ html,
 /* One card of rows; each row's hairline is drawn above it, and the card clips the first. */
 .settings-card {
   overflow: hidden;
-  border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-xl);
+  background: var(--overlay);
+  box-shadow: var(--lift);
 }
 
 .settings-card:empty {
@@ -986,8 +1000,8 @@ html,
   padding: 0;
   overflow: auto;
   overscroll-behavior: contain;
-  border: 1px solid var(--line);
-  border-radius: 8px;
+  border: 0;
+  border-radius: 14px;
   background: var(--overlay);
   box-shadow: var(--menu-shadow);
   color: var(--foreground);
@@ -1091,8 +1105,7 @@ html,
     max-width: 100%;
     max-height: calc(100dvh - 40px);
     margin-bottom: 0;
-    border-width: 1px 0 0;
-    border-radius: 12px 12px 0 0;
+    border-radius: 18px 18px 0 0;
     padding-bottom: env(safe-area-inset-bottom);
   }
 }
@@ -1123,7 +1136,8 @@ html,
   white-space: nowrap;
 }
 
-/* A state chip: icon and words in plain text; at risk and not confirmed are solid amber. */
+/* A state chip: icon and words in plain text; at risk and not confirmed are tinted amber, so the
+   primary answer is the one solid amber on the screen. */
 .decision-chip {
   display: inline-flex;
   flex: none;
@@ -1141,18 +1155,17 @@ html,
 
 .decision-chip[data-tone="attn"] {
   padding: 0 7px;
-  border-radius: 3px;
-  background: var(--accent-fill);
-  color: var(--primary-foreground);
-  font-weight: var(--weight-bold);
+  border-radius: var(--radius-sm);
+  background: var(--attn-soft);
+  color: var(--attn);
 }
 
-/* In the question, at risk and not confirmed are a solid amber line of their own. */
+/* In the question, at risk and not confirmed are a line of their own. */
 .decision-chip.decision-why {
   display: flex;
   margin-inline-start: 0;
   padding: var(--space-8) var(--space-12);
-  border-radius: 4px;
+  border-radius: var(--radius-lg);
   font-size: 15px;
 }
 
@@ -1176,7 +1189,6 @@ html,
 .decision-asked {
   color: var(--fg-3);
   font-size: var(--type-xs);
-  font-variant-numeric: tabular-nums;
   line-height: 20px;
 }
 
@@ -1245,7 +1257,7 @@ html,
   height: 20px;
 }
 
-/* The question's title: 20/600 on the thread page, 28/700 in Today's pane and 25/700 on phones. */
+/* The question's title: 20/600 on the thread page, 28/600 in Today's pane and 25/600 on phones. */
 .decision-title {
   font-size: 20px;
   font-weight: var(--weight-semibold);
@@ -1255,9 +1267,8 @@ html,
 
 .decision[data-today] .decision-title {
   font-size: 28px;
-  font-weight: var(--weight-bold);
-  line-height: 1.16;
-  letter-spacing: -0.01em;
+  line-height: 1.2;
+  letter-spacing: -0.018em;
   text-wrap: balance;
 }
 
@@ -1388,6 +1399,7 @@ html,
   white-space: nowrap;
   border-color: var(--fg);
   background: var(--fg);
+  box-shadow: none;
   color: var(--bg);
 }
 
@@ -1395,11 +1407,12 @@ html,
   background: var(--fg-2);
 }
 
-/* Plain bold titles with a count. */
+/* Small, quiet titles with a count: the questions under them lead. */
 .today-section-heading {
   margin: var(--space-12) 0 0;
   padding: 0 var(--space-8);
-  font-size: 15px;
+  color: var(--fg-2);
+  font-size: var(--type-sm);
   font-weight: var(--weight-semibold);
 }
 
@@ -1452,7 +1465,7 @@ html,
   display: grid;
   gap: var(--space-4);
   padding: 9px var(--space-8);
-  border-radius: 6px;
+  border-radius: var(--radius-lg);
   color: inherit;
   text-decoration: none;
 }
@@ -1466,9 +1479,10 @@ html,
   outline-offset: -2px;
 }
 
-/* The open item: the list selection edge. */
+/* The open item rests above the list. */
 .today-row[aria-current] {
   background: var(--overlay);
+  box-shadow: var(--lift);
 }
 
 .today-row-frame {
@@ -1493,7 +1507,7 @@ html,
 
 .today-row-title {
   font-size: 15px;
-  font-weight: var(--weight-semibold);
+  font-weight: var(--weight-medium);
   line-height: 1.35;
   /* Wraps to two lines, then an ellipsis. */
   display: -webkit-box;
@@ -1540,8 +1554,7 @@ html,
 .today-section[data-section="tasks"] {
   margin-block: var(--space-12) var(--space-4);
   padding: var(--space-12) var(--space-4) var(--space-4);
-  border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-xl);
   background: var(--sunken);
 }
 
@@ -1559,6 +1572,20 @@ html,
 .task-row > .today-row-title {
   font-size: 14px;
   font-weight: var(--weight-medium);
+}
+
+/* The small roof sign and "Needs you" over the title of a task that waits on the operator. */
+.task-needs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--attn);
+  font-weight: var(--weight-semibold);
+}
+
+.task-needs > svg {
+  flex: none;
+  fill: var(--accent-fill);
 }
 
 .task-line {
@@ -1692,23 +1719,32 @@ html,
   gap: var(--space-8);
 }
 
-/* A card is a task's row with its own edge, in place of the hairlines between rows. */
+/* A card is a task's row and its controls on their own ground, in place of the hairlines between
+   rows. */
 .today-board .today-rows > li + li::before {
   content: none;
 }
 
-.today-board .today-row {
-  border: 1px solid var(--line);
-  background: var(--surface);
-}
-
-.today-board .today-row:hover {
-  background: var(--raised);
+.today-board .today-rows > li {
+  border-radius: var(--radius-lg);
+  background: var(--overlay);
+  box-shadow: var(--lift);
 }
 
 .today-board .today-row[aria-current] {
-  border-color: var(--line-strong);
-  background: var(--overlay);
+  background: none;
+  box-shadow: none;
+}
+
+/* A task that waits on the operator: an amber ring, never an amber tile. */
+.today-board .today-rows > li:has(.task-needs) {
+  box-shadow:
+    0 0 0 1px var(--attn-border),
+    var(--lift);
+}
+
+.today-board .today-rows > li:has(> [aria-current]) {
+  box-shadow: 0 0 0 1.5px var(--fg);
 }
 
 /* A wide board must scroll inside itself, never widen the list or the page. */
@@ -1851,6 +1887,7 @@ html,
   padding: 0;
   border: 0;
   background: none;
+  box-shadow: none;
 }
 
 /* An answered question's pane: where it stands, above its read-only card. */
@@ -1884,7 +1921,7 @@ html,
   scroll-margin-block: calc(7rem + env(safe-area-inset-bottom));
 }
 
-/* Options are filled rows with room between them. A tap answers with one when they are buttons;
+/* Options are raised rows with room between them. A tap answers with one when they are buttons;
    when they only select, each row holds a drawn radio button or checkbox, and the whole row
    chooses. */
 .decision .decision-option {
@@ -1897,8 +1934,9 @@ html,
   min-height: 56px;
   padding: 14px var(--space-16);
   border: 0;
-  border-radius: 12px;
-  background: var(--raised);
+  border-radius: 14px;
+  background: var(--overlay);
+  box-shadow: var(--lift);
   color: var(--fg);
   font: inherit;
   text-align: start;
@@ -1908,7 +1946,7 @@ html,
 }
 
 .decision .decision-option:hover:not(:disabled) {
-  background: var(--line);
+  background: var(--raised);
 }
 
 .decision .decision-option[data-tap] {
@@ -1947,14 +1985,15 @@ html,
   cursor: default;
 }
 
-/* The recommended option is filled amber, with ink text (over 9:1). */
+/* The recommended option is enamelled amber, with ink text (over 9:1). */
 .decision .decision-option[data-recommended] {
-  background: var(--accent-fill);
+  background: var(--enamel);
+  box-shadow: var(--enamel-shadow);
   color: var(--ink);
 }
 
 .decision .decision-option[data-recommended]:hover:not(:disabled) {
-  background: var(--accent-fill-hover);
+  background: var(--enamel-hover);
 }
 
 .decision
@@ -1966,6 +2005,7 @@ html,
 /* The option a tap chose shows chosen as the question leaves. */
 .decision .decision-option[data-chosen] {
   background: var(--fg);
+  box-shadow: none;
   color: var(--bg);
 }
 
@@ -1976,7 +2016,7 @@ html,
 }
 
 .decision .decision-option:has(input:checked) {
-  background: var(--line);
+  background: var(--raised);
   box-shadow: inset 0 0 0 2px var(--fg);
 }
 
@@ -2066,8 +2106,8 @@ input:checked + .decision-check {
   place-items: center;
   width: 24px;
   height: 24px;
-  border: 1.5px solid currentColor;
-  border-radius: 4px;
+  border-radius: 6px;
+  background: color-mix(in srgb, currentColor 10%, transparent);
   font-size: var(--type-sm);
   font-weight: var(--weight-semibold);
   pointer-events: none;
@@ -2143,7 +2183,7 @@ input:checked + .decision-check {
   }
 
   .today-detail {
-    padding: var(--space-8) 18px 0;
+    padding: var(--space-16) 18px 0;
   }
 
   .today[data-open] .today-list,
@@ -2193,6 +2233,7 @@ input:checked + .decision-check {
   /* Nothing is open while the list shows alone. */
   .today-row[aria-current] {
     background: none;
+    box-shadow: none;
   }
 
   html {
@@ -2219,6 +2260,7 @@ input:checked + .decision-check {
   position: absolute;
   inset: 0;
   opacity: 0;
+  filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.5));
   transition: opacity 0.9s ease-out;
 }
 
@@ -2246,7 +2288,8 @@ input:checked + .decision-check {
 .today-empty > p:first-child {
   color: var(--fg);
   font-size: 22px;
-  font-weight: var(--weight-bold);
+  font-weight: var(--weight-semibold);
+  letter-spacing: -0.012em;
   line-height: 1.2;
 }
 
@@ -2371,8 +2414,7 @@ input:checked + .decision-check {
   right: 0;
   min-width: 230px;
   padding: 6px;
-  border: 1px solid var(--line-strong);
-  border-radius: 12px;
+  border-radius: 14px;
   background: var(--popover);
   color: var(--popover-foreground);
   box-shadow: var(--menu-shadow);
@@ -2534,8 +2576,7 @@ kbd {
   top: calc(100% + var(--space-4));
   right: 0;
   padding: var(--space-12);
-  border: 1px solid var(--line-strong);
-  border-radius: 12px;
+  border-radius: 14px;
   background: var(--popover);
   box-shadow: var(--menu-shadow);
   white-space: nowrap;
@@ -2597,7 +2638,7 @@ kbd {
 }
 
 .decision:not([data-today]) > .decision-bottom {
-  background: var(--surface);
+  background: var(--overlay);
 }
 
 /* One growing field with a send button in a rounded bar. */
@@ -2610,7 +2651,7 @@ kbd {
   padding: 4px 4px 4px 16px;
   border: 1px solid var(--line-strong);
   border-radius: 23px;
-  background: var(--raised);
+  background: var(--overlay);
 }
 
 .message-bar:focus-within {
@@ -2645,13 +2686,15 @@ kbd {
   height: 36px;
   border: 0;
   border-radius: 50%;
-  background: var(--accent-fill);
+  background: var(--enamel);
+  box-shadow: var(--enamel-shadow);
   color: var(--ink);
   cursor: pointer;
 }
 
 .message-send:disabled {
   background: none;
+  box-shadow: none;
   color: var(--fg-3);
   cursor: default;
 }
@@ -2695,10 +2738,10 @@ kbd {
   min-height: 52px;
   padding: 0 6px 0 16px;
   overflow: hidden;
-  border-radius: 12px;
+  border-radius: 14px;
   background: var(--ink);
   color: var(--on-ink);
-  box-shadow: 0 8px 24px rgba(10, 14, 24, 0.28);
+  box-shadow: var(--menu-shadow);
   animation: undo-in 0.26s 0.12s cubic-bezier(0.16, 1, 0.3, 1) backwards;
   view-transition-name: undo-bar;
 }
@@ -2726,7 +2769,8 @@ kbd {
   border: 0;
   background: none;
   color: var(--accent-fill);
-  font-weight: var(--weight-bold);
+  box-shadow: none;
+  font-weight: var(--weight-semibold);
 }
 
 .undo-bar > [data-slot="button"]:hover {
@@ -2771,6 +2815,8 @@ kbd {
 @media (min-width: 1100px) {
   .undo-bar {
     left: calc(220px + var(--space-12));
+    /* Clear of the sheet's bottom edge. */
+    bottom: var(--space-20);
   }
 }
 

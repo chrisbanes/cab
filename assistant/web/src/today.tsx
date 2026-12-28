@@ -2849,6 +2849,7 @@ export function Today({
         key={item.id}
         task={item.task}
         label={item.label}
+        needsYou={listed.some((d) => d.repositoryTask?.id === item.id)}
         controls={controlsFor(item.repository)}
         current={current}
         onFollow={follow}

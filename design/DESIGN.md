@@ -13,15 +13,18 @@ contracts.
 
 ## Visual direction
 
-A black cab with a lit roof sign: cool slate-tinted paper surfaces separated by
-hairlines, an ink (`#11131A`) navigation and phone header with light text, and amber
-for "your turn". Tonal depth instead of shadows, few boxes (section headings are plain
-bold text, and badges appear only where a state needs one), and compact rows. Calm
+A black cab with a lit roof sign: a black lacquer body
+(`--ink`, with a soft sheen from the top) that carries the navigation and phone header in
+light text, one bright sheet on it that holds the content, and enamelled amber for "your
+turn". Soft shadows lift what can be picked up or pressed: cards, options, the selected row
+and menus. Everything else stays flat, with thin lines, few boxes (section headings are plain
+text, and badges appear only where a state needs one) and compact rows. Calm
 surfaces, clear decisions: the next decision and its evidence get the space; navigation
 metadata stays quiet.
 
-Amber means "your turn". It fills the primary button and marks at-risk items, and is
-never decoration. Failures and destructive actions keep the `--risk` colours. Checked
+Amber means "your turn". It fills the primary button, tints at-risk items and lights the small roof
+sign on a task that needs the operator, and is never decoration. The primary action is the
+only solid amber on a screen beside the roof signs. Failures and destructive actions keep the `--risk` colours. Checked
 radio buttons and checkboxes are ink (`--fg`, through `accent-color`), not amber.
 
 State colour supports meaning and never carries it alone. Every state badge pairs a
@@ -34,7 +37,7 @@ and provider closure is never shown as success.
 Every page follows the system theme, light or dark, from its first paint and while it is
 open. CSS alone does it: `:root` has `color-scheme: light dark`, and each themed token is
 written once as `light-dark(<light>, <dark>)`. No script takes part, and the app offers no
-theme choice. The `dark` class only forces the dark values on the ink navigation, which looks
+theme choice. The `dark` class only forces the dark values on the lacquer navigation, which looks
 the same in both themes; it is never set on `<html>`. A colour outside the tokens is also a
 `light-dark()` pair, unless it suits both themes as it is: a shadow, a dialog's backdrop, or
 a colour on a ground that is the same in both, such as ink or amber.
@@ -46,36 +49,38 @@ properties and maps the shadcn names onto them. Keep this table in step with it.
 
 | Token | Light | Dark | Purpose |
 | --- | --- | --- | --- |
-| `--bg` | `#FFFFFF` | `#1D212C` | Page ground, inputs |
-| `--surface` | `#ECEFF5` | `#161923` | Panels, lists, cards, sticky bars |
-| `--sunken` | `#E4E8F0` | `#0E1017` | The Tasks panel in Today's list, darker than the list it sits in |
-| `--raised` | `#F3F5F9` | `#262B38` | Row hover, secondary buttons, evidence and excerpt blocks |
-| `--overlay` | `#FFFFFF` | `#2B3140` | Selection, menus, dialogs, active tab |
-| `--line` | `#D9DEE8` | `#313747` | Hairline separators |
-| `--line-strong` | `#7B8599` | `#7F899E` | Control borders (at least 3:1 on every ground) |
-| `--fg` | `#11131A` | `#EEF1F7` | Primary text, checked radios and checkboxes |
-| `--fg-2` | `#454C5C` | `#B9C0CF` | Secondary text |
-| `--fg-3` | `#596173` | `#98A1B3` | Muted text (at least 4.5:1 on every ground) |
-| `--ink` | `#11131A` | `#11131A` | Navigation and phone header ground, in both themes; the Undo bar |
-| `--ink-hover` | `#2B3140` | `#2B3140` | A control's hover and open state on ink |
+| `--bg` | `#FFFFFF` | `#252830` | The sheet, inputs |
+| `--surface` | `#F1F1F4` | `#1D1F26` | The list beside what it opens |
+| `--sunken` | `#E8E8EC` | `#16181D` | The Tasks panel in Today's list, darker than the list it sits in |
+| `--raised` | `#F6F6F8` | `#2C2F38` | Hover, evidence and excerpt blocks |
+| `--overlay` | `#FFFFFF` | `#343742` | Cards, options, selection, secondary buttons, menus, dialogs, active tab |
+| `--line` | `#E2E2E7` | `#3B3E49` | Hairline separators |
+| `--line-strong` | `#7C7F8A` | `#8A8D99` | Control borders (at least 3:1 on every ground) |
+| `--fg` | `#15161B` | `#F0F1F4` | Primary text, checked radios and checkboxes |
+| `--fg-2` | `#484A53` | `#BFC2CB` | Secondary text |
+| `--fg-3` | `#5F616B` | `#A5A8B4` | Muted text (at least 4.5:1 on every ground) |
+| `--ink` | `#11131A` | `#11131A` | The lacquer body behind the navigation, the phone header and round the sheet, in both themes; the Undo bar |
+| `--ink-sheen` | `#343843` | `#343843` | The soft light at the top of the lacquer |
+| `--ink-hover` | `#343742` | `#343742` | A control's hover and open state on ink |
 | `--on-ink` | `#FFFFFF` | `#FFFFFF` | Text on ink, such as the Undo bar's |
 | `--accent-fill-muted-text` | `#3A2C00` | `#3A2C00` | Secondary text on amber, such as a recommended option's consequence |
 | `--scrim` | `#0B0D1280` | `#0B0D1280` | Behind a phone's menu sheet and Settings' dialogs and sheets |
-| `--shimmer` | `#11131A` | `#EEF1F7` | Highlight sweeping across live status text |
-| `--accent-fill` | `#FBBF24` | `#FBBF24` | Primary action fill (shadcn `--primary`) |
+| `--shimmer` | `#15161B` | `#F0F1F4` | Highlight sweeping across live status text |
+| `--accent-fill` | `#FBBF24` | `#FBBF24` | Primary action fill (shadcn `--primary`), the foot of the enamel |
+| `--accent-fill-top` | `#FFD562` | `#FFD562` | The lit top of the enamel |
 | `--accent-fill-hover` | `#F5B30B` | `#F5B30B` | Primary action fill on hover |
-| `--accent-fill-border` | `#B57F00` | `#B57F00` | Primary action border |
+| `--accent-fill-border` | `#A87400` | `#C48A0A` | Primary action border (at least 3:1 on every ground) |
 | `--primary-foreground` | `#11131A` | `#11131A` | Primary action text (about 11:1 on amber) |
-| `--accent-edge` | `#11131A` | `#EEF1F7` | Selected-row left edge, selected tab underline |
-| `--accent-text` | `#11131A` | `#EEF1F7` | Links, Not started state text, selection marks |
-| `--accent-border` | `#11131A66` | `#EEF1F766` | Accent-tinted borders |
-| `--accent-soft` | `#11131A14` | `#EEF1F71F` | Not started state fill |
-| `--accent-soft-border` | `#11131A40` | `#EEF1F759` | Not started state border |
-| `--focus` | `#11131A` | `#EEF1F7` | 2px focus outline with 2px offset |
-| `--attn` | `#7A3D00` | `#FBBF24` | Attention text: at risk, questions, approvals |
+| `--accent-edge` | `#15161B` | `#F0F1F4` | The ring round a linked decision, selected tab underline |
+| `--accent-text` | `#15161B` | `#F0F1F4` | Links, Not started state text, selection marks |
+| `--accent-border` | `#15161B66` | `#F0F1F466` | Accent-tinted borders |
+| `--accent-soft` | `#15161B14` | `#F0F1F41F` | Not started state fill |
+| `--accent-soft-border` | `#15161B40` | `#F0F1F459` | Not started state border |
+| `--focus` | `#15161B` | `#F0F1F4` | 2px focus outline with 2px offset |
+| `--attn` | `#7A3D00` | `#FFC64D` | Attention text: at risk, questions, approvals |
 | `--attn-soft` | `#D9770624` | `#FBBF241F` | Attention fill |
 | `--attn-border` | `#D9770673` | `#FBBF2459` | Attention border |
-| `--risk` | `#A8123A` | `#FD8FA0` | Uncertain execution, interventions, confirmed failures, destructive actions, field errors |
+| `--risk` | `#A8123A` | `#FF9DAC` | Uncertain execution, interventions, confirmed failures, destructive actions, field errors |
 | `--risk-soft` | `#E11D481A` | `#FD8FA01F` | Risk fill |
 | `--risk-border` | `#E11D4873` | `#FD8FA061` | Risk border |
 | `--run` | `#0B5D73` | `#7CC7B2` | Running work; cooler and quieter than `--ok` |
@@ -84,31 +89,42 @@ properties and maps the shadcn names onto them. Keep this table in step with it.
 | `--ok` | `#05603F` | `#5FD3A0` | Completed results, recorded answers, confirmed saves |
 | `--ok-soft` | `#0596691F` | `#5FD3A01F` | Completed fill |
 | `--ok-border` | `#05966973` | `#5FD3A052` | Completed border |
-| `--idle` | `#454C5C` | `#B0B8C6` | Waiting, paused, queued, ready, stopped, cancelled, unknown; neutral counts |
-| `--idle-soft` | `#5961731F` | `#B0B8C624` | Idle fill |
-| `--idle-border` | `#59617373` | `#B0B8C659` | Idle border |
+| `--idle` | `#484A53` | `#BCBFC9` | Waiting, paused, queued, ready, stopped, cancelled, unknown; neutral counts |
+| `--idle-soft` | `#5F616B1F` | `#BCBFC924` | Idle fill |
+| `--idle-border` | `#5F616B73` | `#BCBFC959` | Idle border |
 | `--glyph-claude` | `oklch(0.5 0.12 295)` | `oklch(0.78 0.11 295)` | Claude Code's glyph (at least 3:1 on every ground, as every glyph) |
 | `--glyph-codex` | `oklch(0.5 0.12 250)` | `oklch(0.78 0.11 250)` | Codex's glyph |
 | `--glyph-antigravity` | `oklch(0.5 0.12 190)` | `oklch(0.78 0.11 190)` | Antigravity's glyph |
 | `--glyph-pi` | `oklch(0.5 0.12 350)` | `oklch(0.78 0.11 350)` | Pi's glyph |
 | `--glyph-opencode` | `oklch(0.5 0.12 145)` | `oklch(0.78 0.11 145)` | OpenCode's glyph |
 | `--glyph-cursor` | `oklch(0.5 0.12 112)` | `oklch(0.78 0.11 112)` | Cursor's glyph |
-| `--menu-shadow` | `0 8px 24px rgba(0, 0, 0, 0.12)` | `0 8px 24px rgba(0, 0, 0, 0.5)` | The one menu and dialog shadow |
+| `--edge` | `rgba(16, 17, 22, 0.16)` | `rgba(255, 255, 255, 0.12)` | The hairline inside a soft shadow |
 
-The navigation carries the `dark` class, so its controls take the dark values on the ink
-ground in either theme.
+Finishes built from those tokens, the same in both themes unless said:
+
+| Token | Purpose |
+| --- | --- |
+| `--enamel`, `--enamel-hover` | `--accent-fill-top` running down to `--accent-fill`, and on hover from there to `--accent-fill-hover`: the primary button, the recommended option and Send |
+| `--enamel-shadow` | The enamel's lit top edge and its short amber shadow |
+| `--lift` | Cards, options and the selected row: a half-pixel `--edge` and a soft, close shadow |
+| `--sheet-shadow` | The sheet over the lacquer, from 1100px |
+| `--menu-shadow` | Menus, popovers, dialogs and the Undo bar; deeper in the dark theme |
+
+The navigation carries the `dark` class, so its controls take the dark values on the lacquer
+in either theme; its text and outlines meet the same ratios from `--ink` to `--ink-sheen`.
 
 Text is at least 4.5:1 on every ground it sits on, and control borders at least 3:1;
 `assistant/test/theme-contrast.test.ts` checks the tokens in both themes.
 State text over its soft fill is at least 4.5:1 on the page ground and on every
 surface in both themes; light state text is darker than the dark theme's so amber,
 rose, mint and emerald stay legible on a light ground, and run and ok stay apart by
-hue as well as by symbol and word. On the slate dark grounds dark `--risk` is
-`#FD8FA0` and dark `--idle` is `#B0B8C6` to meet it.
+hue as well as by symbol and word. On the dark grounds dark `--risk` is
+`#FF9DAC` and dark `--idle` is `#BCBFC9` to meet it.
 
 The cab identity is an amber taxi roof sign. The navigation (92px wide on desktop, 62px
 in the phone header) and sign-in show the full "cab" roof sign
-(`assistant/web/src/assets/cab-sign.svg`, a copy of `docs/assets/brand/flat.svg`) in
+(`assistant/web/src/assets/cab-sign.svg`, the shape of `docs/assets/brand/flat.svg` in enamel
+with no outline, and a small shadow on the lacquer) in
 place of a text wordmark. It is the only place the app writes "cab", so it is an image
 with the accessible name "cab", not decoration. The illuminated
 full-word sign belongs to the README hero; the dedicated favicon uses the roof
@@ -117,7 +133,8 @@ state badges: identity uses silhouette and label, while states use a bordered
 badge with a symbol and a word.
 
 Icons all come from Lucide (`lucide-react`), drawn in the text colour and hidden from
-assistive technology; an icon-only button carries an accessible name. The navigation
+assistive technology, with 1.65px lines on Lucide's 24px grid; an icon-only button carries an
+accessible name. The navigation
 keeps its five destination icons. Menu, back, help and "opens elsewhere" use icons, not
 text characters. A state may have an icon beside its words, never instead of them.
 Section headings and Answer, Snooze and Dismiss have none. The roof sign is the only
@@ -155,11 +172,10 @@ highlighted on its own side only.
 
 ### Typography, spacing and shape
 
-Cabin supplies interface text, including times and counts, with tabular figures in
-metadata and badges. It is bundled from `@fontsource/cabin` (latin, 400, 500 and 600)
-and its SIL Open Font License ships beside the built assets as
-`assets/cabin-OFL.txt`; the app requests no font from another site. Geist Mono stays
-for IDs, hashes, paths and code. Page titles are 18/600 and task titles 20/600; section headings
+The system font supplies interface text (San Francisco on Apple devices, Segoe UI on Windows),
+with tabular figures everywhere, so times and counts line up. Geist Mono stays for IDs,
+hashes, paths and code, bundled from `@fontsource/geist-mono`; the app requests no font from
+another site. Page titles are 18/600 and task titles 20/600; section headings
 15/600; task and request titles 14/500; body, rows and controls 13; request prose
 14; metadata and badges 12; section labels 11 uppercase with 0.04em tracking in
 `--fg-3`; code 12–13 Geist Mono with `white-space: pre` on each code line.
@@ -168,19 +184,19 @@ plain-language state, never the headline.
 
 | Element | Treatment |
 | --- | --- |
-| Badges | 20px high, 4px radius, soft fill + border + text in the state colour, symbol + word |
-| Buttons, inputs, selects | 32px desktop, 6px radius, 10–12px side padding; phone 44px. Selects share the text field's `--line-strong` border, height and padding |
+| Badges | 20px high, 5px radius, soft fill + border + text in the state colour, symbol + word |
+| Buttons, inputs, selects | 32px desktop, 8px radius for fields and 10px for buttons, 10–12px side padding; phone 44px. Selects share the text field's `--line-strong` border, height and padding |
 | Radio buttons, checkboxes | Native, checked in ink through `accent-color: var(--fg)`. A question's options draw their own: 20px, a 1.5px `--line-strong` outline (at least 3:1), a radio filled with an ink ring and a checkbox with ink fill and a Lucide `Check` when chosen; the input keeps its role and state |
-| Primary button | Amber `--accent-fill` fill, `--primary-foreground` text, 1px `--accent-fill-border` border; one per view |
-| Secondary button | `--raised` fill, `--line-strong` border |
+| Primary button | `--enamel` fill with `--enamel-shadow`, `--primary-foreground` text, 1px `--accent-fill-border` border; one per view |
+| Secondary button | `--overlay` fill, `--line-strong` border, `--raised` on hover |
 | Ghost button | `--fg-2` text, with a glyph where it adds something, and no fill or border at rest; `--raised` on hover. For Cancel and the lesser of two actions |
 | Icon buttons | Icon-only buttons and tools (the thread pin, Collapse thread list, Today's icon tools): 28px square, 16px Lucide glyph in `--fg-2`, no fill or border at rest, `--raised` on hover, the 2px `--focus` outline on keyboard focus. A pressed one (a pinned thread) turns its glyph `--fg`. With a touch pointer or at phone width the tap target grows to 44px square and stays transparent. The message bar's round Send is not one |
 | Destructive button | `--risk-soft` fill with a `--risk` border (at least 3:1) and `--risk` text, never solid red |
-| Panels, cards, dialogs | 8px radius (12px on the top corners of Settings' phone sheets, square at the screen's edge), 1px `--line` border, `--surface` fill; header row separated by a hairline |
-| Evidence blocks, chips | `--raised` fill, 6px radius |
+| Panels, cards, dialogs | 12px radius, 14px for dialogs (18px on the top corners of Settings' phone sheets, square at the screen's edge), `--overlay` fill, `--lift` and no border; header row separated by a hairline. The operator's own messages are flat on `--raised` |
+| Evidence blocks | `--raised` fill, 10px radius |
 | Keyboard keys | 18px high, 4px radius, `--bg` fill, mono 11px |
-| Selection in lists | `--overlay` fill plus a 2px `--accent-edge` left edge; tabs use a 2px underline. Today's list changes ground only |
-| Menus and dialogs | `--overlay` with `--menu-shadow` |
+| Selection in lists | `--overlay` fill and `--lift`, with no side stripe; tabs use a 2px underline |
+| Menus and dialogs | `--overlay` with `--menu-shadow`, 14px radius, no border |
 
 Times a person scans (list rows, moves, run origins) are short, from
 `date-presentation.ts`: the time alone today (8:41 PM on a 12-hour clock, with no leading
@@ -193,7 +209,7 @@ Thread titles are not underlined at rest, and underline on hover; keyboard focus
 its outline.
 
 Inline Markdown in agent-written text keeps the size, colour and wrapping of the text around it:
-bold is 600, emphasis italic, and a code span Geist Mono at 0.92em on `--sunken` with a 4px radius
+bold is 600, emphasis italic, and a code span Geist Mono at 0.92em on `--sunken` with a 5px radius
 and 0.25em side padding, without a border.
 
 Spacing follows a 4px rhythm (4, 8, 12, 16, 20, 24, 32). Status icons supplement
@@ -206,10 +222,11 @@ Review layouts at desktop 1366 wide (at least 768 high), phone 390 × 844, table
 1024 × 768 or 800 × 768, and short phone 390 × 480. These are review viewports, not
 fixed application dimensions.
 
-- **Navigation:** from 1100px the app's shell is an ink (`--ink`) navigation column with
+- **Navigation:** from 1100px the lacquer body carries a navigation column with
   the roof sign and its waiting count and the alerts bell in its top row, then the
-  destinations in `--fg-2` (the current one in `--fg` at 600) and Sign out. Below 1100px it
-  is one compact header across the top, on the same ink ground: the sign and count, the
+  destinations in `--fg-2` (the current one in `--fg` at 500 on a light
+  sheen) and Sign out. Below 1100px it
+  is one compact header across the top, on the same lacquer: the sign and count, the
   alerts bell, then a Menu button (44px) whose menu holds the destinations and Sign out.
   Escape, a click outside or choosing a destination closes it. That header is pinned to
   the top edge of every page, and in-page links and focused fields scroll clear of it.
@@ -221,8 +238,10 @@ fixed application dimensions.
   alerts can't be turned on here (an unsupported browser, or cab without a contact
   address while they are off) there is no bell, and Settings → Notifications explains.
   Settings shows its own text controls and no bell: one alerts control per page.
-- **Shell:** the navigation column (at most 220px), then the page. Main content uses
-  20px padding and 12–16px gaps and is at most 1200px wide (`--page-max-width`). Threads
+- **Shell:** the navigation column (at most 220px), then the page on the sheet (`--bg`): from
+  1100px 12px corners, 8px of lacquer above, below and to the right, and `--sheet-shadow`; below
+  that the full width with 16px top corners under the header. Main content uses 20px padding
+  and 12–16px gaps and is at most 1200px wide (`--page-max-width`); the sheet still fills the window. Threads
   runs the thread list and the selected thread as panes edge to edge with a hairline
   divider; through 676px it shows one pane at a time.
 - **Breakpoints:** below 1100px the navigation is the compact header and the page takes
@@ -231,7 +250,7 @@ fixed application dimensions.
   honour `env(safe-area-inset-*)`.
 - **Settings:** one page, at most 1000px wide, of hairline-separated sections: Check-ins,
   Notifications, Repositories and Connected agents. Each has its heading and description in
-  a 240px column on the left and one card of summary rows, on `--bg`, on the right; through 760px they
+  a 240px column on the left and one card of summary rows on the right; through 760px they
   stack, and a row's fields move to a line of their own under its name.
   - A row holds what it can edit in place. Check-ins open below their summary (`--raised`
     ground, Cancel and Save), a credential's sources, dates, interruptions, Disconnect and
@@ -364,8 +383,8 @@ fixed application dimensions.
     that returns to the list where it was left, and its action row is fixed at the
     viewport's bottom.
 
-  The list has sections in this order, each titled in plain 15/600 text with a regular-weight
-  muted count, and an empty section is left out: At risk (any card at risk, Notices included,
+  The list has sections in this order, each titled in plain 13/600 `--fg-2` text with a
+  regular-weight muted count, and an empty section is left out: At risk (any card at risk, Notices included,
   by deadline), Stopped on you (the agent says it cannot continue), Holding up work (it says what
   waits on the answer), Waiting on you, Not delivered, Notices, Snoozed, Answered, Reading. An item shows
   once, in the first section it fits. There are no thread groups.
@@ -381,7 +400,7 @@ fixed application dimensions.
 
   A row is one link: the frame
   (glyph or avatar, asker, state chip and time asked) over the
-  title, 15/600, which wraps to two lines before an ellipsis; a Reading row adds a one-line
+  title, 15/500, which wraps to two lines before an ellipsis; a Reading row adds a one-line
   excerpt and quieter text. An Answered row is as quiet, with no chip, and adds the answer in 13px
   `--fg-2` after a Lucide `Check` in `--ok`, hidden from assistive technology: "Merge it · 2:02 PM"
   when no reply is owed (cab's own question, or an asker that collects the answer itself), or
@@ -392,11 +411,11 @@ fixed application dimensions.
   "About: ‹task title›", or "About a task in ‹repository›" when the title is not available; the open
   question links to the task with the same words. Answered lists the last 24 hours' answers, at most 20, newest
   first. The open row is marked with `aria-current` and a
-  change of ground (`--overlay`), with no side stripe; on a phone, where the list stands
+  lifted ground (`--overlay` with `--lift`), with no side stripe; on a phone, where the list stands
   alone, no row is marked.
 
   Once the operator has added a repository, one Needs you section holds the open questions of the
-  first four, and every task sits in one Tasks panel after Not delivered: 8px radius and a 1px `--line` border,
+  first four, and every task sits in one Tasks panel after Not delivered: 12px radius
   on `--sunken`, darker than the list at every width, never amber, its rows divided by hairlines.
   Those under way come first, then stopped, up next, held and finished today; with no tasks there
   is no panel. A task's row is its title, 14/500, over one progress line of 12px muted text, which
@@ -405,7 +424,9 @@ fixed application dimensions.
   owner, how many tasks it waits for, its pull request and the time. Under
   way, an open pull request is its number alone; at any other stage it says "not merged". A stage
   not under way has no bar, and its words are `--fg-2` rather than `--run`. The bar is hidden from assistive technology,
-  since the words say the same. The agent's note is only on the task's page.
+  since the words say the same. The agent's note is only on the task's page. A task with an open question
+  carries a 16px amber roof sign and "Needs you", 12/600 `--attn`, over its title, on the board and
+  in the list; the sign is hidden from assistive technology and the task's ground never turns amber.
 
   Beside the repository filter, a Layout group of two buttons, List and Board, switches how the
   Tasks panel shows the same tasks; the pressed one is `--bg` text on `--fg`. It shows once the
@@ -421,8 +442,8 @@ fixed application dimensions.
   in the column it stopped in, its progress line reading Stopped; one that never started is in Up
   next. Held tasks sit at the bottom of Up next. Within a column the oldest comes first, and
   Finished today lists the newest first. J and K go down each column in turn. A card is the list's
-  row with its own edge: a 1px `--line` border and 6px radius on `--surface`, and `--overlay` with a
-  `--line-strong` border while its task is open. Cards are not dragged, since agents decide when a
+  row and its buttons on `--overlay` with `--lift` and a 10px radius; one that needs the operator has a
+  1px `--attn-border` ring, and the open one a 1.5px `--fg` ring. Cards are not dragged, since agents decide when a
   task moves.
 
   From 720px the board takes the list's whole width and the pane is left out while nothing is open;
@@ -445,7 +466,7 @@ fixed application dimensions.
   too. A question settled elsewhere leaves without moving the open one.
 
   The roof sign in the navigation and the phone header is a signal: lit (amber) while a
-  question waits on the operator, and unlit grey (`#6A7386`, `cab-sign-unlit.svg`) when none
+  question waits on the operator, and unlit grey (`#6A6D78`, `cab-sign-unlit.svg`) when none
   does. Going out it fades over 0.9s, with no fade under reduced motion; it lights at once.
   Beside it the count is always written ("2 waiting", `--fg-3`), so the sign is never the only
   cue. The count and Today's list come from one read, made on sign-in, on each change, when
@@ -455,7 +476,7 @@ fixed application dimensions.
   decision counts only while it is at risk and listed under At risk.
   When the count is unknown, before the first read or after a failed one, the sign and count keep their last
   state; before any read the sign is unlit with no count. With nothing waiting, and the count
-  known, Today says "Nothing needs you." (22/700, or "Nothing needs you until ‹next
+  known, Today says "Nothing needs you." (22/600, or "Nothing needs you until ‹next
   check-in›.") and "The light comes on when an agent asks.", with no picture; after a failed
   refresh it says neither.
 
@@ -469,9 +490,8 @@ fixed application dimensions.
   stays mounted while hidden, so a draft, an Undo window or a Retry, including a Next step's,
   is kept when another row is opened.
 
-  The question pane is at most 640px wide, with no card border; its title is 28/700, and
-  25/700 below 720px. A decision on its thread page uses the same question view, as a bordered
-  card under the page's Decisions heading with a 20/600 title, so a decision looks the same in
+  The question pane is at most 640px wide, with no card border; its title is 28/600, and
+  25/600 below 720px. A decision on its thread page uses the same question view, as a lifted card under the page's Decisions heading with a 20/600 title, so a decision looks the same in
   both places; its keys work while it has focus. There a settled
   decision is one line, 'You chose “Retry same key”, 12 Dec' (or its status, such as
   "Dismissed", and the day), that opens to show its options, evidence and recorded answer; a
@@ -479,8 +499,8 @@ fixed application dimensions.
   - **Frame (cab's):** one 20px row in the toolbar with the asker's 20px glyph or avatar (see
     Tokens, from the credential name), the credential name as plain text, the time asked (or
     "Updated" and the time of its latest update) as a short date (12 `--fg-3`, tabular
-    figures), and one state chip at the row's end. At risk and Not confirmed leave the frame and are a solid amber line of their
-    own under the title instead (15px, 4px radius); no other state gets a box.
+    figures), and one state chip at the row's end. At risk and Not confirmed leave the frame and are a
+    line of their own under the title instead (15px, `--attn` on `--attn-soft`, 10px radius); no other state gets a box.
   - **Earlier line (cab's):** under the title, 12px metadata linking to the last answer given in
     the card's thread before it was asked: 'Earlier: you chose “Retry same key”, 12 Dec', in
     `--fg-3` so it stays quieter than the question. The answer is cut at 60 characters. On touch
@@ -493,13 +513,13 @@ fixed application dimensions.
     element; then the rest of the evidence behind a disclosure ("2 more
     checks"). The main element is a figure with its change, a countdown, one image, or a
     table of at most four rows. Until agents can name one, it is the decision's first four
-    `fact` evidence items as a label and value table on `--raised` (6px radius, hairline
+    `fact` evidence items as a label and value table on `--raised` (10px radius, hairline
     rows). A decision with no facts has no main element. The evidence disclosure leads with a
     Lucide `ChevronRight` that turns down when open. cab draws nothing in the body that the
     agent did not send. Then lineage, as full-width rows with a trailing `ChevronRight` that
-    link to the choice it follows and the watch that raised it, and the options: filled
-    rows on `--raised` (8px radius, 15/500 labels with their consequence under them), the
-    recommended one amber-tinted and marked "Recommended", the chosen one ink. A tapped
+    link to the choice it follows and the watch that raised it, and the options: rows on
+    `--overlay` with `--lift` (14px radius, 16/600 labels with their consequence under them), the
+    recommended one enamelled amber and marked "Recommended", the chosen one ink. A tapped
     option is a button; in a form of several questions or a multiple choice each option is a
     real radio button or checkbox with a drawn 22px marker.
   - **Bottom (cab's):** the message bar, or the Answer button of a form, after a hairline,
@@ -514,15 +534,16 @@ fixed application dimensions.
     time and Try again above the list until a read succeeds.
 
   State chips are plain 13/600 text in `--fg-2` with no box, except At risk and Not confirmed,
-  which are solid amber (`--accent-fill`, ink 700 text, 3px radius). At risk, Not confirmed,
+  which are tinted amber (`--attn` on `--attn-soft`, 5px radius), so the primary answer stays the
+  one solid amber. At risk, Not confirmed,
   Reply not delivered and Snoozed each have a Lucide icon beside their words, in the list and
   the question, hidden from assistive technology:
 
   | State | Chip | Body | Actions |
   | --- | --- | --- | --- |
   | Open | "Due Sat 11:00", or "Next check-in 12:30" without a deadline; none when neither is set | Agent's | Options or message bar; Snooze and Dismiss in the toolbar |
-  | At risk | `TriangleAlert` "At risk · 26h left", solid amber | Agent's | As open |
-  | Not confirmed | `CircleAlert` "Not confirmed", solid amber, while an answer or dismissal's outcome is unknown | Agent's, with the warning and Retry | Retry and Discard |
+  | At risk | `TriangleAlert` "At risk · 26h left", tinted amber | Agent's | As open |
+  | Not confirmed | `CircleAlert` "Not confirmed", tinted amber, while an answer or dismissal's outcome is unknown | Agent's, with the warning and Retry | Retry and Discard |
   | Snoozed | `AlarmClock` "Snoozed · until 13:00"; an at-risk snoozed card shows At risk instead and stays under At risk | Title, context and Open in thread | End snooze; "Snoozed with its thread" instead when its thread's snooze hides it |
   | Reply not delivered | `CircleX` "Reply not delivered" (`--risk` text) | The recorded answer; the failure as the context line, shown whole; Open in ‹source› and Open in thread | Copy reply, Done |
   | Answered | None; its row's answer line shows above the card | The question with its recorded answer, read-only; Open in ‹source› and Open in thread | None |
