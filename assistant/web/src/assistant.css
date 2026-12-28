@@ -2282,7 +2282,11 @@ input:checked + .decision-check {
 
   /* Pinned to the window's bottom, in thumb reach however short the question; the pane keeps room for it. */
   .today-detail {
-    padding-bottom: calc(6rem + env(safe-area-inset-bottom));
+    padding-bottom: calc(
+      6rem +
+      env(safe-area-inset-bottom) +
+      var(--keyboard-inset, 0px)
+    );
   }
 
   .today-detail .decision[data-today] > .decision-actions {
@@ -2328,20 +2332,22 @@ input:checked + .decision-check {
   }
 }
 
-/* Pinned on a phone, the options keep room for the fixed message bar, and the pane none. */
+/* Pinned on a phone, the options keep room for the fixed message bar, and rise with it above the
+   on-screen keyboard. */
 @media (max-width: 719px) and (min-height: 600px) {
   .today-detail
     > .decision[data-today]
     > .decision-answers[data-tap]:has(> .decision-bottom) {
-    /* Half the window, so the question keeps the rest. */
-    flex-basis: 50dvh;
+    bottom: var(--keyboard-inset, 0px);
+    /* Half of what the keyboard leaves of the window, so the question keeps the rest. */
+    flex-basis: calc((100dvh - var(--keyboard-inset, 0px)) / 2);
     padding-bottom: calc(var(--message-bar-height, 0px) + var(--space-8));
   }
 
   .today-detail:has(
     > .decision[data-today]:not([hidden]) > .decision-answers[data-tap]
   ) {
-    padding-bottom: 0;
+    padding-bottom: var(--keyboard-inset, 0px);
   }
 }
 
@@ -2943,6 +2949,7 @@ kbd {
       var(--keyboard-inset, 0px) +
       max(var(--space-12), env(safe-area-inset-bottom)),
       var(--answers-height, 0px) +
+      var(--keyboard-inset, 0px) +
       var(--space-12),
       var(--tab-bar-height, 0px) +
       var(--space-12)

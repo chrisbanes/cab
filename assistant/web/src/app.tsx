@@ -685,7 +685,13 @@ export function App() {
               )}
             </main>
           )}
-          {!gate && <TabBar pathname={pathname} view={todayView} />}
+          {!gate && (
+            <TabBar
+              pathname={pathname}
+              view={todayView}
+              inThread={page === "thread"}
+            />
+          )}
         </div>
       </TodayReadProvider>
     </Changes>

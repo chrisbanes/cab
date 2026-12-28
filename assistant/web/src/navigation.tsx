@@ -51,21 +51,39 @@ function WaitingBadge({ count }: { count: number }) {
 export function TabBar({
   pathname,
   view,
+  inThread,
 }: {
   pathname: string;
   view: TodayView | null;
+  /** Whether a thread is open, which is within Threads. */
+  inThread: boolean;
 }) {
   const { questions } = useWaiting();
   const tabs = [
     ["/today", "Today", CalendarCheck, view === "today"],
     ["/tasks", "Tasks", SquareKanban, view === "tasks"],
-    ["/threads", "Threads", MessagesSquare, pathname === "/threads"],
+    [
+      "/threads",
+      "Threads",
+      MessagesSquare,
+      pathname === "/threads" || inThread,
+    ],
     ["/settings", "Settings", SettingsIcon, pathname === "/settings"],
   ] as const;
   return (
     <nav className="tab-bar" aria-label="Tabs">
       {tabs.map(([href, label, Icon, current]) => (
-        <a key={href} href={href} aria-current={current ? "page" : undefined}>
+        <a
+          key={href}
+          href={href}
+          aria-current={
+            current
+              ? href === "/threads" && inThread
+                ? "true"
+                : "page"
+              : undefined
+          }
+        >
           <Icon aria-hidden="true" size={22} />
           {label}
           {href === "/today" && <WaitingBadge count={questions.length} />}

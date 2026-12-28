@@ -251,7 +251,8 @@ fixed application dimensions.
 
   Below 720px a tab bar runs along the window's bottom too, on the same ink: Today, Tasks,
   Threads and Settings, each a 22px Lucide icon over its name at 12px, 56px high plus the
-  bottom safe area. A tab is `--fg-2`; the open page's is `--fg` at 600 with `aria-current`.
+  bottom safe area. A tab is `--fg-2`; the open page's is `--fg` at 600 with
+  `aria-current`, and so is Threads while a thread is open beside its list.
   Today's icon carries the waiting count in ink on an amber pill, left out at none. An open
   question or task, or a thread shown without its list (through 676px), hides the tabs, so its
   answers or reply have the bottom of the window. The header's Menu still holds every
@@ -519,8 +520,9 @@ fixed application dimensions.
     It sits at the bottom of the pane, or of a phone's window, however short the question is. In a
     window at least 600px high the options a tap answers with are fixed there too, two abreast where
     they fit, while the question scrolls; past 60% of the window's height (50% on a phone), or the
-    room a short question leaves, they scroll by themselves. A focused control scrolls clear of
-    them, and focusing one of them leaves the question where it is.
+    room a short question leaves, they scroll by themselves. On a phone they rise above the
+    on-screen keyboard with the message bar, and take half of what it leaves of the window. A
+    focused control scrolls clear of them, and focusing one of them leaves the question where it is.
     Snooze opens a menu from the toolbar without moving the other tools. On touch every
     control in Today is at least 44px high.
   - **Unsent answer:** an answer typed or chosen but not sent is kept in the tab

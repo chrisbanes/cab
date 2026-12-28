@@ -2724,6 +2724,22 @@ test("on a phone a question's options stay above its message bar at the window's
   await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
   assert.ok((await page.evaluate(() => scrollY)) > 0);
   await atBottom();
+
+  // An on-screen keyboard lifts the bar, and the options with it: the last can still be reached.
+  await page.evaluate(() => {
+    document.documentElement.style.setProperty("--keyboard-inset", "336px");
+    document.querySelector(".decision-answers[data-tap]")!.scrollTo(0, 1e5);
+  });
+  const lifted = (await bar.boundingBox())!;
+  assert.equal(Math.round(lifted.y + lifted.height), 844 - 336);
+  const last = card.getByRole("button", { name: "Drop it", exact: true });
+  assert.ok((await gap(last, bar)) >= 0);
+  const answers = (await card.locator(".decision-answers").boundingBox())!;
+  assert.ok(answers.y > 60, "the question shows above them");
+  assert.ok(
+    answers.y <= (await last.boundingBox())!.y,
+    "the option shows whole",
+  );
 });
 
 test("on a phone the tabs lead to Today, Tasks, Threads and Settings from the window's bottom, with the Undo bar above them", async (t, browser) => {
@@ -2799,6 +2815,24 @@ test("an open thread keeps the tabs while its list shows beside it, and has the 
     await page.setViewportSize({ width, height: 800 });
     for (const part of [tabs, page.locator(".thread-workspace-list")])
       assert.equal(await part.isVisible(), shown, `${width}`);
+    if (!shown) continue;
+    // Threads is still where the operator is, and the thread ends above the tabs.
+    assert.deepEqual(await tabs.locator("[aria-current]").allInnerTexts(), [
+      "Threads",
+    ]);
+    assert.ok(
+      (await gap(page.locator(".thread-workspace-reading"), tabs)) >= 0,
+    );
+  }
+  // Pages with no tab of their own mark none, as in the menu.
+  for (const path of [
+    "/threads/new",
+    "/threads/archived",
+    "/threads/snoozed",
+  ]) {
+    await page.goto(new URL(path, page.url()).href);
+    await tabs.waitFor();
+    assert.equal(await tabs.locator("[aria-current]").count(), 0, path);
   }
 });
 
