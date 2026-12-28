@@ -218,9 +218,11 @@ evidence of something only a cab-run agent can do.
   ([#1267](https://github.com/chrisbanes/cab/issues/1267),
   [#1328](https://github.com/chrisbanes/cab/issues/1328)).** A published
   `npm install -g`, qualified in a VM.
+- **Mac app ([#2112](https://github.com/chrisbanes/cab/issues/2112)).** A window and a
+  menu bar popover, in Swift around the web app
+  ([ADR-1019](docs/adr/1019-mac-app-channel.md)).
 - **After the pilot.** Removing the frozen execution with Today as home
-  ([#2232](https://github.com/chrisbanes/cab/issues/2232)), a menu-bar Today overlay
-  ([#2112](https://github.com/chrisbanes/cab/issues/2112)), card-sized visual decision
+  ([#2232](https://github.com/chrisbanes/cab/issues/2232)), card-sized visual decision
   surfaces ([#2164](https://github.com/chrisbanes/cab/issues/2164)), optimistic consent
   with timed defaults ([#2109](https://github.com/chrisbanes/cab/issues/2109)), and a
   local precedent engine for outside agents
