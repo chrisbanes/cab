@@ -9,11 +9,11 @@ import {
   until,
 } from "./fixtures.js";
 
-/** Today on a repository with one slot, a task under way, one behind it and one that clashes. */
+/** Tasks on a repository with one slot, a task under way, one behind it and one that clashes. */
 async function oneRepository(t: TestContext, browser: Browser) {
   const tools = await fakeRepositoryTools(t);
   await tools.thread("worker", "running", Date.now());
-  const signedIn = await signedInPage(t, browser, "/today", {
+  const signedIn = await signedInPage(t, browser, "/tasks", {
     agent: { runtime: "claude" },
     sources: tools.sources,
   });

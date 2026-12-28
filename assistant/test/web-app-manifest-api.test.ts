@@ -69,11 +69,18 @@ test("the page shell links the manifest and the Home Screen icon", async (t) => 
   assert.match(html, /<meta name="apple-mobile-web-app-title" content="cab"/);
 });
 
-test("a question's own address is a page, and an unknown address still is not", async (t) => {
+test("a question's own address, Tasks and a task's are pages, and an unknown address still is not", async (t) => {
   const f = await createFixture(t);
   const web = await f.startWeb();
   const question = await fetch(`${web.origin}/today/${crypto.randomUUID()}`);
   assert.equal(question.status, 200);
   assert.match(await question.text(), /<link rel="manifest"/);
-  assert.equal((await fetch(`${web.origin}/today/not-a-question`)).status, 404);
+  for (const [path, status] of [
+    ["/tasks", 200],
+    [`/tasks/${crypto.randomUUID()}`, 200],
+    ["/tasks?repository=octo%2Falpha", 200],
+    ["/today/not-a-question", 404],
+    ["/tasks/not-a-task", 404],
+  ] as const)
+    assert.equal((await fetch(web.origin + path)).status, status, path);
 });

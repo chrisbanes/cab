@@ -29,7 +29,20 @@ export const progressStages = [
   "done",
 ] as const satisfies readonly RepositoryTaskStage[];
 
-/** Today's two layouts of the same tasks. */
+/** The questions, or the repositories' tasks: two views of one read. */
+export type TodayView = "today" | "tasks";
+
+/** A view's address, with one item open or not, kept to one repository or not. */
+export const viewAddress = (
+  view: TodayView,
+  id: string | null,
+  repository: string | null,
+): string =>
+  `/${view}${id ? `/${id}` : ""}${
+    repository ? `?repository=${encodeURIComponent(repository)}` : ""
+  }`;
+
+/** The Tasks view's two layouts of the same tasks. */
 export type TodayLayout = "list" | "board";
 
 /** The layout the operator last chose; with none, the board, or the list in a phone's width. */

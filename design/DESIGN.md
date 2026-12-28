@@ -13,9 +13,9 @@ contracts.
 
 ## Visual direction
 
-A black cab with a lit roof sign: a black lacquer body
-(`--ink`, with a soft sheen from the top) that carries the navigation and phone header in
-light text, one bright sheet on it that holds the content, and enamelled amber for "your
+A black cab with a lit roof sign: from 1100px a quiet sidebar in the page's theme beside one
+bright sheet that holds the content, below that a black lacquer header (`--ink`, with a soft
+sheen from the top) in light text over the same sheet, and enamelled amber for "your
 turn". Soft shadows lift what can be picked up or pressed: cards, options, the selected row
 and menus. Everything else stays flat, with thin lines, few boxes (section headings are plain
 text, and badges appear only where a state needs one) and compact rows. Calm
@@ -37,8 +37,8 @@ and provider closure is never shown as success.
 Every page follows the system theme, light or dark, from its first paint and while it is
 open. CSS alone does it: `:root` has `color-scheme: light dark`, and each themed token is
 written once as `light-dark(<light>, <dark>)`. No script takes part, and the app offers no
-theme choice. The `dark` class only forces the dark values on the lacquer navigation, which looks
-the same in both themes; it is never set on `<html>`. A colour outside the tokens is also a
+theme choice. The navigation is a sidebar in the page's own theme from 1100px, and
+below that a lacquer header with the dark values in both themes. A colour outside the tokens is also a
 `light-dark()` pair, unless it suits both themes as it is: a shadow, a dialog's backdrop, or
 a colour on a ground that is the same in both, such as ink or amber.
 
@@ -51,7 +51,10 @@ properties and maps the shadcn names onto them. Keep this table in step with it.
 | --- | --- | --- | --- |
 | `--bg` | `#FFFFFF` | `#252830` | The sheet, inputs |
 | `--surface` | `#F1F1F4` | `#1D1F26` | The list beside what it opens |
-| `--sunken` | `#E8E8EC` | `#16181D` | The Tasks panel in Today's list, darker than the list it sits in |
+| `--sunken` | `#E8E8EC` | `#16181D` | Ground a step darker than `--surface` |
+| `--nav-hover` | `#E8E8EC` | `#2C2F38` | A sidebar row under the pointer |
+| `--nav-current` | `#DCDCE2` | `#3B3E49` | The sidebar's rows for the open page and the chosen repository |
+| `--row-current` | `#E8E8EC` | `#343742` | The open row in Today's list |
 | `--raised` | `#F6F6F8` | `#2C2F38` | Hover, evidence and excerpt blocks |
 | `--overlay` | `#FFFFFF` | `#343742` | Cards, options, selection, secondary buttons, menus, dialogs, active tab |
 | `--line` | `#E2E2E7` | `#3B3E49` | Hairline separators |
@@ -59,7 +62,7 @@ properties and maps the shadcn names onto them. Keep this table in step with it.
 | `--fg` | `#15161B` | `#F0F1F4` | Primary text, checked radios and checkboxes |
 | `--fg-2` | `#484A53` | `#BFC2CB` | Secondary text |
 | `--fg-3` | `#5F616B` | `#A5A8B4` | Muted text (at least 4.5:1 on every ground) |
-| `--ink` | `#11131A` | `#11131A` | The lacquer body behind the navigation, the phone header and round the sheet, in both themes; the Undo bar |
+| `--ink` | `#11131A` | `#11131A` | The lacquer header below 1100px, in both themes; the Undo bar |
 | `--ink-sheen` | `#343843` | `#343843` | The soft light at the top of the lacquer |
 | `--ink-hover` | `#343742` | `#343742` | A control's hover and open state on ink |
 | `--on-ink` | `#FFFFFF` | `#FFFFFF` | Text on ink, such as the Undo bar's |
@@ -107,14 +110,14 @@ Finishes built from those tokens, the same in both themes unless said:
 | `--enamel`, `--enamel-hover` | `--accent-fill-top` running down to `--accent-fill`, and on hover from there to `--accent-fill-hover`: the primary button, the recommended option and Send |
 | `--enamel-shadow` | The enamel's lit top edge and its short amber shadow |
 | `--lift` | Cards, options and the selected row: a half-pixel `--edge` and a soft, close shadow |
-| `--sheet-shadow` | The sheet over the lacquer, from 1100px |
+| `--sheet-shadow` | The sheet beside the sidebar, from 1100px |
 | `--menu-shadow` | Menus, popovers, dialogs and the Undo bar; deeper in the dark theme |
 
 In forced-colours mode, which drops shadows, cards, panels, menus and dialogs take a 1px border
 and the open board card, the open thread's row and a linked decision a 2px `Highlight` one.
 
-The navigation carries the `dark` class, so its controls take the dark values on the lacquer
-in either theme; its text and outlines meet the same ratios from `--ink` to `--ink-sheen`.
+Below 1100px the navigation has `color-scheme: dark`, so its controls take the dark values on the
+lacquer in either theme; its text and outlines meet the same ratios from `--ink` to `--ink-sheen`.
 
 Text is at least 4.5:1 on every ground it sits on, and control borders at least 3:1;
 `assistant/test/theme-contrast.test.ts` checks the tokens in both themes.
@@ -198,7 +201,7 @@ plain-language state, never the headline.
 | Panels, cards, dialogs | 12px radius, 14px for dialogs (18px on the top corners of Settings' phone sheets, square at the screen's edge), `--overlay` fill, `--lift` and no border; header row separated by a hairline. The operator's own messages are flat on `--raised` |
 | Evidence blocks | `--raised` fill, 10px radius |
 | Keyboard keys | 18px high, 4px radius, `--bg` fill, mono 11px |
-| Selection in lists | `--overlay` fill and `--lift`, with no side stripe; tabs use a 2px underline |
+| Selection in lists | `--row-current` in Today, elsewhere `--overlay` and `--lift`, with no side stripe; tabs use a 2px underline |
 | Menus and dialogs | `--overlay` with `--menu-shadow`, 14px radius, no border |
 
 Times a person scans (list rows, moves, run origins) are short, from
@@ -225,12 +228,24 @@ Review layouts at desktop 1366 wide (at least 768 high), phone 390 × 844, table
 1024 × 768 or 800 × 768, and short phone 390 × 480. These are review viewports, not
 fixed application dimensions.
 
-- **Navigation:** from 1100px the lacquer body carries a navigation column with
-  the roof sign and its waiting count and the alerts bell in its top row, then the
-  destinations in `--fg-2` (the current one in `--fg` at 500 on a light
-  sheen) and Sign out. Below 1100px it
-  is one compact header across the top, on the same lacquer: the sign and count, the
-  alerts bell, then a Menu button (44px) whose menu holds the destinations and Sign out.
+- **Navigation:** from 1100px a labelled sidebar on `--surface`, in the page's own theme: the roof
+  sign and the alerts bell in its top row, then Today, Tasks, Threads and Automations, then
+  Repositories, and at its foot New thread, Settings and Sign out. A row is a 16px Lucide icon and
+  its name in `--fg-2`; the open page's is `--fg` at 500 on `--nav-current`. Today's row ends with
+  how many questions wait, in ink on an amber pill, left out at none. The sign keeps that count in
+  words for assistive technology.
+  - **Repositories:** once the operator has added one, a row for each with a folder icon. Its count
+    is the questions waiting that name one of its tasks, so it is part of Today's count, and a
+    question about no task counts for none; at none the count is left out. A row keeps
+    Today or Tasks, whichever is open, to that repository, and from any other page opens Today.
+    The choice is in the address (`?repository=owner/repo`), so a reload, a link and Back keep it.
+    "Show all" beside the heading, "Show all repositories" under the page's heading, and
+    the Today and Tasks rows go back to every one. The list scrolls when it doesn't fit; the foot
+    stays.
+
+  Below 1100px the navigation is one compact header across the top, on the lacquer: the sign and
+  its written count, the alerts bell, then a Menu button (44px) whose menu holds the same rows,
+  Repositories included, and Sign out.
   Escape, a click outside or choosing a destination closes it. That header is pinned to
   the top edge of every page, and in-page links and focused fields scroll clear of it.
 - **Alerts bell:** an icon button named "Alerts" that turns this browser's alerts on and
@@ -241,8 +256,8 @@ fixed application dimensions.
   alerts can't be turned on here (an unsupported browser, or cab without a contact
   address while they are off) there is no bell, and Settings → Notifications explains.
   Settings shows its own text controls and no bell: one alerts control per page.
-- **Shell:** the navigation column (at most 220px), then the page on the sheet (`--bg`): from
-  1100px 12px corners, 8px of lacquer above, below and to the right, and `--sheet-shadow`; below
+- **Shell:** the sidebar (at most 220px), then the page on the sheet (`--bg`): from
+  1100px 12px corners, 8px of `--surface` above, below and to the right, and `--sheet-shadow`; below
   that the full width with 16px top corners under the header. Main content uses 20px padding
   and 12–16px gaps and is at most 1200px wide (`--page-max-width`); the sheet still fills the window. Threads
   runs the thread list and the selected thread as panes edge to edge with a hairline
@@ -376,7 +391,7 @@ fixed application dimensions.
   the status line says "That question is no longer in Today.", and no question opens until
   the operator picks one. Alerts and `/threads/‹id›?decision=‹id›` links open the question
   in its thread. Layouts by width:
-  - **1100px and wider:** the navigation, then the list (280–390px), then the question pane,
+  - **1100px and wider:** the sidebar, then the list (280–390px), then the question pane,
     each scrolling on its own.
   - **720–1099px:** a compact header with the alerts bell and a Menu that holds the
     navigation and Sign out, then the list (260–320px) and the question pane.
@@ -392,7 +407,7 @@ fixed application dimensions.
   waits on the answer), Waiting on you, Not delivered, Notices, Snoozed, Answered, Reading. An item shows
   once, in the first section it fits. There are no thread groups.
 
-  Every section, the Tasks panel included, folds to its heading. The heading is a button with
+  Every section folds to its heading. The heading is a button with
   `aria-expanded` that looks like plain heading text: title, count, then a trailing 16px Lucide
   `ChevronDown` when open or `ChevronRight` when folded, in `--fg-2`, with the 2px `--focus`
   outline on keyboard focus and at least 44px high with a touch pointer or on a phone. The count
@@ -414,47 +429,12 @@ fixed application dimensions.
   "About: ‹task title›", or "About a task in ‹repository›" when the title is not available; the open
   question links to the task with the same words. Answered lists the last 24 hours' answers, at most 20, newest
   first. The open row is marked with `aria-current` and a
-  lifted ground (`--overlay` with `--lift`), with no side stripe; on a phone, where the list stands
+  `--row-current` ground, with no side stripe; on a phone, where the list stands
   alone, no row is marked.
 
   Once the operator has added a repository, one Needs you section holds the open questions of the
-  first four, and every task sits in one Tasks panel after Not delivered: 12px radius
-  on `--sunken`, darker than the list at every width, never amber, its rows divided by hairlines.
-  Those under way come first, then stopped, up next, held and finished today; with no tasks there
-  is no panel. A task's row is its title, 14/500, over one progress line of 12px muted text, which
-  wraps rather than cut a fact: a bar of four 12px parts (planning, working, reviewing, merging)
-  filled in `--run` up to its stage, the stage in 600-weight words, then the repository without its
-  owner, how many tasks it waits for, its pull request and the time. Under
-  way, an open pull request is its number alone; at any other stage it says "not merged". A stage
-  not under way has no bar, and its words are `--fg-2` rather than `--run`. The bar is hidden from assistive technology,
-  since the words say the same. The agent's note is only on the task's page. A task with an open question
-  carries a 16px amber roof sign and "Needs you", 12/600 `--attn`, over its title, on the board and
-  in the list; the sign is hidden from assistive technology and the task's ground never turns amber.
-
-  Beside the repository filter, a Layout group of two buttons, List and Board, switches how the
-  Tasks panel shows the same tasks; the pressed one is `--bg` text on `--fg`. It shows once the
-  operator has added a repository. With no choice made a window from 720px opens on the board and a
-  phone on the list, and the browser remembers a choice. The filter and the open item stay as they
-  are across a switch, and every other section is as in the list, so Needs you sits above the
-  columns: a question is not a stage.
-
-  On the board the panel keeps its heading and fold, over five columns: Up next, Building (planning
-  and working), In review, Ready (merging) and Finished today. A column heading is 13/600 with a
-  muted count, and an empty column says so in 12px muted text ("Nothing up next", "Nothing
-  building", "Nothing in review", "Nothing ready", "Nothing finished today"). A stopped task stays
-  in the column it stopped in, its progress line reading Stopped; one that never started is in Up
-  next. Held tasks sit at the bottom of Up next. Within a column the oldest comes first, and
-  Finished today lists the newest first. J and K go down each column in turn. A card is the list's
-  row and its buttons on `--overlay` with `--lift` and a 10px radius; one that needs the operator has a
-  1px `--attn-border` ring, and the open one a 1.5px `--fg` ring. Cards are not dragged, since agents decide when a
-  task moves.
-
-  From 720px the board takes the list's whole width and the pane is left out while nothing is open;
-  an open item sits beside it in a pane 320–420px wide. Columns are at least 200px and scroll
-  sideways inside the panel, and an opened task's card is scrolled into view. On a phone a column
-  is 84% of the panel, so the next one shows, and scrolling snaps to columns; the page itself never
-  scrolls sideways. A card opens as a row does, and closing its task puts focus back on the card or
-  row.
+  first four. Kept to one repository, the list says which under its heading, with "Show all
+  repositories" and how many questions that leaves out ("2 questions outside this repository").
 
   New questions don't move the list while it is open. Opening Today shows every open question;
   after that a question or Notice that arrives, or comes back from a snooze, is held out of the
@@ -527,6 +507,10 @@ fixed application dimensions.
     real radio button or checkbox with a drawn 22px marker.
   - **Bottom (cab's):** the message bar, or the Answer button of a form, after a hairline,
     sticky at the bottom of what scrolls. A question answered by a tap alone has none.
+    From 720px it sits at the pane's bottom however short the question is. In a window at least
+    600px high the options a tap answers with are fixed there too, two abreast where they fit, while
+    the question scrolls; past 60% of the window's height, or the room a short question leaves, they
+    scroll by themselves. A focused control scrolls clear of them.
     Snooze opens a menu from the toolbar without moving the other tools. On touch every
     control in Today is at least 44px high.
   - **Unsent answer:** an answer typed or chosen but not sent is kept in the tab
@@ -555,12 +539,48 @@ fixed application dimensions.
   On a narrow frame the asker's name shows whole. Today counts Notices apart from decisions ("2 decisions, 1 Notice"), and a Notice's copy never
   calls it a decision. At risk is attention, not failure: rose is kept for a reply that failed. A source with no
   link on this device has no Open in ‹source›.
+- **Tasks:** the repositories' tasks at `/tasks`, and one open beside them at `/tasks/‹task id›`; a
+  task's older address, `/today/‹task id›`, goes there. It is laid out as Today is at each width,
+  with its list on `--surface`. Plain `/tasks` opens no task. Without a repository it says where tasks
+  come from and links to Settings. Those under way come first, then stopped, up next, held and
+  finished today, with hairlines between rows. A task's row is its title, 14/500, over one progress line of 12px muted text, which
+  wraps rather than cut a fact: a bar of four 12px parts (planning, working, reviewing, merging)
+  filled in `--run` up to its stage, the stage in 600-weight words, then the repository without its
+  owner, how many tasks it waits for, its pull request and the time. Under
+  way, an open pull request is its number alone; at any other stage it says "not merged". A stage
+  not under way has no bar, and its words are `--fg-2` rather than `--run`. The bar is hidden from assistive technology,
+  since the words say the same. The agent's note is only on the task's page. A task with an open question
+  carries a 16px amber roof sign and "Needs you", 12/600 `--attn`, over its title, on the board and
+  in the list; the sign is hidden from assistive technology and the task's ground never turns amber.
+
+  Under the heading a Layout group of two buttons, List and Board, switches how the tasks show; the
+  pressed one is `--bg` text on `--fg`. Start a task follows it. With no choice made a window from
+  720px opens on the board and a phone on the list, and the browser remembers a choice. The chosen
+  repository and the open task stay as they are across a switch. J and K work as in Today.
+
+  The board has five columns: Up next, Building (planning
+  and working), In review, Ready (merging) and Finished today. A column heading is 13/600 with a
+  muted count, and an empty column says so in 12px muted text ("Nothing up next", "Nothing
+  building", "Nothing in review", "Nothing ready", "Nothing finished today"). A stopped task stays
+  in the column it stopped in, its progress line reading Stopped; one that never started is in Up
+  next. Held tasks sit at the bottom of Up next. Within a column the oldest comes first, and
+  Finished today lists the newest first. J and K go down each column in turn. A card is the list's
+  row and its buttons on `--overlay` with `--lift` and a 10px radius; one that needs the operator has a
+  1px `--attn-border` ring, and the open one a 1.5px `--fg` ring. Cards are not dragged, since agents decide when a
+  task moves.
+
+  From 720px either layout takes the whole width while no task is open;
+  beside the board the open task's pane is 320–420px wide. Columns are at least 200px and scroll
+  sideways inside the board, and an opened task's card is scrolled into view. On a phone a column
+  is 84% of the width, so the next one shows, and scrolling snaps to columns; the page itself never
+  scrolls sideways. A card opens as a row does, and closing its task puts focus back on the card or
+  row.
 
 ## Shared components
 
 | Component | Use |
 | --- | --- |
-| Navigation | Every screen: the roof sign with its waiting count, the alerts bell, the five destinations and Sign out; a compact header with the bell and a Menu below 1100px |
+| Navigation | Every screen: the roof sign with its waiting count, the alerts bell, the destinations, the repositories and Sign out; a compact header with the bell and a Menu below 1100px |
 | Foundations and controls ([`web/src/ui/`](https://github.com/chrisbanes/cab/tree/archive/legacy-task-service/web/src/ui)) | Buttons, fields, selects, badges, cards, dialogs, sheets and alerts |
 | Domain components | Request row, board card, source identity chip, execution blocker, recorded response, structured answers, phone headers, navigation row, column tabs |
 | Action feedback | Success line, Details toggle and panel, warning and destructive alerts, Copy button (Copy, Copied, Copy unavailable) |

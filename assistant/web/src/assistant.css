@@ -445,7 +445,7 @@ html,
   margin: 0;
 }
 
-/* The alerts bell beside the roof sign: the ink column's top row from 1100px, else beside Menu. */
+/* The alerts bell beside the roof sign: the sidebar's top row from 1100px, else beside Menu. */
 .alerts-bell {
   position: relative;
   flex: none;
@@ -1485,6 +1485,16 @@ html,
   box-shadow: var(--lift);
 }
 
+/* Today's list is the sheet itself; Tasks' stays a step darker, for its cards to rest on. */
+.today[data-view="today"] .today-list {
+  background: none;
+}
+
+.today[data-view="today"] .today-row[aria-current] {
+  background: var(--row-current);
+  box-shadow: none;
+}
+
 .today-row-frame {
   display: flex;
   align-items: center;
@@ -1548,18 +1558,6 @@ html,
   margin-inline-end: var(--space-8);
   color: var(--ok);
   vertical-align: -2px;
-}
-
-/* Tasks: one panel, darker than the list, so a task never reads as a question. */
-.today-section[data-section="tasks"] {
-  margin-block: var(--space-12) var(--space-4);
-  padding: var(--space-12) var(--space-4) var(--space-4);
-  border-radius: var(--radius-xl);
-  background: var(--sunken);
-}
-
-[data-section="tasks"] > .today-section-heading {
-  margin: 0;
 }
 
 .today-rows > li:has(> .task-row) + li::before {
@@ -1632,7 +1630,7 @@ html,
   white-space: nowrap;
 }
 
-/* Repositories in Today: the filter, a quiet lead, and a task's page. */
+/* Repositories: Tasks' layouts and Start a task, a quiet lead, and a task's page. */
 .today-repositories {
   display: flex;
   flex-wrap: wrap;
@@ -1641,30 +1639,20 @@ html,
   min-width: 0;
 }
 
-.today-filter {
+/* The one repository the page is kept to, with the way back to all. */
+.today-scope {
   display: flex;
-  flex: 0 1 auto;
-  align-items: center;
-  gap: var(--space-8);
-  min-width: 0;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-4) var(--space-12);
+  overflow-wrap: anywhere;
 }
 
-.today-filter > select {
-  min-width: 0;
-  max-width: 220px;
-  text-overflow: ellipsis;
+.today-scope > strong {
+  font-weight: var(--weight-semibold);
 }
 
-.today-outside {
-  padding: var(--space-4) 0;
-  border: 0;
-  background: none;
-  color: var(--fg-2);
-  text-decoration: underline;
-  cursor: pointer;
-}
-
-/* The List and Board switch, beside the repository filter; the pressed one is ink. */
+/* The List and Board switch; the pressed one is ink. */
 .today-layout {
   display: flex;
   gap: var(--space-4);
@@ -1680,7 +1668,7 @@ html,
   color: var(--bg);
 }
 
-/* The board: the Tasks panel's second layout, a column for each stage, scrolling sideways. */
+/* The board: Tasks' second layout, a column for each stage, scrolling sideways. */
 .today-board {
   display: grid;
   grid-auto-flow: column;
@@ -1761,11 +1749,12 @@ html,
     grid-template-columns: minmax(0, 1fr) clamp(320px, 45%, 420px);
   }
 
-  .today[data-layout="board"]:not([data-detail]) {
+  /* With no task open, Tasks has the whole width in either layout. */
+  .today[data-view="tasks"]:not([data-detail]) {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .today[data-layout="board"]:not([data-detail]) .today-detail {
+  .today[data-view="tasks"]:not([data-detail]) .today-detail {
     display: none;
   }
 
@@ -1913,9 +1902,75 @@ html,
   background: var(--background);
 }
 
-/* A focused control scrolls clear of the action row, even wrapped to two rows. */
+/* A question's options, notices and bottom bar; laid out in the card itself unless pinned. */
+.decision-answers {
+  display: contents;
+}
+
+/* From 720px the open question fills its pane, its answers at the pane's bottom however short it
+   is. In a window with the height for it, options a tap answers with stay there too while the
+   question scrolls; ones that need more than their share scroll by themselves. */
+@media (min-width: 720px) {
+  .today-detail {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .today-detail > .decision[data-today]:not([hidden]) {
+    display: flex;
+    flex: 1 0 auto;
+    flex-direction: column;
+    width: 100%;
+  }
+
+  .today-detail > .decision[data-today] .decision-bottom {
+    margin-top: auto;
+  }
+}
+
+@media (min-width: 720px) and (min-height: 600px) {
+  .today-detail > .decision[data-today] > .decision-answers[data-tap] {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    display: grid;
+    gap: var(--space-8);
+    /* 60% of the window, more where the question leaves room, never more than they need. */
+    flex: 1 0 60dvh;
+    max-height: max-content;
+    margin: auto calc(-1 * var(--space-8)) 0;
+    padding: var(--space-12) var(--space-8) var(--space-16);
+    overflow-y: auto;
+    /* A focused option scrolls clear of the message bar. */
+    scroll-padding-bottom: 5rem;
+    background: var(--bg);
+  }
+
+  /* The bar keeps its own room below, so options scrolling behind it never show under it. */
+  .today-detail
+    > .decision[data-today]
+    > .decision-answers[data-tap]:has(> .decision-bottom) {
+    padding-bottom: 0;
+  }
+
+  /* Side by side where two fit, which leaves the question more room. */
+  .decision-answers[data-tap] .decision-field {
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  }
+
+  .decision-answers[data-tap] .decision-field > :not(.decision-option, legend) {
+    grid-column: 1 / -1;
+  }
+}
+
+/* A focused control scrolls clear of the action row, even wrapped to two rows, and of pinned
+   answers, whose height the open question measures. */
 .today-detail {
-  scroll-padding-bottom: calc(7rem + env(safe-area-inset-bottom));
+  scroll-padding-bottom: max(
+    calc(7rem + env(safe-area-inset-bottom)),
+    var(--answers-height, 0px) +
+    var(--space-8)
+  );
 }
 
 .decision > [role="alert"] {
@@ -2220,7 +2275,7 @@ input:checked + .decision-check {
     padding-inline: 18px;
   }
 
-  .today-detail .decision[data-today] > .decision-bottom {
+  .today-detail .decision[data-today] .decision-bottom {
     position: fixed;
     z-index: 4;
     inset-inline: 0;
@@ -2232,7 +2287,7 @@ input:checked + .decision-check {
   }
 
   /* Nothing is open while the list shows alone. */
-  .today-row[aria-current] {
+  .today[data-view] .today-row[aria-current] {
     background: none;
     box-shadow: none;
   }
@@ -2638,7 +2693,7 @@ kbd {
   background: var(--bg);
 }
 
-.decision:not([data-today]) > .decision-bottom {
+.decision:not([data-today]) .decision-bottom {
   background: var(--overlay);
 }
 
@@ -3025,8 +3080,8 @@ kbd {
 
   .decision-row-link,
   .task-link,
-  .today-outside,
-  .today-filter > select {
+  .today-scope > a,
+  .shell-repositories > a {
     min-height: 44px;
   }
 }
@@ -3055,7 +3110,6 @@ kbd {
   .task,
   .decision,
   .reading-item,
-  .today-section[data-section="tasks"],
   .today-board .today-rows > li {
     border: 1px solid;
   }

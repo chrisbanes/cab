@@ -651,8 +651,8 @@ task behaves as described under [Outside decisions](#outside-decisions).
 
 **Today.** `GET /today` has `repositories`, each with its tasks, once the operator added one, and
 leaves the field out before. The web app then shows open questions in one section, Needs you,
-ordered as before, and every task in one Tasks panel after Not delivered: under way, stopped, up next,
-held, then finished today (by the browser's local date), with a filter by repository. A question with a
+ordered as before, and on its Tasks page every task: under way, stopped, up next,
+held, then finished today (by the browser's local date). Either page can be kept to one repository. A question with a
 `repositoryTask` shows "About: ‹task title›", the title looked up by `id` in `repositories`, or "About a
 task in ‹repository›" when it is not there.
 

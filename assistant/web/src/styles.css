@@ -182,13 +182,7 @@ p {
   min-height: 100dvh;
   display: grid;
   grid-template-columns: minmax(0, 220px) minmax(0, 1fr);
-  /* The lacquer body: the sheen stays at the window's top while a page scrolls. */
-  background: radial-gradient(
-      120% 70% at 30% -10%,
-      var(--ink-sheen),
-      transparent 75%
-    )
-    fixed var(--ink);
+  background: var(--surface);
   /* With viewport-fit=cover, keeps content out from under a landscape notch; 0 elsewhere. */
   padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
 }
@@ -201,7 +195,6 @@ p {
   flex-direction: column;
   gap: var(--space-16);
   padding: var(--space-20) var(--space-12);
-  /* On the lacquer in both themes; the dark class gives its controls light text. */
   color: var(--fg);
 }
 
@@ -216,7 +209,35 @@ p {
   margin: 0;
   padding: 0;
   list-style: none;
+}
+
+/* The destinations and repositories scroll when they don't fit; what follows stays at the foot. */
+.shell-lists {
+  display: grid;
   flex: 1;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: var(--space-4);
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.shell-lists li {
+  position: relative;
+}
+
+.shell-repositories {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-8);
+  margin: var(--space-16) 0 0;
+  padding: var(--space-4) var(--space-8);
+  color: var(--fg-2);
+  font-weight: var(--weight-semibold);
+}
+
+.shell-repositories > a {
+  font-weight: var(--weight-regular);
 }
 
 .shell:has(> .page.thread-workspace) {
@@ -236,19 +257,55 @@ p {
   text-decoration: none;
 }
 
+.nav-link > svg {
+  flex: none;
+}
+
+/* Inside its row, so the scrolling list doesn't cut it. */
+.nav-link:focus-visible:not([data-slot]) {
+  outline-offset: -2px;
+}
+
 .nav-link:hover {
-  background: rgba(255, 255, 255, 0.06);
+  background: var(--nav-hover);
   color: var(--fg);
 }
 
 .nav-link[aria-current] {
-  background: rgba(255, 255, 255, 0.1);
-  box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.25);
+  background: var(--nav-current);
   color: var(--fg);
   font-weight: var(--weight-medium);
 }
 
-/* The sheet: every page's content on one bright surface over the lacquer. Its content, not the
+.nav-repository {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nav-count {
+  margin-inline-start: auto;
+  color: var(--fg-2);
+}
+
+/* How many questions wait, in the sign's amber, at the end of Today's row. */
+.nav-badge {
+  position: absolute;
+  top: 50%;
+  right: var(--space-8);
+  min-width: 20px;
+  padding: 2px 6px;
+  border-radius: 10px;
+  background: var(--accent-fill);
+  color: var(--ink);
+  font-weight: var(--weight-semibold);
+  text-align: center;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+/* The sheet: every page's content on one bright surface beside the sidebar. Its content, not the
    sheet, stops at --page-max-width. */
 .page {
   min-width: 0;
@@ -297,6 +354,18 @@ select {
   display: contents;
 }
 
+/* Today's row shows the count beside the sidebar's sign, which keeps it for assistive technology. */
+@media (min-width: 1100px) {
+  .shell-sign > .metadata {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
 /* Below 1100px the navigation is one compact header: the sign, and a menu that holds the destinations, alerts setup and Sign out. */
 @media (max-width: 1099px) {
   html {
@@ -327,6 +396,9 @@ select {
 
   /* Pinned, so Safari takes the status bar's colour from it. */
   .shell-nav {
+    /* The menu's own ground is lighter than the sidebar's. */
+    --nav-hover: #42454f;
+    --nav-current: #4a4d59;
     z-index: 5;
     flex: none;
     height: auto;
@@ -371,6 +443,10 @@ select {
     border-radius: 14px;
     background: var(--popover);
     box-shadow: var(--menu-shadow);
+  }
+
+  .shell-lists {
+    overflow: visible;
   }
 
   .shell-menu:not([data-open]) {

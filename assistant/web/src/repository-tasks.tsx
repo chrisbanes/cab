@@ -69,38 +69,6 @@ function ThreadLink({
   );
 }
 
-/** Which repository's items Today shows; every one by default. */
-export function RepositoryFilter({
-  repositories,
-  value,
-  onChange,
-}: {
-  repositories: readonly AssistantRepositoryTasks[];
-  value: string | null;
-  onChange: (name: string | null) => void;
-}) {
-  return (
-    <div className="today-filter body">
-      <label className="metadata muted" htmlFor="today-repository">
-        Repository
-      </label>
-      <select
-        id="today-repository"
-        data-slot="native-select"
-        value={value ?? ""}
-        onChange={(event) => onChange(event.target.value || null)}
-      >
-        <option value="">All</option>
-        {repositories.map((repository) => (
-          <option key={repository.id} value={repository.name}>
-            {repositoryLabel(repository)}
-          </option>
-        ))}
-      </select>
-    </div>
-  );
-}
-
 /** Each repository whose lead has gone quiet, or can't be checked, with the way to its thread. */
 export function LeadNotes({
   repositories,
@@ -331,7 +299,7 @@ export function StartTask({
   onChanged,
 }: {
   repositories: readonly AssistantRepositoryTasks[];
-  /** The repository Today is filtered to, offered first. */
+  /** The repository Tasks is kept to, offered first. */
   chosen: string | null;
   client: AssistantClient;
   session: Session;
@@ -426,9 +394,10 @@ export function StartTask({
   );
 }
 
-/** A repository task's row in Today's list; it opens the task. */
+/** A repository task's row or card in Tasks; it opens the task. */
 export function TaskRow({
   task,
+  href,
   label,
   needsYou,
   current,
@@ -439,6 +408,7 @@ export function TaskRow({
 }: {
   controls: TaskControlProps;
   task: AssistantRepositoryTask;
+  href: string;
   label: string;
   /** A question about it waits on the operator. */
   needsYou: boolean;
@@ -452,7 +422,7 @@ export function TaskRow({
       <a
         id={`today-row-${task.id}`}
         className="today-row task-row"
-        href={`/today/${task.id}`}
+        href={href}
         aria-current={current || undefined}
         onClick={onFollow}
         onFocus={onFocus}
@@ -478,7 +448,7 @@ export function TaskRow({
   );
 }
 
-/** A repository task in Today's pane: its progress, details and what happened. */
+/** A repository task in Tasks' pane: its progress, details and what happened. */
 export function TaskDetail({
   task,
   repository,
