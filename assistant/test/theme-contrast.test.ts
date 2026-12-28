@@ -5,10 +5,6 @@ import { test } from "node:test";
 type Rgba = [number, number, number, number];
 
 const css = readFileSync("assistant/web/src/tokens.css", "utf8");
-// The token the destructive button's outline takes, as the button names it.
-const destructiveOutline = /destructive:\s*"border-\(--([\w-]+)\)/.exec(
-  readFileSync("assistant/web/src/ui/button.tsx", "utf8"),
-)?.[1];
 // The global placeholder rule: the token it names, and that it is not faded.
 const placeholderRule = /::placeholder\s*\{([^}]*)\}/.exec(
   readFileSync("assistant/web/src/styles.css", "utf8"),
@@ -94,7 +90,6 @@ for (const theme of themes)
     };
     const glyphs = [...css.matchAll(/^\s*--(glyph-\w+):/gm)].map((m) => m[1]!);
     assert.ok(glyphs.length > 0);
-    assert.ok(destructiveOutline);
     assert.ok(placeholder);
     assert.match(placeholderRule!, /\bopacity:\s*1\s*;/);
     for (const name of grounds) {
@@ -115,7 +110,6 @@ for (const theme of themes)
         "line-strong",
         "focus",
         "accent-fill-border",
-        destructiveOutline,
         ...glyphs,
       ])
         reaches(outline, name, ground, 3);
@@ -130,6 +124,15 @@ for (const theme of themes)
     // Filled controls: the "N new" button and its hover, amber, and ink.
     reaches("bg", "--fg", token("fg", theme), 4.5);
     reaches("bg", "--fg-2", token("fg-2", theme), 4.5);
+    // Buttons and dropdowns have no outline: their words or glyph, and a dropdown's chevrons, mark them.
+    for (const [text, fill] of [
+      ["fg", "control"],
+      ["fg-2", "control"],
+      ["risk", "control"],
+      ["fg", "control-hover"],
+      ["fg-2", "control-hover"],
+    ] as const)
+      reaches(text, `--${fill}`, token(fill, theme), 4.5);
     // Enamel runs between these fills.
     for (const fill of [
       "accent-fill-top",

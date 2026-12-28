@@ -86,6 +86,10 @@
   outline-offset: 2px;
 }
 
+.task > [data-slot="button"] {
+  justify-self: start;
+}
+
 .task-name,
 .task-request {
   margin: 0;
@@ -650,7 +654,7 @@ html,
   min-height: 32px;
   padding: 0 var(--space-12);
   border: 1px solid var(--input);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   background: var(--background);
   color: var(--foreground);
   font: inherit;
@@ -734,7 +738,7 @@ html,
   visibility: hidden;
 }
 
-@media (max-width: 676px) {
+@media (pointer: coarse), (max-width: 676px) {
   .thread-search {
     min-height: 44px;
   }
@@ -742,16 +746,8 @@ html,
 
 /* Icon buttons draw small; on touch or a phone their tap target grows to 44px, still transparent. */
 @media (pointer: coarse), (max-width: 676px) {
-  .thread-pin,
-  .thread-workspace-bar > [data-slot="button"],
-  .alerts-bell [data-slot="button"] {
+  .thread-pin {
     min-width: 44px;
-    min-height: 44px;
-  }
-}
-
-@media (pointer: coarse), (max-width: 676px) {
-  .task-buttons [data-slot="button"] {
     min-height: 44px;
   }
 }
@@ -874,7 +870,7 @@ html,
   min-height: 32px;
   padding: 0 var(--space-8);
   border: 1px solid var(--input);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   background: var(--background);
 }
 
@@ -887,6 +883,55 @@ html,
   display: inline-flex;
   align-items: center;
   gap: 6px;
+}
+
+/* A setting that saves as it is pressed; a checkbox waits for its form. */
+[role="switch"] {
+  appearance: none;
+  flex: none;
+  width: 34px;
+  height: 20px;
+  margin: 0;
+  padding: 2px;
+  border-radius: 10px;
+  background: var(--line-strong);
+  transition: background-color 120ms;
+}
+
+[role="switch"]::before {
+  content: "";
+  display: block;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--bg);
+  transition: translate 120ms;
+}
+
+[role="switch"]:checked {
+  background: var(--fg);
+}
+
+[role="switch"]:checked::before {
+  translate: 14px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [role="switch"],
+  [role="switch"]::before {
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  [role="switch"] {
+    appearance: auto;
+    width: auto;
+  }
+
+  [role="switch"]::before {
+    content: none;
+  }
 }
 
 /* What a row holds once it opens in place. */
@@ -925,8 +970,18 @@ html,
   display: inline-flex;
   align-items: center;
   border: 1px solid var(--input);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   background: var(--background);
+}
+
+/* The time and its remove button are one field, so the ring goes round both. */
+.check-in-time:has(> input:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+.check-in-time > input[data-slot="input"]:focus-visible {
+  outline: none;
 }
 
 .settings .check-in-time > input {
@@ -1013,7 +1068,7 @@ html,
 
 .form-dialog > header {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: var(--space-12);
   padding: var(--space-12) var(--space-16);
@@ -1023,6 +1078,16 @@ html,
 .form-dialog > header > div {
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+/* As tall as Close, so the two line up whether or not a detail follows. */
+.form-dialog > header h2 {
+  margin: 0;
+  line-height: 28px;
+}
+
+.form-dialog > header p {
+  margin: 0;
 }
 
 .form-dialog > header > [data-slot="button"] {
@@ -1111,7 +1176,6 @@ html,
 }
 
 @media (pointer: coarse), (max-width: 676px) {
-  .settings [data-slot="button"],
   .settings select,
   .settings input:not([type="checkbox"], [type="radio"]) {
     min-width: 44px;
@@ -1562,9 +1626,54 @@ html,
 
 .today-rows > li:has(> .task-row) + li::before {
   content: "";
-  display: block;
+  flex: 0 0 calc(100% - 2 * var(--space-8));
   margin: 0 var(--space-8) 2px;
   border-top: 1px solid var(--line);
+}
+
+/* The open row's edge takes the hairlines' place. */
+.today-rows > li:has(> .task-row[aria-current])::before,
+.today-rows > li:has(> .task-row[aria-current]) + li::before,
+.today-rows > li:has(> .task-row:hover)::before {
+  border-color: transparent;
+}
+
+/* A task's row and its controls share one ground. Stop alone sits at the row's end; other
+   buttons and words go under it. */
+.today-rows > li:has(> .task-row) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  border-radius: var(--radius-lg);
+}
+
+.task-row {
+  flex: 1;
+  min-width: 0;
+}
+
+.today-rows .task-controls {
+  flex: 0 0 100%;
+  padding-inline: var(--space-8);
+}
+
+.today-rows .task-controls[data-inline] {
+  flex: none;
+  padding: 0 var(--space-4) 0 0;
+}
+
+.today-rows > li:has(> .task-row:hover) {
+  background: var(--raised);
+}
+
+.today-rows > li:has(> .task-row[aria-current]) {
+  background: var(--overlay);
+  box-shadow: var(--lift);
+}
+
+.today-row.task-row:is(:hover, [aria-current]) {
+  background: none;
+  box-shadow: none;
 }
 
 .task-row > .today-row-title {
@@ -1630,13 +1739,15 @@ html,
   white-space: nowrap;
 }
 
-/* Repositories: Tasks' layouts and Start a task, a quiet lead, and a task's page. */
-.today-repositories {
+/* The page's name, then Tasks' layouts and Start a task, and the keys. */
+.today-titlebar {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-4) var(--space-12);
-  min-width: 0;
+  gap: var(--space-8);
+}
+
+.today-titlebar > h1 {
+  margin: 0 auto 0 0;
 }
 
 /* The one repository the page is kept to, with the way back to all. */
@@ -1652,20 +1763,36 @@ html,
   font-weight: var(--weight-semibold);
 }
 
-/* The List and Board switch; the pressed one is ink. */
+/* The List and Board switch: one track, its pressed side raised. */
 .today-layout {
   display: flex;
-  gap: var(--space-4);
   min-width: 0;
   margin: 0;
-  padding: 0;
+  padding: 2px;
   border: 0;
+  border-radius: var(--radius-lg);
+  background: var(--sunken);
+  box-shadow: inset 0 0 0 0.5px var(--edge);
 }
 
+.today-layout > button {
+  min-height: 28px;
+  border-radius: 8px;
+}
+
+/* Its glyph alone doesn't say it is chosen, so its edge stands out from the track. */
 .today-layout > [aria-pressed="true"] {
-  border-color: var(--fg);
-  background: var(--fg);
-  color: var(--bg);
+  border-color: var(--line-strong);
+}
+
+.today-layout > [aria-pressed="false"] {
+  background: none;
+  box-shadow: none;
+  color: var(--fg-2);
+}
+
+.today-layout > [aria-pressed="false"]:hover {
+  color: var(--fg);
 }
 
 /* The board: Tasks' second layout, a column for each stage, scrolling sideways. */
@@ -1715,15 +1842,15 @@ html,
   content: none;
 }
 
+/* A card is narrow, and narrower beside Stop. */
+.today-board .today-row-title {
+  -webkit-line-clamp: 3;
+}
+
 .today-board .today-rows > li {
   border-radius: var(--radius-lg);
   background: var(--overlay);
   box-shadow: var(--lift);
-}
-
-.today-board .today-row[aria-current] {
-  background: none;
-  box-shadow: none;
 }
 
 /* A task that waits on the operator: an amber ring, never an amber tile. */
@@ -1784,10 +1911,6 @@ html,
   display: grid;
   gap: 4px;
   padding: 0 0 8px;
-}
-/* In line with the row's own text. */
-.today-rows .task-controls {
-  padding-inline: var(--space-8);
 }
 /* Takes no room while empty, and stays in the tree to be announced. */
 .task-controls [role="status"]:empty {
@@ -2309,7 +2432,10 @@ input:checked + .decision-check {
   }
 
   /* Nothing is open while the list shows alone. */
-  .today[data-view] .today-row[aria-current] {
+  .today[data-view] .today-row[aria-current],
+  .today:not([data-layout="board"])
+    .today-rows
+    > li:has(> .task-row[aria-current]) {
     background: none;
     box-shadow: none;
   }
@@ -2665,11 +2791,8 @@ kbd {
   font-size: var(--type-xs);
 }
 
-.today-list > .key-help {
+.key-help {
   position: relative;
-  justify-self: end;
-  margin-top: calc(-1 * var(--space-40));
-  padding: 0;
 }
 
 .key-help > summary {
@@ -2694,7 +2817,7 @@ kbd {
 
 /* Keys need a keyboard: phones don't offer their help beside the list. */
 @media (max-width: 719px) {
-  .today-list > .key-help {
+  .key-help {
     display: none;
   }
 }
@@ -3127,15 +3250,12 @@ kbd {
 
 /* On touch, every control is at least 44px high. Last in the file, so no base rule undoes it. */
 @media (pointer: coarse) {
-  .today [data-slot="button"],
-  .today .control,
   .today-list > .today-bar,
   .today-row,
   .decision-more > summary,
   .decision .decision-option,
   .decision-settled > summary,
   .menu-item,
-  .shell-nav [data-slot="button"],
   .nav-link {
     min-height: 44px;
   }
@@ -3153,13 +3273,19 @@ kbd {
   }
 }
 
-/* On touch or a phone, a tool's tap target is at least 44px square while it draws small. Last in
+/* On touch or a phone, every button is at least 44px square, and a tool's tap target while it draws small. Last in
    the file, so no base rule undoes it. */
 @media (pointer: coarse), (max-width: 676px) {
   .tool,
-  .decision-tools .tool {
+  .decision-tools .tool,
+  :is(.shell, .login) :is([data-slot="button"], .control) {
     min-width: 44px;
     min-height: 44px;
+  }
+
+  /* Its tap target grows into the dialog's own padding. */
+  .form-dialog > header > [data-slot="button"] {
+    margin: calc(-1 * var(--space-8));
   }
 }
 
@@ -3186,6 +3312,7 @@ kbd {
   }
 
   .decision[data-highlighted],
+  .today-layout > [aria-pressed="true"],
   .thread-list .thread-row:has(> a[aria-current]),
   .today-board .today-rows > li:has(> [aria-current]) {
     border: 2px solid Highlight;

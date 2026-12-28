@@ -114,7 +114,6 @@
   --run-border: light-dark(#0891b273, #7cc7b259);
   --ok: light-dark(#05603f, #5fd3a0);
   --ok-soft: light-dark(#0596691f, #5fd3a01f);
-  --ok-border: light-dark(#05966973, #5fd3a052);
   --idle: light-dark(#484a53, #bcbfc9);
   --idle-soft: light-dark(#5f616b1f, #bcbfc924);
   --idle-border: light-dark(#5f616b73, #bcbfc959);
@@ -131,6 +130,13 @@
   --lift:
     0 0 0 0.5px var(--edge), 0 1px 2px rgba(0, 0, 0, 0.06),
     0 4px 12px -4px rgba(0, 0, 0, 0.12);
+  /* Buttons and dropdowns: raised a little further than the cards they sit on. */
+  --control: light-dark(#ffffff, #434755);
+  --control-hover: light-dark(#f1f1f4, #4a4e5c);
+  --control-shadow:
+    inset 0 0.5px 0 light-dark(#ffffff, rgba(255, 255, 255, 0.16)),
+    0 0 0 0.5px light-dark(rgba(16, 17, 22, 0.24), rgba(0, 0, 0, 0.5)),
+    0 1px 2px light-dark(rgba(16, 17, 22, 0.12), rgba(0, 0, 0, 0.35));
   --sheet-shadow:
     0 0 0 0.5px var(--edge),
     0 8px 24px -12px light-dark(rgba(0, 0, 0, 0.18), rgba(0, 0, 0, 0.55));
@@ -173,9 +179,7 @@
   --accent: var(--overlay);
   --accent-foreground: var(--fg);
   --destructive: var(--risk-border);
-  --nova-outline-bg: var(--overlay);
   --nova-input-bg: var(--bg);
-  --nova-destructive-bg: var(--risk-soft);
   --nova-destructive-fg: var(--risk);
   --nova-warning-bg: var(--attn-soft);
   --nova-warning-fg: var(--attn);
@@ -186,6 +190,16 @@
   --sidebar-foreground: var(--fg-2);
   --sidebar-accent: var(--overlay);
   --sidebar-accent-foreground: var(--fg);
+}
+
+/* A dropdown's chevrons, in --fg-2. An image takes no light-dark(), so each theme has its own. */
+:root {
+  --select-chevrons: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 16' fill='none' stroke='%23484a53' stroke-width='1.65' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m2 6 3-3 3 3M2 10l3 3 3-3'/%3E%3C/svg%3E");
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --select-chevrons: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 16' fill='none' stroke='%23bfc2cb' stroke-width='1.65' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m2 6 3-3 3 3M2 10l3 3 3-3'/%3E%3C/svg%3E");
+  }
 }
 
 .metadata,

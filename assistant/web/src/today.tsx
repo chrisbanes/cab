@@ -25,8 +25,10 @@ import {
   CircleHelp,
   CircleX,
   Ellipsis,
+  List,
   type LucideIcon,
   MessagesSquare,
+  SquareKanban,
   TriangleAlert,
   X,
 } from "lucide-react";
@@ -2279,8 +2281,8 @@ const foldedKey = "cab.assistant.today.folded.v1";
 const noneFolded: ReadonlySet<TodaySectionKey> = new Set();
 const layoutKey = "cab.assistant.today.layout.v1";
 const layouts = [
-  ["list", "List"],
-  ["board", "Board"],
+  ["list", "List", List],
+  ["board", "Board", SquareKanban],
 ] as const;
 
 // Where the phone's list was scrolled when a row opened, so Back returns there.
@@ -2986,20 +2988,48 @@ export function Today({
         {view === "today" && held.length > 0 && arrivalsWaitingNote}
       </p>
       <div className="today-list">
-        <h1
-          id="today-heading"
-          ref={heading}
-          tabIndex={-1}
-          className="page-heading today-heading"
-        >
-          {viewTitle}
-        </h1>
-        <details className="key-help">
-          <summary className="tool" aria-label="Keyboard shortcuts">
-            <CircleHelp aria-hidden="true" size={18} />
-          </summary>
-          <KeyList view={view} />
-        </details>
+        <div className="today-titlebar">
+          <h1
+            id="today-heading"
+            ref={heading}
+            tabIndex={-1}
+            className="page-heading today-heading"
+          >
+            {viewTitle}
+          </h1>
+          {view === "tasks" && repositories && repositories.length > 0 && (
+            <>
+              <fieldset className="today-layout" aria-label="Layout">
+                {layouts.map(([value, label, Icon]) => (
+                  <Button
+                    key={value}
+                    type="button"
+                    variant="secondary"
+                    aria-label={label}
+                    title={label}
+                    aria-pressed={layout === value}
+                    onClick={() => pickLayout(value)}
+                  >
+                    <Icon aria-hidden="true" />
+                  </Button>
+                ))}
+              </fieldset>
+              <StartTask
+                repositories={repositories}
+                chosen={filter}
+                client={client}
+                session={session}
+                onChanged={() => void refresh()}
+              />
+            </>
+          )}
+          <details className="key-help">
+            <summary className="tool" aria-label="Keyboard shortcuts">
+              <CircleHelp aria-hidden="true" size={18} />
+            </summary>
+            <KeyList view={view} />
+          </details>
+        </div>
         {filter !== null && (
           <p className="today-scope body">
             <strong>
@@ -3015,30 +3045,6 @@ export function Today({
               </span>
             )}
           </p>
-        )}
-        {view === "tasks" && repositories && repositories.length > 0 && (
-          <div className="today-repositories">
-            <fieldset className="today-layout" aria-label="Layout">
-              {layouts.map(([value, label]) => (
-                <Button
-                  key={value}
-                  type="button"
-                  variant="secondary"
-                  aria-pressed={layout === value}
-                  onClick={() => pickLayout(value)}
-                >
-                  {label}
-                </Button>
-              ))}
-            </fieldset>
-            <StartTask
-              repositories={repositories}
-              chosen={filter}
-              client={client}
-              session={session}
-              onChanged={() => void refresh()}
-            />
-          </div>
         )}
         {view === "today" && (decisions.length > 0 || held.length > 0) && (
           <div className="today-bar">

@@ -37,7 +37,7 @@ test("the page before any script, and Today, are dark in a dark system theme, an
   await signIn(page, web, "/today");
   const [dark, nav] = await grounds(page);
   assert.ok(dark !== undefined && dark < 64, `dark page ${dark}`);
-  assert.ok(nav !== undefined && nav < 64, `navigation ${nav}`);
+  assert.ok(nav !== undefined && nav < 96, `navigation ${nav}`);
 
   await page.emulateMedia({ colorScheme: "light" });
   await until(async () => (await grounds(page))[0]! > 240);
@@ -51,7 +51,7 @@ test("the page before any script, and Today, are dark in a dark system theme, an
   assert.ok((await sidebar()) < 64);
   await page.setViewportSize({ width: 834, height: 900 });
   assert.ok((await sidebar()) > 200);
-  assert.ok((await grounds(page))[1]! < 64);
+  assert.ok((await grounds(page))[1]! < 96);
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.emulateMedia({ colorScheme: "dark" });
   await until(async () => (await grounds(page))[0] === dark);

@@ -266,6 +266,14 @@ p {
   outline-offset: -2px;
 }
 
+button.nav-link {
+  width: 100%;
+}
+
+.nav-link:disabled {
+  opacity: 0.5;
+}
+
 .nav-link:hover {
   background: var(--nav-hover);
   color: var(--fg);
@@ -326,19 +334,72 @@ p {
   margin-bottom: var(--space-20);
 }
 
-/* Text fields and dropdowns share one border, height and padding. */
-.field input,
-select {
+/* Text fields are outlined wells to type in. */
+.field input {
   min-height: 32px;
   padding: 0 var(--space-12);
   border: 1px solid var(--input);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   background: var(--background);
   color: var(--foreground);
   font: inherit;
 }
 
-@media (max-width: 676px) {
+/* The file field holds a small secondary button of its own. */
+.field input[type="file"] {
+  padding: 3px;
+  color: var(--fg-2);
+}
+
+.field input::file-selector-button {
+  height: 100%;
+  min-height: 24px;
+  margin-inline-end: var(--space-8);
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--control);
+  box-shadow: var(--control-shadow);
+  color: var(--fg);
+  font: inherit;
+  font-weight: var(--weight-medium);
+}
+
+/* A dropdown is a secondary button with chevrons. It opens the system's own menu. */
+select {
+  appearance: none;
+  min-height: 32px;
+  padding: 0 28px 0 var(--space-12);
+  border: 1px solid transparent;
+  border-radius: var(--radius-lg);
+  background:
+    var(--select-chevrons) no-repeat right 10px center / 10px 16px
+    var(--control);
+  box-shadow: var(--control-shadow);
+  color: var(--foreground);
+  font: inherit;
+  font-weight: var(--weight-medium);
+  text-overflow: ellipsis;
+}
+
+select:not(:disabled):hover {
+  background-color: var(--control-hover);
+}
+
+select:disabled {
+  opacity: 0.5;
+}
+
+/* The system's own colours and arrow. */
+@media (forced-colors: active) {
+  select {
+    appearance: auto;
+    padding-inline-end: var(--space-12);
+    background: Field;
+  }
+}
+
+@media (pointer: coarse), (max-width: 676px) {
   .field input,
   select {
     min-height: 44px;

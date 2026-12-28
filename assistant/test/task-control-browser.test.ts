@@ -6,6 +6,7 @@ import {
   browserTest as test,
   fakeRepositoryTools,
   signedInPage,
+  signIn,
   until,
 } from "./fixtures.js";
 
@@ -114,4 +115,71 @@ test("each button works from the list at phone width, which never scrolls sidewa
       () => document.documentElement.scrollWidth <= window.innerWidth,
     ),
   );
+});
+
+test("on touch every button, dropdown and text field is at least 44px high on each page", async (t, browser) => {
+  const { f, web } = await oneRepository(t, browser);
+  const { thread } = (
+    await f.service.assistant.start(
+      { commandId: randomUUID(), text: "Watch supplier prices" },
+      f.service.access(),
+    )
+  ).response;
+  // A phone, and a tablet too wide for the phone's own rules.
+  for (const width of [390, 834]) {
+    const context = await browser.newContext({
+      viewport: { width, height: 844 },
+      isMobile: true,
+      hasTouch: true,
+    });
+    t.after(() => context.close());
+    const page = await context.newPage();
+    page.setDefaultTimeout(5000);
+    const tall = async (where: string) => {
+      const boxes = await page
+        .locator(
+          '[data-slot="button"], .control, select, input:not([type="checkbox"], [type="radio"])',
+        )
+        .evaluateAll((controls) =>
+          controls
+            .filter((c) => c.checkVisibility())
+            .map(
+              (c) =>
+                [
+                  c.getAttribute("aria-label") ?? c.textContent ?? c.id,
+                  c.getBoundingClientRect().height,
+                ] as const,
+            ),
+        );
+      assert.ok(boxes.length > 0, where);
+      assert.deepEqual(
+        boxes.filter(([, height]) => height < 44),
+        [],
+        `${where} at ${width}px`,
+      );
+    };
+    await page.goto(`${web.origin}/tasks`);
+    await page.getByLabel("Password").waitFor();
+    await tall("sign-in");
+    await signIn(page, web, "/tasks");
+    await button(page, "Stop", "Fix the sign").waitFor();
+    await tall("Tasks");
+    await page.getByRole("button", { name: "Start a task" }).tap();
+    await page.getByLabel("Issue number or description").waitFor();
+    await tall("Start a task");
+    for (const [path, shown] of [
+      ["/threads", page.getByRole("searchbox")],
+      [`/threads/${thread.id}`, page.getByRole("button", { name: "Archive" })],
+      // Its starters load after the rest of the page.
+      [
+        "/automations",
+        page.getByRole("button", { name: "Daily deadline brief" }),
+      ],
+      ["/settings", page.getByLabel("Merge without asking for octo/alpha")],
+    ] as const) {
+      await page.goto(web.origin + path);
+      await shown.first().waitFor();
+      await tall(path);
+    }
+  }
 });
