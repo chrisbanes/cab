@@ -222,8 +222,8 @@ evidence of something only a cab-run agent can do.
   `npm install -g`, qualified in a VM.
 - **Mac app ([#2112](https://github.com/chrisbanes/cab/issues/2112)).** A window and a
   menu bar popover, in Swift around the web app
-  ([ADR-1019](docs/adr/1019-mac-app-channel.md)). The popover [builds and
-  runs](mac/README.md) from this repository; the window and a signed release do not exist yet.
+  ([ADR-1019](docs/adr/1019-mac-app-channel.md)). It [builds and
+  runs](mac/README.md) from this repository; a signed release does not exist yet.
 - **After the pilot.** Removing the frozen execution with Today as home
   ([#2232](https://github.com/chrisbanes/cab/issues/2232)), card-sized visual decision
   surfaces ([#2164](https://github.com/chrisbanes/cab/issues/2164)), optimistic consent

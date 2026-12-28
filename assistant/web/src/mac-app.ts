@@ -12,33 +12,66 @@ type PageMessage =
   | { type: "lit"; lit: boolean }
   /** Escape was pressed: close the popover. */
   | { type: "close" }
-  /** Show this address of the app outside the popover. */
-  | { type: "open"; path: string };
+  /** Show this address of the app in its window. */
+  | { type: "open"; path: string }
+  /** The window shows this address, under this title. */
+  | { type: "page"; path: string; title: string }
+  | { type: "session"; signedIn: boolean }
+  /** The operator signed out here, rather than the session ending: the other page forgets too. */
+  | { type: "signedOut" }
+  /** After `settle`: whether every waiting answer, snooze and dismissal was confirmed. */
+  | { type: "settled"; sent: boolean };
 
-/** What the Mac app tells the page, as a `cab-mac` event: the popover was shown or hidden. */
-const appMessageSchema = z.strictObject({
-  v: z.literal(version),
-  type: z.enum(["shown", "hidden"]),
-});
-type AppMessage = z.infer<typeof appMessageSchema>["type"];
+const v = z.literal(version);
+/** What the Mac app tells the page, as a `cab-mac` event. */
+const appMessageSchema = z.discriminatedUnion("type", [
+  /** The popover was shown or hidden. */
+  z.strictObject({ v, type: z.enum(["shown", "hidden"]) }),
+  /** The sidebar or a menu chose this address of the app. */
+  z.strictObject({
+    v,
+    type: z.literal("go"),
+    path: z.string().regex(/^\/(?![/\\])/),
+  }),
+  /** A menu's action on the open question. */
+  z.strictObject({
+    v,
+    type: z.literal("act"),
+    action: z.enum(["answer", "snooze", "dismiss", "undo", "next", "previous"]),
+  }),
+  z.strictObject({ v, type: z.literal("signOut") }),
+  /** The app's other page signed in, or its session ended: look again. */
+  z.strictObject({ v, type: z.literal("session") }),
+  /** The operator signed out in the app's other page: forget what this one keeps. */
+  z.strictObject({ v, type: z.literal("signedOut") }),
+  /** The page is about to go: send what waits for Undo now. */
+  z.strictObject({ v, type: z.literal("settle") }),
+]);
+type AppMessage = z.infer<typeof appMessageSchema>;
 
 const modeKey = "cab.assistant.mac.v1";
 
 /**
- * Whether the Mac app shows this page in its popover, from the address it opened
- * (`?app=mac&view=popover`). Kept for the tab, since the address changes as the page moves.
+ * Where the Mac app shows this page, from the address it opened: `?app=mac` in its window, with
+ * `&view=popover` in its popover. Null in a browser. Kept for the tab, since the address changes
+ * as the page moves.
  */
-export const inMacPopover = (() => {
-  if (typeof window === "undefined") return false;
+export const macMode = ((): "window" | "popover" | null => {
+  if (typeof window === "undefined") return null;
   const query = new URLSearchParams(window.location.search);
-  if (query.get("app") === "mac" && query.get("view") === "popover")
-    store(() => sessionStorage, modeKey, "popover");
-  return stored(() => sessionStorage, modeKey) === "popover";
+  const mode =
+    query.get("app") === "mac"
+      ? query.get("view")
+      : stored(() => sessionStorage, modeKey);
+  if (query.get("app") !== "mac" && mode === null) return null;
+  const shown = mode === "popover" ? "popover" : "window";
+  store(() => sessionStorage, modeKey, shown);
+  return shown;
 })();
 
-/** Sign-out clears the tab's storage; the page is still in the popover. */
+/** Sign-out clears the tab's storage; the page is still in the Mac app. */
 export function keepMacMode() {
-  if (inMacPopover) store(() => sessionStorage, modeKey, "popover");
+  if (macMode) store(() => sessionStorage, modeKey, macMode);
 }
 
 export function tellMac(message: PageMessage) {
@@ -54,7 +87,7 @@ export function tellMac(message: PageMessage) {
 export function onMac(heard: (message: AppMessage) => void): () => void {
   const listener = (event: Event) => {
     const message = appMessageSchema.safeParse((event as CustomEvent).detail);
-    if (message.success) heard(message.data.type);
+    if (message.success) heard(message.data);
   };
   window.addEventListener("cab-mac", listener);
   return () => window.removeEventListener("cab-mac", listener);

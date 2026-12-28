@@ -134,6 +134,7 @@ import { useChanges } from "./changes.js";
 import cabSign from "./assets/cab-sign.svg";
 import cabSignUnlit from "./assets/cab-sign-unlit.svg";
 import "./assistant.css";
+import { macMode } from "./mac-app.js";
 
 const pollMs = 5000;
 
@@ -589,6 +590,14 @@ function KeyList({ view }: { view: TodayView }) {
             <kbd>Enter</kbd>
           </dt>
           <dd>Answer with the recommended option</dd>
+          {macMode === "window" && (
+            <>
+              <dt>
+                <kbd>S</kbd> <kbd>D</kbd>
+              </dt>
+              <dd>Snooze, dismiss</dd>
+            </>
+          )}
         </>
       )}
       <dt>
@@ -772,9 +781,11 @@ export function DecisionCard({
   active?: boolean;
   /** Where a phone's ink header takes the open question's Snooze and "⋯" menu. */
   headerSlot?: HTMLElement | null;
-  /** In the Mac app's popover: S snoozes and D dismisses, and it is replaced without a transition. */
+  /** In the Mac app's popover, where another question replaces it without a transition. */
   popover?: boolean;
 }) {
+  // The Mac app's menus snooze and dismiss, so its pages have a key for each.
+  const letters = popover || (macMode === "window" && today);
   const pending = usePendingActions();
   const action = pending.of(decision.id);
   const unconfirmed = action?.phase === "unconfirmed" ? action : null;
@@ -1099,7 +1110,7 @@ export function DecisionCard({
         event.preventDefault();
         toFirstField();
       }
-    } else if (popover && open && plain && !target.closest(keysIgnoredIn)) {
+    } else if (letters && open && plain && !target.closest(keysIgnoredIn)) {
       const key = event.key.toLowerCase();
       if (key === "d") {
         event.preventDefault();
@@ -1523,7 +1534,7 @@ export function DecisionCard({
           today && "J K",
           (recommended || (today && needsInput)) && "Enter",
           keyed?.options.map((_, i) => i + 1).join(" "),
-          popover && open && (canSnooze ? "S D" : "D"),
+          letters && open && (canSnooze ? "S D" : "D"),
         ]
           .filter(Boolean)
           .join(" ") || undefined

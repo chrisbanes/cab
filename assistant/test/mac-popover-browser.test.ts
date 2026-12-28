@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import type { Browser, Page } from "playwright";
+import type { Browser, BrowserContext, Page } from "playwright";
 import type { QuestionForm } from "../server/questions.js";
 import {
   choiceForm,
@@ -55,20 +55,33 @@ const sent = (page: Page, type: string) =>
       ),
     type,
   );
-const tell = (page: Page, type: "shown" | "hidden") =>
+const tell = (page: Page, type: string, more: Record<string, string> = {}) =>
   page.evaluate(
-    (type) =>
-      window.dispatchEvent(
-        new CustomEvent("cab-mac", { detail: { v: 1, type } }),
-      ),
-    type,
+    (detail) => window.dispatchEvent(new CustomEvent("cab-mac", { detail })),
+    { v: 1, type, ...more },
   );
 const focusedId = (page: Page) =>
   page.evaluate(() => document.activeElement?.id ?? "");
 
 /** The popover page as the Mac app opens it, not yet signed in. */
 async function openPopover(browser: Browser, origin: string) {
-  const page = await browser.newPage({ viewport: { width: 380, height: 640 } });
+  const page = await openPage(browser, origin, "/today?app=mac&view=popover");
+  await page.getByLabel("Password").waitFor();
+  return page;
+}
+
+/** A page of the Mac app, which records what it is told. */
+async function openPage(
+  browser: Browser | BrowserContext,
+  origin: string,
+  path: string,
+) {
+  const page = await browser.newPage();
+  await page.setViewportSize(
+    path.includes("popover")
+      ? { width: 380, height: 640 }
+      : { width: 960, height: 720 },
+  );
   page.setDefaultTimeout(5000);
   await page.addInitScript(() => {
     const sent: unknown[] = [];
@@ -79,8 +92,7 @@ async function openPopover(browser: Browser, origin: string) {
       },
     });
   });
-  await page.goto(`${origin}/today?app=mac&view=popover`);
-  await page.getByLabel("Password").waitFor();
+  await page.goto(`${origin}${path}`);
   return page;
 }
 
@@ -219,4 +231,117 @@ test("an ended session asks for sign-in in the Mac popover, shows no old questio
   await page.getByLabel("Password").waitFor({ timeout: 10_000 });
   assert.equal(await page.getByText("Ship tonight?").count(), 0);
   await until(async () => (await sent(page, "lit")).at(-1)?.lit === false);
+});
+
+/** Both pages of the Mac app, which share one session, signed in through the window. */
+async function openApp(
+  browser: Browser,
+  web: { origin: string; password: string },
+) {
+  const context = await browser.newContext();
+  const window = await openPage(context, web.origin, "/today?app=mac");
+  await window.getByLabel("Password").fill(web.password);
+  await window.keyboard.press("Enter");
+  await until(
+    async () => (await sent(window, "session")).at(-1)?.signedIn === true,
+  );
+  const popover = await openPage(
+    context,
+    web.origin,
+    "/today?app=mac&view=popover",
+  );
+  await popover.locator(".popover-page").waitFor();
+  return { context, window, popover };
+}
+
+test("the Mac window leaves navigation to the app, follows its sidebar and says what it shows", async (t, browser) => {
+  const f = await createFixture(t);
+  const web = await f.startWeb();
+  const { context, window: page } = await openApp(browser, web);
+  assert.equal(await page.locator(".shell-nav, .tab-bar").count(), 0);
+  assert.equal(await page.getByRole("button", { name: "Sign out" }).count(), 0);
+  assert.deepEqual((await sent(page, "page")).at(-1)?.title, "Today");
+
+  await tell(page, "go", { path: "/tasks" });
+  await until(async () => (await sent(page, "page")).at(-1)?.path === "/tasks");
+  assert.equal((await sent(page, "page")).at(-1)?.title, "Tasks");
+  // Only an address of this service, and only a message the page knows.
+  await tell(page, "go", { path: "//example.com/" });
+  await tell(page, "go", { path: "/threads", extra: "1" });
+  await page.goBack();
+  await until(async () => (await sent(page, "page")).at(-1)?.path !== "/tasks");
+  assert.match(page.url(), /\/today/);
+
+  // The address no longer says so after a reload, but the page is still in the app.
+  await tell(page, "go", { path: "/settings" });
+  await until(() => new URL(page.url()).pathname === "/settings");
+  await page.reload();
+  await until(
+    async () => (await sent(page, "page")).at(-1)?.path === "/settings",
+  );
+  assert.equal(await page.locator(".shell-nav, .tab-bar").count(), 0);
+  await context.close();
+});
+
+test("the Mac app's menus act on the open question, and it sends what waits for Undo before it quits", async (t, browser) => {
+  const f = await createFixture(t);
+  const web = await f.startWeb();
+  const first = await asked(f, choiceForm, "Who is the guide for?");
+  const second = await asked(f, choiceForm, "Who reviews it?");
+  const { context, window: page } = await openApp(browser, web);
+  await page.locator(`#decision-${first}`).waitFor();
+  await tell(page, "act", { action: "dismiss" });
+  await page.locator(`#decision-${second}`).waitFor();
+  await tell(page, "act", { action: "undo" });
+  await page.locator(`#decision-${first}`).waitFor();
+  assert.equal(status(f, first).dismissedAt, null);
+  await afterTap(page);
+  await tell(page, "act", { action: "snooze" });
+  await page.getByRole("menuitem").first().waitFor();
+  await page.keyboard.press("Escape");
+  await tell(page, "act", { action: "answer" });
+  await page.locator(`#decision-${second}`).waitFor();
+  await tell(page, "settle");
+  await until(async () => (await sent(page, "settled")).length > 0);
+  assert.deepEqual(await sent(page, "settled"), [
+    { v: 1, type: "settled", sent: true },
+  ]);
+  assert.equal(status(f, first).status, "answered");
+  await context.close();
+});
+
+test("signing out in the Mac window signs its popover out, and both ask for sign-in again", async (t, browser) => {
+  const f = await createFixture(t);
+  const web = await f.startWeb();
+  const words = await asked(f, wordsForm, "Name the mode");
+  const { context, window: page, popover } = await openApp(browser, web);
+  await popover.locator(`#decision-${words} textarea`).fill("Dusk");
+
+  await tell(page, "signOut");
+  await page.getByLabel("Password").waitFor();
+  assert.equal((await sent(page, "signedOut")).length, 1);
+  assert.equal((await sent(page, "session")).at(-1)?.signedIn, false);
+  assert.equal(await page.getByText("Name the mode").count(), 0);
+  // As the app passes on.
+  await tell(popover, "signedOut");
+  await popover.getByLabel("Password").waitFor();
+  assert.equal(await popover.getByText("Name the mode").count(), 0);
+
+  // Signed in again in the window, the popover follows, without the words typed before.
+  await page.getByLabel("Password").fill(web.password);
+  await page.keyboard.press("Enter");
+  await until(
+    async () => (await sent(page, "session")).at(-1)?.signedIn === true,
+  );
+  await tell(popover, "session");
+  const field = popover.locator(`#decision-${words} textarea`);
+  await field.waitFor();
+  assert.equal(await field.inputValue(), "");
+
+  // Ended without a sign-out, the popover finds out when it is told to look.
+  await page.context().clearCookies();
+  await tell(popover, "session");
+  await popover.getByLabel("Password").waitFor();
+  assert.equal((await sent(popover, "session")).at(-1)?.signedIn, false);
+  await context.close();
 });

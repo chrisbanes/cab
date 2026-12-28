@@ -6,10 +6,9 @@ stop one. `mac/` and `assistant/` share no code, only the messages in
 [`PageMessage.swift`](Cab/PageMessage.swift) and
 [`mac-app.ts`](../assistant/web/src/mac-app.ts).
 
-It has the menu bar item and its popover. The window, Settings and first-run prompt are not
-built yet ([#2401](https://github.com/chrisbanes/cab/issues/2401)), so links to the rest of
-cab open in the browser. The app is not signed for distribution
-([#2402](https://github.com/chrisbanes/cab/issues/2402)).
+It has a window, a menu bar item with a popover, and its own Settings. It is not signed for
+distribution ([#2402](https://github.com/chrisbanes/cab/issues/2402)) and shows no
+notifications.
 
 ## Build and test
 
@@ -22,23 +21,53 @@ mac/Scripts/check.sh   # generates Cab.xcodeproj, builds the app and runs its te
 
 ## Run
 
-Start a service from this checkout, which has the popover's page
+Start a service from this checkout
 ([running the assistant](../docs/development.md#running-the-assistant)), then:
 
 ```sh
 open "mac/.build/Build/Products/Debug/cab Dev.app" --args -serviceAddress http://127.0.0.1:8788
 ```
 
-The address defaults to `http://127.0.0.1:8788`. To keep another one, use
-`defaults write dev.chrisbanes.cab.Debug serviceAddress ADDRESS`. Plain HTTP works on loopback
-only; an address that isn't allowed is ignored. Each address has its own sign-in.
+Without `-serviceAddress` the app asks for the address the first time and remembers it. Change
+it in **Mac App Settings** (⌘,). Plain HTTP works on loopback only; anywhere else needs HTTPS and
+an address the service lists with `--origin`. Each address has its own sign-in, and changing it
+removes everything the old one showed.
 
-A service without the popover's page shows its normal phone layout there.
+Sign in once, in the window or the popover. **A service restart signs the app out**, because the
+service keeps its sessions in memory: both then ask for sign-in and show no old questions. While
+the service can't be reached at launch, both say so and try again. If it stops later, the page
+says that what it shows is out of date.
+
+A service from before the app shows its normal browser layout, navigation included.
+
+## The window
+
+The sidebar has cab's main pages; the web app draws the rest. The repository filter, the count of
+waiting questions and the alerts list, which the browser's sidebar has, are not in the window.
+Closing the window keeps the app running; the Dock icon or **Open cab** brings it back.
+
+| Keys | Do |
+| --- | --- |
+| ⌘1 to ⌘5 | Today, Tasks, Threads, Automations, Settings |
+| ⌘[ and ⌘] | Back, forward |
+| ⌘N | New thread |
+| ⌘R | Reload |
+| ⌘↩ | Gives the recommended answer |
+| ⇧⌘S, ⇧⌘D | Snooze, dismiss |
+| ⌥⌘Z | Undoes the last action, within five seconds |
+| ⌥⌘↓, ⌥⌘↑ | Next, previous question |
+| ⌃⌘S | Shows or hides the sidebar |
+| ⌘0 | Shows the window |
+| ⌘, | Mac App Settings |
+
+The question actions go to the popover while it is open, otherwise to the window's Today, where
+the popover's own keys work too. **Sign Out** is in the cab menu. Quitting first sends what still
+waits for Undo, and asks if that can't be confirmed.
 
 ## The popover
 
-⌥Space or a click on the menu bar item opens and closes it. If another app holds the
-shortcut, the item's menu (right-click) says so. The first time, sign in once in it.
+⌥Space or a click on the menu bar item opens and closes it. Mac App Settings change the
+shortcut. If another app holds it, Settings and the item's menu (right-click) say so.
 
 | Key | Does |
 | --- | --- |

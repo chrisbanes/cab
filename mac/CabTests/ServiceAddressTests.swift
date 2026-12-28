@@ -47,13 +47,14 @@ final class ServiceAddressTests: XCTestCase {
         XCTAssertTrue(address.contains(URL(string: "https://one.example/today")!))
     }
 
-    func testARefusedSettingFallsBackToTheStandardAddress() throws {
+    func testOnlyAnAllowedAddressIsRemembered() throws {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: "ServiceAddressTests"))
         defer { defaults.removePersistentDomain(forName: "ServiceAddressTests") }
-        XCTAssertEqual(ServiceAddress.configured(in: defaults), .standard)
+        XCTAssertNil(ServiceAddress.saved(in: defaults))
         defaults.set("http://mac.example", forKey: ServiceAddress.defaultsKey)
-        XCTAssertEqual(ServiceAddress.configured(in: defaults), .standard)
-        defaults.set("https://mac.example", forKey: ServiceAddress.defaultsKey)
-        XCTAssertEqual(ServiceAddress.configured(in: defaults).origin, "https://mac.example")
+        XCTAssertNil(ServiceAddress.saved(in: defaults))
+        let address = try XCTUnwrap(ServiceAddress("https://mac.example"))
+        address.save(in: defaults)
+        XCTAssertEqual(ServiceAddress.saved(in: defaults), address)
     }
 }

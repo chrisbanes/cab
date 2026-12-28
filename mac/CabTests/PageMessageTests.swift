@@ -8,6 +8,13 @@ final class PageMessageTests: XCTestCase {
         XCTAssertEqual(PageMessage(["v": 1, "type": "lit", "lit": true]), .lit(true))
         XCTAssertEqual(PageMessage(["v": 1, "type": "close"]), .close)
         XCTAssertEqual(PageMessage(["v": 1, "type": "open", "path": "/today"]), .open(path: "/today"))
+        XCTAssertEqual(
+            PageMessage(["v": 1, "type": "page", "path": "/tasks", "title": "Tasks"]),
+            .page(path: "/tasks", title: "Tasks"))
+        XCTAssertEqual(
+            PageMessage(["v": 1, "type": "session", "signedIn": false]), .session(signedIn: false))
+        XCTAssertEqual(PageMessage(["v": 1, "type": "signedOut"]), .signedOut)
+        XCTAssertEqual(PageMessage(["v": 1, "type": "settled", "sent": true]), .settled(sent: true))
     }
 
     func testDropsAnythingElse() {
@@ -18,6 +25,7 @@ final class PageMessageTests: XCTestCase {
             ["v": 1, "type": "size", "height": true], ["v": 1, "type": "size", "height": 0],
             ["v": 1, "type": "size", "height": Double.infinity], ["v": 1, "type": "size"],
             ["v": 1, "type": "open", "path": "https://example.com"],
+            ["v": 1, "type": "page", "path": "/today"], ["v": 1, "type": "session", "signedIn": 1],
         ]
         for body in refused { XCTAssertNil(PageMessage(body), "\(body)") }
     }

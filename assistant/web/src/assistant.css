@@ -3450,3 +3450,42 @@ kbd {
 .mac-popover .undo-bar-text {
   font-size: 13px;
 }
+
+/* The Mac app's window draws the navigation, so the page is the whole sheet, edge to edge. */
+html:has(.shell[data-mac]) {
+  --phone-header-height: 0px;
+}
+
+.shell[data-mac] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  background: var(--bg);
+}
+
+.shell[data-mac] > .page {
+  margin: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.shell[data-mac] ~ .undo-bar {
+  left: var(--space-12);
+}
+
+/* Why Sign Out, which is in the app's menu, didn't finish. */
+.mac-notice {
+  position: fixed;
+  z-index: 6;
+  top: var(--space-12);
+  left: 50%;
+  translate: -50%;
+}
+
+.mac-notice > p {
+  margin: 0;
+  padding: var(--space-12) var(--space-16);
+  border-radius: 12px;
+  background: var(--overlay);
+  box-shadow: var(--menu-shadow);
+  color: var(--risk);
+}

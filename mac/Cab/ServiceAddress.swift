@@ -28,9 +28,13 @@ struct ServiceAddress: Equatable {
         self.url = url
     }
 
-    /// The configured address; one that is missing or not allowed gives the standard one.
-    static func configured(in defaults: UserDefaults = .standard) -> ServiceAddress {
-        defaults.string(forKey: defaultsKey).flatMap(ServiceAddress.init) ?? standard
+    /// The address the operator chose; nil until there is one the app may connect to.
+    static func saved(in defaults: UserDefaults = .standard) -> ServiceAddress? {
+        defaults.string(forKey: defaultsKey).flatMap(ServiceAddress.init)
+    }
+
+    func save(in defaults: UserDefaults = .standard) {
+        defaults.set(origin, forKey: Self.defaultsKey)
     }
 
     /// Names this address's own web data store, so nothing from one address shows at another.

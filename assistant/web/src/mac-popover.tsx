@@ -156,8 +156,9 @@ export function Popover({
   useEffect(
     () =>
       onMac((message) => {
-        setShown(message === "shown");
-        if (message !== "shown") return;
+        if (message.type !== "shown" && message.type !== "hidden") return;
+        setShown(message.type === "shown");
+        if (message.type === "hidden") return;
         void poll();
         // It opens on the most urgent question, unless an answer was being written.
         const { picked } = latest.current;
