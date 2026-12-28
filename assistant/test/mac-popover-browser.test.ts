@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { Browser, BrowserContext, Page } from "playwright";
-import type { QuestionForm } from "../server/questions.js";
+import type { Evidence, QuestionForm } from "../server/questions.js";
 import {
   choiceForm,
   createFixture,
@@ -22,6 +22,7 @@ async function asked(
   form: QuestionForm,
   label: string,
   deadline?: number,
+  evidence: Evidence = [],
 ) {
   const { credential } = f.service.credentials.issue({
     name: "Build bot",
@@ -32,6 +33,7 @@ async function asked(
     {
       commandId: randomUUID(),
       form: { ...form, questions: [{ ...form.questions[0]!, label }] },
+      evidence,
       ...(deadline ? { deadline: new Date(deadline).toISOString() } : {}),
     },
     f.service.access(),
@@ -236,7 +238,19 @@ test("an ended session asks for sign-in in the Mac popover, shows no old questio
 test("every control in the Mac popover is at least 44px high", async (t, browser) => {
   const f = await createFixture(t);
   const web = await f.startWeb();
-  const first = await asked(f, choiceForm, "Who is the guide for?");
+  // More facts than the card shows at once, so the rest wait behind a disclosure.
+  const facts: Evidence = Array.from({ length: 5 }, (_, n) => ({
+    kind: "fact",
+    label: `Fact ${n + 1}`,
+    value: "Yes",
+  }));
+  const first = await asked(
+    f,
+    choiceForm,
+    "Who is the guide for?",
+    undefined,
+    facts,
+  );
   const words = await asked(f, wordsForm, "Name the mode");
   const page = await openPopover(browser, web.origin);
   const tall = async (where: string) => {
@@ -265,7 +279,8 @@ test("every control in the Mac popover is at least 44px high", async (t, browser
   await tall("sign-in");
   await signInPopover(page, web.password);
   await page.locator(`#decision-${first}`).waitFor();
-  await tall("a choice");
+  await page.locator(".decision-more > summary").waitFor();
+  await tall("a choice with evidence");
   await page.keyboard.press("s");
   await page.getByRole("menuitem").first().waitFor();
   await tall("the Snooze menu");

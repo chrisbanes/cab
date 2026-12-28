@@ -3373,7 +3373,8 @@ kbd {
 }
 
 .mac-popover [data-slot="button"],
-.mac-popover .control {
+.mac-popover .control,
+.mac-popover .decision-more > summary {
   min-width: 44px;
   min-height: 44px;
 }

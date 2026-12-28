@@ -52,7 +52,7 @@ release ([ADR-1011](1011-packaging-and-distribution.md)).
 
 A throwaway popover answered by keyboard, resized with its content and kept typed text, with
 the keys sent straight to its panel. It ran on a locked Mac, so these remain open and are
-checked before the app is built further:
+still to be checked in the built app, on an unlocked Mac:
 
 - the popover opens without a visible delay or blank frame;
 - it takes the keyboard without a click, and Escape gives it back to the previous app;
