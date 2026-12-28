@@ -8,7 +8,7 @@ import { ClaudeRuntime, turnEnvironment } from "../server/claude.js";
 import { CodexRuntime } from "../server/codex.js";
 import type { TurnInput } from "../server/runtime.js";
 import { AssistantService } from "../server/service.js";
-import { fakeCodex, recordingHooks, until } from "./fixtures.js";
+import { cleanup, fakeCodex, recordingHooks, until } from "./fixtures.js";
 
 const seat = [
   {
@@ -28,9 +28,9 @@ async function codex(
 ) {
   const fake = await fakeCodex(t, script);
   const runtime = new CodexRuntime(fake.executable, options);
-  t.after(() => runtime.stop());
+  cleanup(t, () => runtime.stop());
   const workspace = await mkdtemp(join(tmpdir(), "cab-codex-workspace-"));
-  t.after(() => rm(workspace, { recursive: true, force: true }));
+  cleanup(t, () => rm(workspace, { recursive: true, force: true }));
   const input: TurnInput = {
     sessionId: null,
     workspace,
@@ -261,7 +261,7 @@ on("response:50", () => send({ method: "turn/completed", params: { threadId: "th
 on("thread/resume", (m) => process.stdout.write(JSON.stringify({ id: m.id, result: { thread: { id: "thread-1" } } }) + "\\n{not json\\n"));`,
   );
   const dataDir = await mkdtemp(join(tmpdir(), "cab-assistant-"));
-  t.after(() => rm(dataDir, { recursive: true, force: true }));
+  cleanup(t, () => rm(dataDir, { recursive: true, force: true }));
   await writeFile(
     join(dataDir, "config.json"),
     JSON.stringify({ agent: { runtime: "codex" } }),
@@ -270,7 +270,7 @@ on("thread/resume", (m) => process.stdout.write(JSON.stringify({ id: m.id, resul
     dataDir,
     runtime: () => new CodexRuntime(fake.executable),
   });
-  t.after(() => service.close());
+  cleanup(t, () => service.close());
   service.start();
   const { response } = await service.assistant.start(
     { commandId: randomUUID(), text: "Plan the trip" },
@@ -525,7 +525,7 @@ on("response:33", () => send({ method: "turn/completed", params: { threadId: "th
  */
 async function pidFake(t: TestContext, options: { stubborn: boolean }) {
   const dir = await mkdtemp(join(tmpdir(), "cab-fake-pid-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  cleanup(t, () => rm(dir, { recursive: true, force: true }));
   const pidFile = join(dir, "pid");
   const termFile = join(dir, "sigterm");
   let pid: number | undefined;
@@ -575,7 +575,7 @@ on("turn/start", (m) => send({ id: m.id, result: { turn: { id: "turn-1" } } }));
 test("a service closing while the App Server ignores SIGTERM keeps its lock until the grace period kills it", async (t) => {
   const app = await pidFake(t, { stubborn: true });
   const dataDir = await mkdtemp(join(tmpdir(), "cab-assistant-"));
-  t.after(() => rm(dataDir, { recursive: true, force: true }));
+  cleanup(t, () => rm(dataDir, { recursive: true, force: true }));
   await writeFile(
     join(dataDir, "config.json"),
     JSON.stringify({ agent: { runtime: "codex" } }),
@@ -586,7 +586,7 @@ test("a service closing while the App Server ignores SIGTERM keeps its lock unti
   });
   let closing: Promise<void> | undefined;
   const close = () => (closing ??= service.close());
-  t.after(() => close().catch(() => {}));
+  cleanup(t, () => close().catch(() => {}));
   service.start();
   await service.assistant.start(
     { commandId: randomUUID(), text: "Plan the trip" },
@@ -628,9 +628,9 @@ test("stopping a cooperative App Server returns once it exits, without a kill", 
   const runtime = new CodexRuntime(app.fake.executable, {
     exitGraceMs: 10_000,
   });
-  t.after(() => runtime.stop());
+  cleanup(t, () => runtime.stop());
   const workspace = await mkdtemp(join(tmpdir(), "cab-codex-workspace-"));
-  t.after(() => rm(workspace, { recursive: true, force: true }));
+  cleanup(t, () => rm(workspace, { recursive: true, force: true }));
   const turn = runtime
     .runTurn(
       {
@@ -654,8 +654,8 @@ test("stopping a cooperative App Server returns once it exits, without a kill", 
 test("Claude offers the cab tools on its cab MCP server, each calling its own hook", async (t) => {
   const workspace = await mkdtemp(join(tmpdir(), "cab-claude-workspace-"));
   const baseRoot = await mkdtemp(join(tmpdir(), "cab-claude-base-"));
-  t.after(() => rm(workspace, { recursive: true, force: true }));
-  t.after(() => rm(baseRoot, { recursive: true, force: true }));
+  cleanup(t, () => rm(workspace, { recursive: true, force: true }));
+  cleanup(t, () => rm(baseRoot, { recursive: true, force: true }));
   let servers: Record<string, unknown> | undefined;
   const runtime = new ClaudeRuntime({
     executable: async () => "/nonexistent/claude",
@@ -669,7 +669,7 @@ test("Claude offers the cab tools on its cab MCP server, each calling its own ho
     >,
     baseRoot,
   });
-  t.after(() => runtime.stop());
+  cleanup(t, () => runtime.stop());
   const { hooks, recorded } = recordingHooks();
   assert.equal(
     await runtime.runTurn(
@@ -754,8 +754,8 @@ test("Claude offers the cab tools on its cab MCP server, each calling its own ho
 test("Claude turns load only the service user's settings, none when evidence isolation is on, and take the model only from the agent", async (t) => {
   const workspace = await mkdtemp(join(tmpdir(), "cab-claude-workspace-"));
   const baseRoot = await mkdtemp(join(tmpdir(), "cab-claude-base-"));
-  t.after(() => rm(workspace, { recursive: true, force: true }));
-  t.after(() => rm(baseRoot, { recursive: true, force: true }));
+  cleanup(t, () => rm(workspace, { recursive: true, force: true }));
+  cleanup(t, () => rm(baseRoot, { recursive: true, force: true }));
   const optionsOf = async (
     isolated: boolean | undefined,
     model?: string,
@@ -774,7 +774,7 @@ test("Claude turns load only the service user's settings, none when evidence iso
       baseRoot,
       ...(isolated === undefined ? {} : { isolated }),
     });
-    t.after(() => runtime.stop());
+    cleanup(t, () => runtime.stop());
     await runtime.runTurn(
       {
         sessionId: null,
@@ -789,7 +789,7 @@ test("Claude turns load only the service user's settings, none when evidence iso
     return captured;
   };
   const before = process.env.CAB_ASSISTANT_EVIDENCE_ISOLATION;
-  t.after(() => {
+  cleanup(t, () => {
     if (before === undefined)
       delete process.env.CAB_ASSISTANT_EVIDENCE_ISOLATION;
     else process.env.CAB_ASSISTANT_EVIDENCE_ISOLATION = before;
@@ -829,7 +829,7 @@ on("response:22", () => {
 });`,
   );
   const dataDir = await mkdtemp(join(tmpdir(), "cab-assistant-"));
-  t.after(() => rm(dataDir, { recursive: true, force: true }));
+  cleanup(t, () => rm(dataDir, { recursive: true, force: true }));
   await writeFile(
     join(dataDir, "config.json"),
     JSON.stringify({ agent: { runtime: "codex" } }),
@@ -838,7 +838,7 @@ on("response:22", () => {
     dataDir,
     runtime: () => new CodexRuntime(fake.executable),
   });
-  t.after(() => service.close());
+  cleanup(t, () => service.close());
   // The real store fails every origin write, as a full disk would.
   service.db.exec(
     "CREATE TEMP TRIGGER fail_origin BEFORE INSERT ON task_origins BEGIN SELECT RAISE(ABORT, 'disk full'); END",
@@ -918,7 +918,7 @@ on("turn/start", (m) => {
 ${scenario}`,
   );
   const dataDir = await mkdtemp(join(tmpdir(), "cab-assistant-"));
-  t.after(() => rm(dataDir, { recursive: true, force: true }));
+  cleanup(t, () => rm(dataDir, { recursive: true, force: true }));
   await writeFile(
     join(dataDir, "config.json"),
     JSON.stringify({ agent: { runtime: "codex" } }),
@@ -927,7 +927,7 @@ ${scenario}`,
     dataDir,
     runtime: () => new CodexRuntime(fake.executable),
   });
-  t.after(() => service.close());
+  cleanup(t, () => service.close());
   const warn = t.mock.method(console, "warn", () => {});
   service.start();
   const run = async (text: string) => {
@@ -1113,8 +1113,8 @@ on("response:34", () => send({ method: "turn/completed", params: { threadId: "th
 test("Claude reports a turn's result usage, with cost only for a turn that started its session, and nothing when the result has none or it is malformed", async (t) => {
   const workspace = await mkdtemp(join(tmpdir(), "cab-claude-workspace-"));
   const baseRoot = await mkdtemp(join(tmpdir(), "cab-claude-base-"));
-  t.after(() => rm(workspace, { recursive: true, force: true }));
-  t.after(() => rm(baseRoot, { recursive: true, force: true }));
+  cleanup(t, () => rm(workspace, { recursive: true, force: true }));
+  cleanup(t, () => rm(baseRoot, { recursive: true, force: true }));
   let result: Record<string, unknown> = {};
   const runtime = new ClaudeRuntime({
     executable: async () => "/nonexistent/claude",
@@ -1131,7 +1131,7 @@ test("Claude reports a turn's result usage, with cost only for a turn that start
     >,
     baseRoot,
   });
-  t.after(() => runtime.stop());
+  cleanup(t, () => runtime.stop());
   const usageOf = async (
     reported: Record<string, unknown>,
     sessionId: string | null = null,
@@ -1203,8 +1203,8 @@ test("Claude reports a turn's result usage, with cost only for a turn that start
 test("a stopped Claude turn is aborted and fails, even when it then reports success", async (t) => {
   const workspace = await mkdtemp(join(tmpdir(), "cab-claude-workspace-"));
   const baseRoot = await mkdtemp(join(tmpdir(), "cab-claude-base-"));
-  t.after(() => rm(workspace, { recursive: true, force: true }));
-  t.after(() => rm(baseRoot, { recursive: true, force: true }));
+  cleanup(t, () => rm(workspace, { recursive: true, force: true }));
+  cleanup(t, () => rm(baseRoot, { recursive: true, force: true }));
   let aborted: AbortSignal | undefined;
   const runtime = new ClaudeRuntime({
     executable: async () => "/nonexistent/claude",
@@ -1222,7 +1222,7 @@ test("a stopped Claude turn is aborted and fails, even when it then reports succ
     >,
     baseRoot,
   });
-  t.after(() => runtime.stop());
+  cleanup(t, () => runtime.stop());
   const stop = new AbortController();
   const { hooks, recorded } = recordingHooks();
   const outcome = runtime.runTurn(
@@ -1360,9 +1360,9 @@ test("a stopped Codex turn that never ends settles failed after the grace period
     `on("turn/start", (m) => send({ id: m.id, result: { turn: { id: "turn-1" } } }));`,
   );
   const runtime = new CodexRuntime(fake.executable, { interruptGraceMs: 50 });
-  t.after(() => runtime.stop());
+  cleanup(t, () => runtime.stop());
   const workspace = await mkdtemp(join(tmpdir(), "cab-codex-workspace-"));
-  t.after(() => rm(workspace, { recursive: true, force: true }));
+  cleanup(t, () => rm(workspace, { recursive: true, force: true }));
   const stop = new AbortController();
   const { hooks, recorded } = recordingHooks();
   const outcome = runtime.runTurn(
@@ -1429,9 +1429,9 @@ on("turn/interrupt", (m) => {
 });`,
   );
   const runtime = new CodexRuntime(fake.executable, { interruptGraceMs: 50 });
-  t.after(() => runtime.stop());
+  cleanup(t, () => runtime.stop());
   const workspace = await mkdtemp(join(tmpdir(), "cab-codex-workspace-"));
-  t.after(() => rm(workspace, { recursive: true, force: true }));
+  cleanup(t, () => rm(workspace, { recursive: true, force: true }));
   const stop = new AbortController();
   const { hooks, recorded } = recordingHooks();
   const outcome = runtime.runTurn(
@@ -1495,8 +1495,8 @@ test("a Codex turn that runs to its end reports no stop", async (t) => {
 test("a stopped Claude turn reports its stop ended only once the Claude Code process exited, after its stream closed", async (t) => {
   const workspace = await mkdtemp(join(tmpdir(), "cab-claude-workspace-"));
   const baseRoot = await mkdtemp(join(tmpdir(), "cab-claude-base-"));
-  t.after(() => rm(workspace, { recursive: true, force: true }));
-  t.after(() => rm(baseRoot, { recursive: true, force: true }));
+  cleanup(t, () => rm(workspace, { recursive: true, force: true }));
+  cleanup(t, () => rm(baseRoot, { recursive: true, force: true }));
   let streamClosed = 0;
   const runtime = new ClaudeRuntime({
     executable: async () => "/nonexistent/claude",
@@ -1529,7 +1529,7 @@ test("a stopped Claude turn reports its stop ended only once the Claude Code pro
     >,
     baseRoot,
   });
-  t.after(() => runtime.stop());
+  cleanup(t, () => runtime.stop());
   const stop = new AbortController();
   const { hooks, recorded } = recordingHooks();
   const outcome = runtime.runTurn(
@@ -1598,7 +1598,7 @@ ${script}`,
       exitGraceMs: 200,
     });
     const workspace = await mkdtemp(join(tmpdir(), "cab-codex-workspace-"));
-    t.after(() => rm(workspace, { recursive: true, force: true }));
+    cleanup(t, () => rm(workspace, { recursive: true, force: true }));
     const stop = new AbortController();
     const { hooks, recorded } = recordingHooks();
     const outcome = runtime.runTurn(
@@ -1626,8 +1626,8 @@ ${script}`,
 test("a stopped Claude turn whose Claude Code process had to be killed with SIGKILL reports its stop unconfirmed", async (t) => {
   const workspace = await mkdtemp(join(tmpdir(), "cab-claude-workspace-"));
   const baseRoot = await mkdtemp(join(tmpdir(), "cab-claude-base-"));
-  t.after(() => rm(workspace, { recursive: true, force: true }));
-  t.after(() => rm(baseRoot, { recursive: true, force: true }));
+  cleanup(t, () => rm(workspace, { recursive: true, force: true }));
+  cleanup(t, () => rm(baseRoot, { recursive: true, force: true }));
   const runtime = new ClaudeRuntime({
     executable: async () => "/nonexistent/claude",
     query: ((params: {
@@ -1664,7 +1664,7 @@ test("a stopped Claude turn whose Claude Code process had to be killed with SIGK
     >,
     baseRoot,
   });
-  t.after(() => runtime.stop());
+  cleanup(t, () => runtime.stop());
   const stop = new AbortController();
   const { hooks, recorded } = recordingHooks();
   const outcome = runtime.runTurn(
@@ -1704,14 +1704,15 @@ test("a Codex turn stopped while turn/start is never answered reports its stop u
 test("a stopped Codex turn whose turn/start times out within the grace period fails, its stop unconfirmed", async (t) => {
   const { runtime, input } = await codex(t, "", {
     interruptGraceMs: 2000,
-    requestTimeoutMs: 200,
+    // Also covers starting the fake Codex process, which is slow under load.
+    requestTimeoutMs: 1000,
   });
   const stop = new AbortController();
   const { hooks, recorded } = recordingHooks();
   const outcome = runtime.runTurn({ ...input, signal: stop.signal }, hooks);
   await until(() => recorded.dispatched === 1);
   stop.abort();
-  await assert.rejects(outcome, /timed out/);
+  await assert.rejects(outcome, /turn\/start timed out/);
   assert.deepEqual(recorded.halted, ["unconfirmed"]);
 });
 
@@ -1749,10 +1750,10 @@ for (const [name, script, result] of [
   test(`a stopped Claude turn whose Claude Code process ${name} reports its stop ${result}`, async (t) => {
     const workspace = await mkdtemp(join(tmpdir(), "cab-claude-workspace-"));
     const baseRoot = await mkdtemp(join(tmpdir(), "cab-claude-base-"));
-    t.after(() => rm(workspace, { recursive: true, force: true }));
-    t.after(() => rm(baseRoot, { recursive: true, force: true }));
+    cleanup(t, () => rm(workspace, { recursive: true, force: true }));
+    cleanup(t, () => rm(baseRoot, { recursive: true, force: true }));
     let child: import("node:child_process").ChildProcess | undefined;
-    t.after(() => child?.kill("SIGKILL"));
+    cleanup(t, () => child?.kill("SIGKILL"));
     const runtime = new ClaudeRuntime({
       executable: async () => "/nonexistent/claude",
       exitWaitMs: 300,
@@ -1790,7 +1791,7 @@ for (const [name, script, result] of [
       >,
       baseRoot,
     });
-    t.after(() => runtime.stop());
+    cleanup(t, () => runtime.stop());
     const stop = new AbortController();
     const { hooks, recorded } = recordingHooks();
     const outcome = runtime.runTurn(

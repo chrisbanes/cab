@@ -22,7 +22,13 @@ import { promisify } from "node:util";
 import { PasswordAuth } from "../server/auth.js";
 import { migrations, openDatabase, schemaVersion } from "../server/db.js";
 import { AssistantService } from "../server/service.js";
-import { createFixture, fakeCodex, runsOf, until } from "./fixtures.js";
+import {
+  cleanup,
+  createFixture,
+  fakeCodex,
+  runsOf,
+  until,
+} from "./fixtures.js";
 
 const cli = fileURLToPath(new URL("../server/cli.js", import.meta.url));
 const serviceModule = new URL("../server/service.js", import.meta.url).href;
@@ -35,7 +41,7 @@ async function olderDatabase(
   prepare = "",
 ): Promise<{ dataDir: string; file: string }> {
   const dataDir = await mkdtemp(join(tmpdir(), "cab-assistant-"));
-  t.after(() => rm(dataDir, { recursive: true, force: true }));
+  cleanup(t, () => rm(dataDir, { recursive: true, force: true }));
   const file = join(dataDir, "assistant.sqlite");
   const old = new DatabaseSync(file);
   for (const migration of migrations.slice(0, level)) old.exec(migration);
@@ -151,7 +157,7 @@ test("a snapshot directory that is a symbolic link is refused, writing nothing t
   const level = schemaVersion - 1;
   const { dataDir, file } = await olderDatabase(t, level);
   const elsewhere = await mkdtemp(join(tmpdir(), "cab-assistant-elsewhere-"));
-  t.after(() => rm(elsewhere, { recursive: true, force: true }));
+  cleanup(t, () => rm(elsewhere, { recursive: true, force: true }));
   await symlink(elsewhere, join(dataDir, "snapshots"));
   assert.throws(
     () => openDatabase(file),
@@ -190,7 +196,7 @@ test("an interrupted snapshot left behind does not stop the next one", async (t)
 
 test("a fresh or current database takes no snapshot", async (t) => {
   const dataDir = await mkdtemp(join(tmpdir(), "cab-assistant-"));
-  t.after(() => rm(dataDir, { recursive: true, force: true }));
+  cleanup(t, () => rm(dataDir, { recursive: true, force: true }));
   const file = join(dataDir, "assistant.sqlite");
   openDatabase(file).close();
   openDatabase(file).close();
@@ -292,7 +298,7 @@ test("a credential command that must migrate is refused while a service holds th
 
 test("a credential command migrates a pending schema under the lock when no service runs", async (t) => {
   const dataDir = await mkdtemp(join(tmpdir(), "cab-assistant-"));
-  t.after(() => rm(dataDir, { recursive: true, force: true }));
+  cleanup(t, () => rm(dataDir, { recursive: true, force: true }));
   const issued = await run(process.execPath, [
     cli,
     "credential",
@@ -313,13 +319,13 @@ test("a credential command migrates a pending schema under the lock when no serv
   assert.equal(row.user_version, schemaVersion);
   // The lock was released.
   const service = await AssistantService.open({ dataDir });
-  t.after(() => service.close());
+  cleanup(t, () => service.close());
   assert.ok(service.credentials.verify(issued.stdout.trim()));
 });
 
 test("of two services opening one data directory, only one serves it", async (t) => {
   const dataDir = await mkdtemp(join(tmpdir(), "cab-assistant-"));
-  t.after(() => rm(dataDir, { recursive: true, force: true }));
+  cleanup(t, () => rm(dataDir, { recursive: true, force: true }));
   const opened = await Promise.allSettled([
     AssistantService.open({ dataDir }),
     AssistantService.open({ dataDir }),
@@ -331,7 +337,7 @@ test("of two services opening one data directory, only one serves it", async (t)
 
 test("a data directory held by a killed service can be served again", async (t) => {
   const dataDir = await mkdtemp(join(tmpdir(), "cab-assistant-"));
-  t.after(() => rm(dataDir, { recursive: true, force: true }));
+  cleanup(t, () => rm(dataDir, { recursive: true, force: true }));
   const holder = spawn(
     process.execPath,
     [
@@ -344,7 +350,7 @@ setInterval(() => {}, 1000);`,
     ],
     { stdio: ["ignore", "pipe", "inherit"] },
   );
-  t.after(() => holder.kill("SIGKILL"));
+  cleanup(t, () => holder.kill("SIGKILL"));
   await once(holder.stdout, "data");
   await assert.rejects(
     AssistantService.open({ dataDir }),
@@ -358,7 +364,7 @@ setInterval(() => {}, 1000);`,
 
 test("a serve that cannot bind its port changes no run, starts no agent and leaves the directory free", async (t) => {
   const dataDir = await mkdtemp(join(tmpdir(), "cab-assistant-"));
-  t.after(() => rm(dataDir, { recursive: true, force: true }));
+  cleanup(t, () => rm(dataDir, { recursive: true, force: true }));
   await PasswordAuth.initialize(join(dataDir, "auth.json"), "correct horse");
   // A task waiting for an agent: recovery would start it.
   const seeded = await AssistantService.open({ dataDir });
@@ -379,7 +385,7 @@ test("a serve that cannot bind its port changes no run, starts no agent and leav
   const occupied = createServer();
   occupied.listen(0, "127.0.0.1");
   await once(occupied, "listening");
-  t.after(() => occupied.close());
+  cleanup(t, () => occupied.close());
   const { port } = occupied.address() as { port: number };
 
   await assert.rejects(
@@ -394,7 +400,7 @@ test("a serve that cannot bind its port changes no run, starts no agent and leav
   );
   assert.deepEqual(fake.received(), []);
   const service = await AssistantService.open({ dataDir });
-  t.after(() => service.close());
+  cleanup(t, () => service.close());
   assert.equal(
     (
       service.db.prepare("SELECT COUNT(*) AS n FROM runs").get() as {

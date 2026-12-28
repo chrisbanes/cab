@@ -62,6 +62,36 @@ export async function until(
   }
 }
 
+const cleanups = new WeakMap<object, (() => unknown)[]>();
+
+/**
+ * Runs `undo` after the test: the last registered first, and each one even when another fails. Plain
+ * `after` hooks run in the order registered and stop at the first failure, so a directory that could
+ * not be removed left the service open and its test file running forever.
+ */
+export function cleanup(
+  t: Pick<TestContext, "after">,
+  undo: () => unknown,
+): void {
+  const registered = cleanups.get(t);
+  if (registered) {
+    registered.push(undo);
+    return;
+  }
+  const undos = [undo];
+  cleanups.set(t, undos);
+  t.after(async () => {
+    const failures: unknown[] = [];
+    for (const run of undos.reverse())
+      try {
+        await run();
+      } catch (error) {
+        failures.push(error);
+      }
+    if (failures.length) throw new AggregateError(failures, "Cleanup failed");
+  });
+}
+
 interface FakeTurn {
   /** The turn's input, with the prompt and wiki as the runtime received them. */
   input: Omit<TurnInput, "prompt"> & { prompt: string; wiki?: string };
@@ -306,7 +336,7 @@ export async function createFixture(
       await rm(dataDir, { recursive: true, force: true });
     },
   };
-  t.after(() => fixture.close());
+  cleanup(t, () => fixture.close());
   return fixture;
 }
 export type Fixture = Awaited<ReturnType<typeof createFixture>>;
@@ -397,7 +427,8 @@ export function browserTest(
         : false,
     timeout: 60_000,
   }, async (t) => {
-    const browser = await chromium.launch();
+    // Playwright's own handler closes the browser but keeps the process, so the runner couldn't stop it.
+    const browser = await chromium.launch({ handleSIGTERM: false });
     t.after(() => browser.close());
     await run(t, browser);
   });
@@ -409,7 +440,7 @@ export function browserTest(
  */
 export async function fakeRepositoryTools(t: Pick<TestContext, "after">) {
   const dir = await mkdtemp(join(tmpdir(), "cab-fake-tools-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  cleanup(t, () => rm(dir, { recursive: true, force: true }));
   await mkdir(join(dir, "userdata"));
   await writeFile(join(dir, "userdata", "environment-id"), "env-1\n");
   const command = async (name: string, script: string) => {
@@ -553,7 +584,7 @@ export const choiceForm: QuestionForm = {
  */
 export async function fakeCodex(t: Pick<TestContext, "after">, script: string) {
   const dir = await mkdtemp(join(tmpdir(), "cab-fake-codex-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  cleanup(t, () => rm(dir, { recursive: true, force: true }));
   const log = join(dir, "received.jsonl");
   const executable = join(dir, "codex.mjs");
   await writeFile(log, "");

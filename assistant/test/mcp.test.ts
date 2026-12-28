@@ -16,6 +16,7 @@ import {
 } from "../server/contracts.js";
 import type { Config } from "../server/service.js";
 import {
+  cleanup,
   createFixture,
   fakeRepositoryTools,
   sessionClient,
@@ -65,7 +66,7 @@ async function started(t: TestContext, config?: Config) {
     });
     const client = new Client({ name: "mcp-test", version: "1" });
     await client.connect(transport);
-    t.after(async () => {
+    cleanup(t, async () => {
       await client.close();
       assert.ok(!stderr.includes(token), "the credential is in stderr");
     });
@@ -503,7 +504,7 @@ test("a cancelled cab_wait stops reading the decision", async (t) => {
   });
   stub.listen(0, "127.0.0.1");
   await once(stub, "listening");
-  t.after(() => {
+  cleanup(t, () => {
     stub.closeAllConnections();
     stub.close();
   });

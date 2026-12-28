@@ -259,9 +259,10 @@ test("one change that frees several tasks wakes the lead once, naming those stil
   const [wake, ...more] = await sent();
   assert.deepEqual(more, []);
   assert.equal(wake!.thread, "lead-thread");
-  assert.match(wake!.message, new RegExp(`${second.id}.*${third.id}`));
+  // In either order: a delivery pass between the updates drops the second's first wake.
+  for (const { id } of [second, third])
+    assert.equal(wake!.message.split(id).length, 2);
   assert.doesNotMatch(wake!.message, new RegExp(taken.id));
-  assert.equal(wake!.message.split(second.id).length, 2);
 });
 
 test("a wake replaced or withdrawn during a send is not marked by it, nor sent", async (t) => {

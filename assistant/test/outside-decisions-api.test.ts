@@ -16,6 +16,7 @@ import {
 import { AssistantService } from "../server/service.js";
 import { migrations, openDatabase, schemaVersion } from "../server/db.js";
 import {
+  cleanup,
   createFixture,
   FakeRuntime,
   type Fixture,
@@ -1915,7 +1916,7 @@ test("only the asking read-write credential updates, checked as it writes; every
 
 test("a decision asked before updates existed survives the migration, never updated and blocking nothing", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "cab-assistant-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  cleanup(t, () => rm(dir, { recursive: true, force: true }));
   const file = join(dir, "assistant.sqlite");
   const before = migrations.findIndex((m) =>
     m.includes("ALTER TABLE questions ADD COLUMN updatedAt"),
@@ -1935,7 +1936,7 @@ test("a decision asked before updates existed survives the migration, never upda
   const row = { ...old.prepare(read).get() };
   old.close();
   const db = openDatabase(file);
-  t.after(() => db.close());
+  cleanup(t, () => db.close());
   assert.equal(
     db.prepare("PRAGMA user_version").get()!.user_version,
     schemaVersion,
@@ -1960,7 +1961,7 @@ test("a decision asked before updates existed survives the migration, never upda
     runtime: () => new FakeRuntime(),
     pushTransport: async () => undefined,
   });
-  t.after(() => service.close());
+  cleanup(t, () => service.close());
   const { decision } = await service.assistant.snoozeDecision(
     decisionId!,
     {
@@ -2519,7 +2520,7 @@ test("an update replaces an open Notice in place, and never turns it into a deci
 
 test("an outside decision asked before Notices existed survives the migration as a decision", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "cab-assistant-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  cleanup(t, () => rm(dir, { recursive: true, force: true }));
   const file = join(dir, "assistant.sqlite");
   const before = migrations.findIndex((m) =>
     m.includes("ALTER TABLE outside_tasks ADD COLUMN notice"),
@@ -2536,7 +2537,7 @@ test("an outside decision asked before Notices existed survives the migration as
   const row = { ...old.prepare(read).get() };
   old.close();
   const db = openDatabase(file);
-  t.after(() => db.close());
+  cleanup(t, () => db.close());
   assert.equal(
     db.prepare("PRAGMA user_version").get()!.user_version,
     schemaVersion,
