@@ -956,6 +956,8 @@ Known limits:
   could not show it.
 - While a browser has alerts on and the VAPID key file can't be read, no alert is recorded, so the
   Mac app gets none either; each evaluation tries again.
+- If a credential is muted after its alert is recorded and the Mac app next polls while it is muted,
+  setting it back to Time-Sensitive gives no Mac alert. The question stays in Today.
 - A page shows alerts as of its load or its last action there; another tab's change, or a
   push service's later refusal, shows after a reload.
 - Two tabs acting within one request's round trip may leave an endpoint the browser no longer

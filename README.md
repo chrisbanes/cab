@@ -149,10 +149,10 @@ other developers, after a two-week own-use pilot
   `attention.vapidSubject` in `config.json` names a `mailto:` or `https:` contact for push
   services; until then no browser alerts and Settings says what to set. Qualified on the
   host browser and, in a live check on 2026-12-22 of `638885b`, on an iPhone over a
-  private Tailscale HTTPS route. The [Mac app](mac/README.md#alerts) shows the same alerts
-  as Mac notifications while it runs signed in, without that setting; not yet qualified on
-  a real Mac
-  ([#1150](https://github.com/chrisbanes/cab/issues/1150)).
+  private Tailscale HTTPS route
+  ([#1150](https://github.com/chrisbanes/cab/issues/1150)). The
+  [Mac app](mac/README.md#alerts) shows the same alerts as Mac notifications while it runs
+  signed in, without that setting; not yet qualified on a real Mac.
 - **Delivery policy per credential.** Each credential is Time-Sensitive allowed (the
   default), Scheduled Summary (its asks wait in Today for the check-in and never alert) or
   Muted, changed in Settings without a new token. Settings counts each credential's
