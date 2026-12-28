@@ -51,14 +51,16 @@ properties and maps the shadcn names onto them. Keep this table in step with it.
 | --- | --- | --- | --- |
 | `--bg` | `#FFFFFF` | `#252830` | The sheet, inputs |
 | `--surface` | `#F1F1F4` | `#1D1F26` | The list beside what it opens |
-| `--sunken` | `#E8E8EC` | `#16181D` | Ground a step darker than `--surface` |
+| `--sunken` | `#E8E8EC` | `#16181D` | Ground a step darker than `--surface`; a switch's track |
 | `--nav-hover` | `#E8E8EC` | `#2C2F38` | A sidebar row under the pointer |
 | `--nav-current` | `#DCDCE2` | `#3B3E49` | The sidebar's rows for the open page and the chosen repository |
 | `--row-current` | `#E8E8EC` | `#343742` | The open row in Today's list |
 | `--raised` | `#F6F6F8` | `#2C2F38` | Hover, evidence and excerpt blocks |
-| `--overlay` | `#FFFFFF` | `#343742` | Cards, options, selection, secondary buttons, menus, dialogs, active tab |
+| `--overlay` | `#FFFFFF` | `#343742` | Cards, options, selection, menus, dialogs, active tab |
+| `--control` | `#FFFFFF` | `#434755` | Secondary and destructive buttons, dropdowns, the pressed side of a switch; in the dark theme a step above the cards they sit on |
+| `--control-hover` | `#F1F1F4` | `#4A4E5C` | Those controls on hover |
 | `--line` | `#E2E2E7` | `#3B3E49` | Hairline separators |
-| `--line-strong` | `#7C7F8A` | `#8A8D99` | Control borders (at least 3:1 on every ground) |
+| `--line-strong` | `#7C7F8A` | `#8A8D99` | Text field, radio button and checkbox borders (at least 3:1 on every ground) |
 | `--fg` | `#15161B` | `#F0F1F4` | Primary text, checked radios and checkboxes |
 | `--fg-2` | `#484A53` | `#BFC2CB` | Secondary text |
 | `--fg-3` | `#5F616B` | `#A5A8B4` | Muted text (at least 4.5:1 on every ground) |
@@ -91,7 +93,6 @@ properties and maps the shadcn names onto them. Keep this table in step with it.
 | `--run-border` | `#0891B273` | `#7CC7B259` | Running border |
 | `--ok` | `#05603F` | `#5FD3A0` | Completed results, recorded answers, confirmed saves |
 | `--ok-soft` | `#0596691F` | `#5FD3A01F` | Completed fill |
-| `--ok-border` | `#05966973` | `#5FD3A052` | Completed border |
 | `--idle` | `#484A53` | `#BCBFC9` | Waiting, paused, queued, ready, stopped, cancelled, unknown; neutral counts |
 | `--idle-soft` | `#5F616B1F` | `#BCBFC924` | Idle fill |
 | `--idle-border` | `#5F616B73` | `#BCBFC959` | Idle border |
@@ -110,16 +111,17 @@ Finishes built from those tokens, the same in both themes unless said:
 | `--enamel`, `--enamel-hover` | `--accent-fill-top` running down to `--accent-fill`, and on hover from there to `--accent-fill-hover`: the primary button, the recommended option and Send |
 | `--enamel-shadow` | The enamel's lit top edge and its short amber shadow |
 | `--lift` | Cards, options and the selected row: a half-pixel `--edge` and a soft, close shadow |
+| `--control-shadow` | Buttons and dropdowns without amber: a lit top edge, a half-pixel outline and a short shadow |
 | `--sheet-shadow` | The sheet beside the sidebar, from 1100px |
 | `--menu-shadow` | Menus, popovers, dialogs and the Undo bar; deeper in the dark theme |
 
 In forced-colours mode, which drops shadows, cards, panels, menus and dialogs take a 1px border
-and the open board card, the open thread's row and a linked decision a 2px `Highlight` one.
+and the open board card, the pressed side of a switch, the open thread's row and a linked decision a 2px `Highlight` one.
 
 Below 1100px the navigation, and a phone's tab bar, have `color-scheme: dark`, so its controls take the dark values on the
 lacquer in either theme; its text and outlines meet the same ratios from `--ink` to `--ink-sheen`.
 
-Text is at least 4.5:1 on every ground it sits on, and control borders at least 3:1;
+Text is at least 4.5:1 on every ground it sits on, and text field borders at least 3:1;
 `assistant/test/theme-contrast.test.ts` checks the tokens in both themes.
 State text over its soft fill is at least 4.5:1 on the page ground and on every
 surface in both themes; light state text is darker than the dark theme's so amber,
@@ -135,7 +137,7 @@ place of a text wordmark. It is the only place the app writes "cab", so it is an
 with the accessible name "cab", not decoration. The illuminated
 full-word sign belongs to the README hero; the dedicated favicon uses the roof
 silhouette and c without illumination. The Home Screen icons are that roof sign on white, rendered by `scripts/render-icons.mjs`. Amber retains its attention meaning in
-state badges: identity uses silhouette and label, while states use a bordered
+state badges: identity uses silhouette and label, while states use a flat
 badge with a symbol and a word.
 
 Icons all come from Lucide (`lucide-react`), drawn in the text colour and hidden from
@@ -190,14 +192,18 @@ plain-language state, never the headline.
 
 | Element | Treatment |
 | --- | --- |
-| Badges | 20px high, 5px radius, soft fill + border + text in the state colour, symbol + word |
-| Buttons, inputs, selects | 32px desktop, 8px radius for fields and 10px for buttons, 10–12px side padding; phone 44px. Selects share the text field's `--line-strong` border, height and padding |
+| Badges | 20px high, 5px radius, soft fill + text in the state colour, symbol + word, with no border, so none reads as a button |
+| Buttons, inputs, selects | 32px desktop, 10px radius, 10–12px side padding; at least 44px high with a touch pointer or at phone width, and buttons 44px wide. A file field holds a small secondary button |
+| Text fields | `--bg` fill and a `--line-strong` border (at least 3:1): the only outlined controls |
+| Selects | A secondary button with a pair of `--fg-2` chevrons, opening the system's own menu |
+| Segmented switch | Two or more buttons on one `--sunken` track with a hairline `--edge`; the pressed one is a secondary button, the others plain `--fg-2` text |
 | Radio buttons, checkboxes | Native, checked in ink through `accent-color: var(--fg)`. A question's options draw their own: 20px, a 1.5px `--line-strong` outline (at least 3:1), a radio filled with an ink ring and a checkbox with ink fill and a Lucide `Check` when chosen; the input keeps its role and state |
+| On/off switch | A checkbox with `role="switch"`, after its label, for a setting that saves as it is pressed: 34 × 20px, `--line-strong` off and `--fg` on, a `--bg` knob. In a form with a Save button it stays a checkbox |
 | Primary button | `--enamel` fill with `--enamel-shadow`, `--primary-foreground` text, 1px `--accent-fill-border` border; one per view |
-| Secondary button | `--overlay` fill, `--line-strong` border, `--raised` on hover |
+| Secondary button | `--control` fill and `--control-shadow`, no border, `--control-hover` on hover. Its words mark it as a control, so its edge needs no 3:1 |
 | Ghost button | `--fg-2` text, with a glyph where it adds something, and no fill or border at rest; `--raised` on hover. For Cancel and the lesser of two actions |
 | Icon buttons | Icon-only buttons and tools (the thread pin, Collapse thread list, Today's icon tools): 28px square, 16px Lucide glyph in `--fg-2`, no fill or border at rest, `--raised` on hover, the 2px `--focus` outline on keyboard focus. A pressed one (a pinned thread) turns its glyph `--fg`. With a touch pointer or at phone width the tap target grows to 44px square and stays transparent. The message bar's round Send is not one |
-| Destructive button | `--risk-soft` fill with a `--risk` border (at least 3:1) and `--risk` text, never solid red |
+| Destructive button | A secondary button with `--risk` text and a `--risk-soft` fill on hover, never solid red |
 | Panels, cards, dialogs | 12px radius, 14px for dialogs (18px on the top corners of Settings' phone sheets, square at the screen's edge), `--overlay` fill, `--lift` and no border; header row separated by a hairline. The operator's own messages are flat on `--raised` |
 | Evidence blocks | `--raised` fill, 10px radius |
 | Keyboard keys | 18px high, 4px radius, `--bg` fill, mono 11px |
@@ -230,7 +236,7 @@ fixed application dimensions.
 
 - **Navigation:** from 1100px a labelled sidebar on `--surface`, in the page's own theme: the roof
   sign and the alerts bell in its top row, then Today, Tasks, Threads and Automations, then
-  Repositories, and at its foot New thread, Settings and Sign out. A row is a 16px Lucide icon and
+  Repositories, and at its foot New thread, Settings and Sign out, a row like the others. A row is a 16px Lucide icon and
   its name in `--fg-2`; the open page's is `--fg` at 500 on `--nav-current`. Today's row ends with
   how many questions wait, in ink on an amber pill, left out at none. The sign keeps that count in
   words for assistive technology.
@@ -284,7 +290,7 @@ fixed application dimensions.
     Revoke fold open under a chevron, and slots, Merge without asking and delivery save as
     they change, with a refusal under the control's row.
   - A step that needs more context opens a dialog from its button: Add repository, a
-    repository's lead, Connect agent and Issue credential. It is a 540px native `<dialog>` on
+    repository's lead, Connect agent and Issue credential, as Tasks' Start a task does. It is a 540px native `<dialog>` on
     `--overlay` with a header (title and Close) and a footer (Cancel, then the primary action;
     a destructive one apart on the left). Through 760px it is a sheet from the bottom edge
     over the scrim, scrolling itself. Its title takes focus as it opens; closing returns focus
@@ -565,8 +571,13 @@ fixed application dimensions.
   carries a 16px amber roof sign and "Needs you", 12/600 `--attn`, over its title, on the board and
   in the list; the sign is hidden from assistive technology and the task's ground never turns amber.
 
-  Under the heading a Layout group of two buttons, List and Board, switches how the tasks show; the
-  pressed one is `--bg` text on `--fg`. Start a task follows it. With no choice made a window from
+  In a row or card Stop is a `CircleStop` icon button at the end, vertically centred, and Hold is plain
+  text; every other button is raised and sits under the row. The task's page keeps Stop in words.
+  The open row's and the hovered row's ground takes in its buttons.
+
+  On the heading's own line, at its end, a Layout group of two buttons, List and Board, switches how
+  the tasks show; it is a segmented switch. Start a task follows it, then the keys' "?". All are
+  icon-only, with a name and tooltip: `List`, `SquareKanban` and `Plus`. With no choice made a window from
   720px opens on the board and a phone on the list, and the browser remembers a choice. The chosen
   repository and the open task stay as they are across a switch. J and K work as in Today.
 
@@ -577,7 +588,7 @@ fixed application dimensions.
   in the column it stopped in, its progress line reading Stopped; one that never started is in Up
   next. Held tasks sit at the bottom of Up next. Within a column the oldest comes first, and
   Finished today lists the newest first. J and K go down each column in turn. A card is the list's
-  row and its buttons on `--overlay` with `--lift` and a 10px radius; one that needs the operator has a
+  row and its buttons on `--overlay` with `--lift` and a 10px radius, its title up to three lines; one that needs the operator has a
   1px `--attn-border` ring, and the open one a 1.5px `--fg` ring. Cards are not dragged, since agents decide when a
   task moves.
 

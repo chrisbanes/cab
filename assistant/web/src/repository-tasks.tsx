@@ -1,4 +1,4 @@
-import { ArrowUpRight, TriangleAlert } from "lucide-react";
+import { ArrowUpRight, CircleStop, Plus, TriangleAlert } from "lucide-react";
 import {
   type FocusEventHandler,
   type FormEvent,
@@ -146,7 +146,12 @@ export function TaskControls({
   session,
   tasks,
   onChanged,
-}: TaskControlProps & { task: AssistantRepositoryTask }) {
+  row = false,
+}: TaskControlProps & {
+  task: AssistantRepositoryTask;
+  /** In a row or card, where Stop is an icon and Hold is plain text. */
+  row?: boolean;
+}) {
   const [busy, setBusy] = useState(false);
   // A refused Start or Resume, shown until what refuses the task changes.
   const [refusal, setRefusal] = useState<{
@@ -211,7 +216,16 @@ export function TaskControls({
   const links = task.wake?.links ?? task.threadLinks;
   if (!buttons.length && !note && !refused && !failure) return null;
   return (
-    <div className="task-controls" ref={controls} tabIndex={-1}>
+    <div
+      className="task-controls"
+      // Stop with nothing to say beside it sits at the row's end, not under it.
+      data-inline={
+        (row && buttons[0] === "stop" && !note && !refused && !failure) ||
+        undefined
+      }
+      ref={controls}
+      tabIndex={-1}
+    >
       {/* Mounted before its text arrives, so a screen reader hears it. */}
       <div role="status">
         {refused && <div className="metadata task-refusal">{refused}</div>}
@@ -231,21 +245,31 @@ export function TaskControls({
       </div>
       {buttons.length > 0 && (
         <div className="task-buttons">
-          {buttons.map((button) => (
-            <Button
-              key={button}
-              type="button"
-              variant="secondary"
-              size="sm"
-              disabled={busy}
-              aria-label={`${taskButtonLabels[button]}: ${task.title}`}
-              onClick={() =>
-                button === "stop" ? setAsking(true) : void press(button)
-              }
-            >
-              {taskButtonLabels[button]}
-            </Button>
-          ))}
+          {buttons.map((button) => {
+            const icon = row && button === "stop";
+            return (
+              <Button
+                key={button}
+                type="button"
+                variant={
+                  icon || (row && button === "hold") ? "ghost" : "secondary"
+                }
+                size={icon ? "icon" : "sm"}
+                disabled={busy}
+                aria-label={`${taskButtonLabels[button]}: ${task.title}`}
+                title={icon ? taskButtonLabels[button] : undefined}
+                onClick={() =>
+                  button === "stop" ? setAsking(true) : void press(button)
+                }
+              >
+                {icon ? (
+                  <CircleStop aria-hidden="true" />
+                ) : (
+                  taskButtonLabels[button]
+                )}
+              </Button>
+            );
+          })}
         </div>
       )}
       {asking && (
@@ -337,12 +361,14 @@ export function StartTask({
         ref={opener}
         type="button"
         variant="secondary"
+        aria-label="Start a task"
+        title="Start a task"
         onClick={() => {
           setFailure(null);
           setOpen(true);
         }}
       >
-        Start a task
+        <Plus aria-hidden="true" />
       </Button>
       {open && (
         <FormDialog
@@ -353,36 +379,48 @@ export function StartTask({
           fallback={opener}
           onClose={() => setOpen(false)}
         >
-          <form className="form-dialog-content" onSubmit={submit}>
-            <div className="field">
-              <label htmlFor={repositoryId}>Repository</label>
-              <select
-                id={repositoryId}
-                name="repository"
-                data-slot="native-select"
-                defaultValue={chosen ?? repositories[0]?.name}
-              >
-                {repositories.map((repository) => (
-                  <option key={repository.id} value={repository.name}>
-                    {repositoryLabel(repository)}
-                  </option>
-                ))}
-              </select>
+          <form onSubmit={submit}>
+            <div className="form-dialog-content">
+              <div className="field">
+                <label htmlFor={repositoryId}>Repository</label>
+                <select
+                  id={repositoryId}
+                  name="repository"
+                  data-slot="native-select"
+                  defaultValue={chosen ?? repositories[0]?.name}
+                >
+                  {repositories.map((repository) => (
+                    <option key={repository.id} value={repository.name}>
+                      {repositoryLabel(repository)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="field">
+                <label htmlFor={taskId}>Issue number or description</label>
+                <input
+                  id={taskId}
+                  name="task"
+                  data-slot="input"
+                  maxLength={200}
+                  required
+                />
+              </div>
+              {failure && (
+                <p className="metadata" role="alert">
+                  {failure}
+                </p>
+              )}
             </div>
-            <div className="field">
-              <label htmlFor={taskId}>Issue number or description</label>
-              <input
-                id={taskId}
-                name="task"
-                data-slot="input"
-                maxLength={200}
-                required
-              />
-            </div>
-            <p className="metadata" role="alert">
-              {failure}
-            </p>
             <footer>
+              <Button
+                type="button"
+                variant="ghost"
+                disabled={busy}
+                onClick={() => setOpen(false)}
+              >
+                Cancel
+              </Button>
               <Button type="submit" disabled={busy}>
                 Start
               </Button>
@@ -443,7 +481,7 @@ export function TaskRow({
         </span>{" "}
         <TaskProgressLine task={task} label={label} />
       </a>
-      <TaskControls task={task} {...controls} />
+      <TaskControls task={task} {...controls} row />
     </li>
   );
 }

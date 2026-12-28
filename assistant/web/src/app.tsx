@@ -1,4 +1,4 @@
-import { Menu } from "lucide-react";
+import { LogOut, Menu } from "lucide-react";
 import {
   type FormEvent,
   useCallback,
@@ -250,8 +250,9 @@ function SignOut({
   const [unconfirmed, setUnconfirmed] = useState(0);
   return (
     <>
-      <Button
-        variant="secondary"
+      <button
+        type="button"
+        className="nav-link"
         disabled={disabled || sending}
         onClick={async () => {
           setSending(true);
@@ -270,8 +271,9 @@ function SignOut({
           }
         }}
       >
+        <LogOut aria-hidden="true" size={16} />
         Sign out
-      </Button>
+      </button>
       {unconfirmed > 0 && (
         <p role="alert" className="body">
           {signOutBlockedNote(unconfirmed)}
@@ -553,66 +555,67 @@ export function App() {
                   pathname={pathname}
                   view={todayView}
                   repository={repository}
-                />
-                <SignOut
-                  disabled={signingOut}
-                  onSignOut={async () => {
-                    const current = scope();
-                    setSigningOut(true);
-                    setSignOutIncomplete(false);
-                    try {
-                      const ok = await bounded((signal) =>
-                        fetch("/api/logout", {
-                          method: "POST",
-                          credentials: "same-origin",
-                          headers: {
-                            "content-type": "application/json",
-                            "x-csrf-token": active.csrfToken,
-                          },
-                          body: "{}",
-                          signal,
-                        }),
-                      ).then(
-                        (response) => response.ok,
-                        () => false,
-                      );
-                      // A sign-in made while the sign-out was pending is newer: it stays.
-                      if (!current()) return;
-                      // Only a read can say whether an unconfirmed sign-out took effect, but not
-                      // while an ended session's form is showing: a sign-in there could lose its
-                      // cookie to the read.
-                      if (
-                        !ok &&
-                        expiredGeneration.current !== generation.current
-                      ) {
-                        // A 401 meanwhile must not queue a second read: every exit below moves the
-                        // generation, so the mark cannot outlive it.
-                        expiredGeneration.current = generation.current;
-                        const next = await reload();
-                        if (next?.authenticated) {
-                          abandonedGeneration.current = generation.current;
-                          setSignOutIncomplete(true);
+                >
+                  <SignOut
+                    disabled={signingOut}
+                    onSignOut={async () => {
+                      const current = scope();
+                      setSigningOut(true);
+                      setSignOutIncomplete(false);
+                      try {
+                        const ok = await bounded((signal) =>
+                          fetch("/api/logout", {
+                            method: "POST",
+                            credentials: "same-origin",
+                            headers: {
+                              "content-type": "application/json",
+                              "x-csrf-token": active.csrfToken,
+                            },
+                            body: "{}",
+                            signal,
+                          }),
+                        ).then(
+                          (response) => response.ok,
+                          () => false,
+                        );
+                        // A sign-in made while the sign-out was pending is newer: it stays.
+                        if (!current()) return;
+                        // Only a read can say whether an unconfirmed sign-out took effect, but not
+                        // while an ended session's form is showing: a sign-in there could lose its
+                        // cookie to the read.
+                        if (
+                          !ok &&
+                          expiredGeneration.current !== generation.current
+                        ) {
+                          // A 401 meanwhile must not queue a second read: every exit below moves the
+                          // generation, so the mark cannot outlive it.
+                          expiredGeneration.current = generation.current;
+                          const next = await reload();
+                          if (next?.authenticated) {
+                            abandonedGeneration.current = generation.current;
+                            setSignOutIncomplete(true);
+                            return;
+                          }
+                          // Signed out, or unreadable: as for a completed sign-out.
+                          if (!current()) return;
+                          generation.current++;
+                          forgetDrafts();
+                          setKept(null);
+                          if (!next) setSession(null);
                           return;
                         }
-                        // Signed out, or unreadable: as for a completed sign-out.
-                        if (!current()) return;
                         generation.current++;
                         forgetDrafts();
                         setKept(null);
-                        if (!next) setSession(null);
-                        return;
+                        setSession(null);
+                        load();
+                      } finally {
+                        // Held until the re-read settles, so a second sign-out cannot overlap it.
+                        setSigningOut(false);
                       }
-                      generation.current++;
-                      forgetDrafts();
-                      setKept(null);
-                      setSession(null);
-                      load();
-                    } finally {
-                      // Held until the re-read settles, so a second sign-out cannot overlap it.
-                      setSigningOut(false);
-                    }
-                  }}
-                />
+                    }}
+                  />
+                </Navigation>
                 {signOutIncomplete && (
                   <p role="alert" className="body">
                     Couldn't sign out. You're still signed in. Try again.

@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import {
   CalendarCheck,
   Folder,
@@ -101,12 +102,15 @@ export function Navigation({
   pathname,
   view,
   repository,
+  children,
 }: {
   pathname: string;
   /** The open view, or null on any other page. */
   view: TodayView | null;
   /** The repository the address keeps the view to. */
   repository: string | null;
+  /** Sign out, the last row. */
+  children: ReactNode;
 }) {
   const { questions, repositories } = useWaiting();
   const chosen =
@@ -209,6 +213,7 @@ export function Navigation({
             current={pathname === "/settings"}
           />
         </li>
+        <li>{children}</li>
       </ul>
     </>
   );

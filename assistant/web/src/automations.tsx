@@ -361,7 +361,7 @@ function WatchImport({
         />
       )}
       {state.data && (
-        <div className="decision-actions">
+        <div className="decision-actions flex-wrap">
           {state.data.starters.map((starter) => (
             <Button
               key={starter.id}
@@ -398,7 +398,7 @@ function WatchImport({
           onChange={(event) => edit(event.target.value)}
         />
       </label>
-      <div className="decision-actions">
+      <div className="decision-actions mb-6">
         <Button
           type="button"
           variant="secondary"

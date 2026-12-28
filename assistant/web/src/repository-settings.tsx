@@ -598,8 +598,11 @@ function RepositoryRow({
             />
           </label>
           <label className="settings-check body">
+            Merge without asking
             <input
               type="checkbox"
+              // biome-ignore lint/a11y/useAriaPropsForRole: a native checkbox reports its own checked state.
+              role="switch"
               aria-label={`Merge without asking for ${label}`}
               checked={merge ?? repository.mergeWithoutAsking}
               onChange={(event) => {
@@ -612,7 +615,6 @@ function RepositoryRow({
                   );
               }}
             />
-            Merge without asking
           </label>
         </div>
         <Button
