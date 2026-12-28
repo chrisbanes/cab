@@ -196,7 +196,7 @@ plain-language state, never the headline.
 | Buttons, inputs, selects | 32px desktop, 10px radius, 10–12px side padding; at least 44px high with a touch pointer or at phone width, and buttons 44px wide. A file field holds a small secondary button |
 | Text fields | `--bg` fill and a `--line-strong` border (at least 3:1), which buttons and dropdowns don't have |
 | Selects | A secondary button with a pair of `--fg-2` chevrons, opening the system's own menu |
-| Segmented switch | Two or more buttons on one `--sunken` track with a hairline `--edge`; the pressed one is a secondary button with a `--line-strong` edge (at least 3:1), since its glyph alone doesn't say it is chosen; the others plain `--fg-2` text |
+| Segmented switch | Two or more buttons on one `--sunken` track with a hairline `--edge`; the pressed one is a secondary button with a `--line-strong` edge (at least 3:1 against the track), since its glyph alone doesn't say it is chosen; the others plain `--fg-2` text |
 | Radio buttons, checkboxes | Native, checked in ink through `accent-color: var(--fg)`. A question's options draw their own: 20px, a 1.5px `--line-strong` outline (at least 3:1), a radio filled with an ink ring and a checkbox with ink fill and a Lucide `Check` when chosen; the input keeps its role and state |
 | On/off switch | A checkbox with `role="switch"`, after its label, for a setting that saves as it is pressed: 34 × 20px, `--line-strong` off and `--fg` on, a `--bg` knob. In a form with a Save button it stays a checkbox |
 | Primary button | `--enamel` fill with `--enamel-shadow`, `--primary-foreground` text, 1px `--accent-fill-border` border; one per view |

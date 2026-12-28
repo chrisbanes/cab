@@ -3,10 +3,10 @@ import { randomUUID } from "node:crypto";
 import type { TestContext } from "node:test";
 import type { Browser, Page } from "playwright";
 import {
+  browserTest as test,
   fakeRepositoryTools,
   signedInPage,
   signIn,
-  browserTest as test,
   until,
 } from "./fixtures.js";
 
@@ -170,7 +170,11 @@ test("on touch every button, dropdown and text field is at least 44px high on ea
     for (const [path, shown] of [
       ["/threads", page.getByRole("searchbox")],
       [`/threads/${thread.id}`, page.getByRole("button", { name: "Archive" })],
-      ["/automations", page.getByLabel("Watch file")],
+      // Its starters load after the rest of the page.
+      [
+        "/automations",
+        page.getByRole("button", { name: "Daily deadline brief" }),
+      ],
       ["/settings", page.getByLabel("Merge without asking for octo/alpha")],
     ] as const) {
       await page.goto(web.origin + path);
