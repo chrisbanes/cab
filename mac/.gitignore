@@ -1,2 +1,4 @@
 /.build/
 /Cab.xcodeproj/
+/fastlane/README.md
+/fastlane/report.xml

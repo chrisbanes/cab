@@ -1,3 +1,8 @@
+import {
+  type AssistantAppAlertsResponse,
+  assistantApiVersion,
+  assistantAppAlertsRequestSchema,
+} from "./contracts.js";
 import { type Database, transaction } from "./db.js";
 import { dailySlot, offsetAt } from "./local-time.js";
 import {
@@ -12,6 +17,8 @@ export const defaultCheckIntervalMinutes = 240;
 const evaluateEveryMs = 30_000;
 const dayMs = 24 * 60 * 60_000;
 const sendTimeoutMs = 10_000;
+/** How long after a poll the Mac app counts as somewhere to send an alert; hidden, it polls every 30 s. */
+const appPollingMs = 2 * 60_000;
 /** Every alert's title: it names no thread, decision or content. */
 export const alertTitle = "A decision needs you soon";
 
@@ -136,12 +143,13 @@ interface Risk extends Attended {
 }
 
 /**
- * Alerts the operator's push subscriptions once for each decision that becomes at risk. Each
+ * Alerts the operator's push subscriptions, and the Mac app while it polls (`appAlerts`), once
+ * for each decision that becomes at risk. Each
  * risk (decision, deadline, preparation time) is recorded in `alerts` before anything is sent,
  * so an unchanged risk alerts at most once, across restarts too; a changed deadline or
  * preparation time is a new risk. Evaluations run one at a time, against the clock each time.
- * While push is unconfigured nothing is sent or recorded, so a risk still open once it is
- * configured alerts then. A decision asked through a credential whose delivery is not
+ * With neither a subscription that can be pushed to nor a polling app, nothing is sent or
+ * recorded, so a risk still open once there is one alerts then. A decision asked through a credential whose delivery is not
  * Time-Sensitive is neither sent nor recorded, so it waits in Today for the check-in, and alerts
  * once the credential is set back to Time-Sensitive while it is still at risk. A Notice never
  * alerts, whatever its credential's delivery.
@@ -151,6 +159,8 @@ export class Attention {
   private timer: NodeJS.Timeout | undefined;
   private keys: Promise<VapidKeys> | undefined;
   private stopped = false;
+  /** When the Mac app last polled. In memory: after a restart its next poll says so again. */
+  private appPolledAt: number | null = null;
 
   constructor(private readonly options: AttentionOptions) {}
 
@@ -158,6 +168,54 @@ export class Attention {
   async publicKey(): Promise<string | null> {
     if (this.options.vapidSubject() === undefined) return null;
     return (await this.vapid()).publicKey;
+  }
+
+  private appPolls(): boolean {
+    return (
+      this.appPolledAt !== null &&
+      this.options.now() - this.appPolledAt < appPollingMs
+    );
+  }
+
+  /**
+   * The Mac app's poll: it counts as somewhere to send an alert until it stops polling, and reads
+   * the alerts recorded after `after` whose question still waits with the same risk. Without
+   * `after`, or with one this database never gave, it reads only the cursor, never the history.
+   */
+  appAlerts(
+    input: unknown,
+    authorized: () => void,
+  ): AssistantAppAlertsResponse {
+    const { after } = assistantAppAlertsRequestSchema.parse(input);
+    authorized();
+    const { db } = this.options;
+    const polled = this.appPolls();
+    const now = this.options.now();
+    this.appPolledAt = now;
+    const { cursor } = db
+      .prepare("SELECT COALESCE(MAX(rowid), 0) AS cursor FROM alerts")
+      .get() as { cursor: number };
+    const rows = db
+      .prepare(
+        `SELECT q.id, t.threadId FROM alerts a JOIN questions q ON q.id = a.decisionId
+          JOIN tasks t ON t.id = q.taskId
+        WHERE a.rowid > ? AND a.deadline = q.deadline AND a.preparationMs = q.preparationMs
+          AND q.status = 'open' AND q.dismissedAt IS NULL
+          AND (q.expiresAt IS NULL OR q.expiresAt > ?) AND t.state = 'open'
+        ORDER BY a.rowid`,
+      )
+      .all(after ?? cursor, now) as { id: string; threadId: string }[];
+    // As for a new subscription: a risk found while there was no one to alert alerts now.
+    if (!polled) void this.evaluate();
+    return {
+      apiVersion: assistantApiVersion,
+      cursor,
+      alerts: rows.map(({ id, threadId }) => ({
+        id,
+        title: alertTitle,
+        path: alertLink(threadId, id),
+      })),
+    };
   }
 
   /** Evaluates now and every 30 seconds until `stop`. */
@@ -196,8 +254,6 @@ export class Attention {
 
   private async alert(): Promise<void> {
     const { db } = this.options;
-    // Unconfigured: return before touching the key file.
-    if (this.options.vapidSubject() === undefined) return;
     const active = () =>
       db
         .prepare(
@@ -208,13 +264,19 @@ export class Attention {
         p256dh: string;
         auth: string;
       }[];
-    // With no one to alert, nothing is recorded: a later subscription still gets the alert.
-    if (!active().length) return;
-    const keys = await this.vapid();
-    // Read once after the last await, so a subject removed while the keys loaded records
-    // and sends nothing, and every send of this evaluation signs with the same subject.
+    // Unconfigured, or with no one to push to, the key file is not touched. Keys that can't be
+    // read stop only the push, never the app's alert.
+    const keys =
+      this.options.vapidSubject() !== undefined && active().length
+        ? await this.vapid().catch((error: unknown) => {
+            if (!this.appPolls()) throw error;
+            console.warn("cab-assistant: push keys could not be read");
+            return undefined;
+          })
+        : undefined;
+    // Read once after the last await, so a subject removed while the keys loaded pushes
+    // nothing, and every send of this evaluation signs with the same subject.
     const subject = this.options.vapidSubject();
-    if (subject === undefined) return;
     const now = this.options.now(),
       next = nextCheck(
         now,
@@ -222,8 +284,11 @@ export class Attention {
         this.options.nextCheckIn,
       );
     const { fresh, subscriptions } = transaction(db, () => {
-      const subscriptions = active();
-      if (!subscriptions.length) return { fresh: [], subscriptions };
+      const subscriptions =
+        keys !== undefined && subject !== undefined ? active() : [];
+      // With no one to alert, nothing is recorded: a later subscription still gets the alert.
+      if (!subscriptions.length && !this.appPolls())
+        return { fresh: [], subscriptions };
       const open = db
         .prepare(
           `SELECT q.id, t.threadId, q.deadline, q.preparationMs, q.snoozedUntil,
@@ -252,6 +317,7 @@ export class Attention {
       );
       return { fresh, subscriptions };
     });
+    if (keys === undefined || subject === undefined) return;
     // Nothing is awaited between reading the subscriptions and starting the sends, so a
     // subscription revoked before then is not sent to. Every send settles before the next
     // evaluation or `stop`, so nothing writes after the service closes.

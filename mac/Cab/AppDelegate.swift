@@ -8,6 +8,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private var window: MainWindow?
     private var hotKey: HotKey?
     private var settings: SettingsWindow?
+    private var notifications: Notifications?
 
     public override init() {}
 
@@ -23,10 +24,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let hotKey = HotKey { [weak self] in self?.togglePopover() }
         self.hotKey = hotKey
-        settings = SettingsWindow(hotKey: hotKey) { [weak self] address in
+        let notifications = Notifications { [weak self] in self?.show($0) }
+        self.notifications = notifications
+        settings = SettingsWindow(hotKey: hotKey, notifications: notifications) {
+            [weak self] address in
             guard let self, await settle(orAsk: "Change the address anyway?", "Change Anyway")
             else { return false }
             address.save()
+            notifications.removeAll()
             connect(to: address)
             return true
         }
@@ -62,6 +67,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         popover?.stop()
         window?.stop()
         light(false)
+        NSApp.dockTile.badgeLabel = nil
+        notifications?.otherAlerts = 0
         self.address = address
         guard let button = item?.button else { return }
 
@@ -79,10 +86,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             case .size(let height): popover.contentHeight = height
             case .lit(let lit): light(lit)
             case .close: popover.close()
-            case .open(let path):
-                popover.close()
-                window.page.go(path)
-                showWindow()
+            case .open(let path): show(path)
+            case .alert(let id, let title, let path):
+                notifications?.show(id: id, title: title, path: path)
+            case .badge(let count):
+                NSApp.dockTile.badgeLabel = Notifications.badge(count)
+            case .otherAlerts(let count): notifications?.otherAlerts = count
             default: share(message, of: popover.page, with: window.page)
             }
         }
@@ -99,11 +108,19 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         window.show()
     }
 
+    /// Shows an address the popover or an alert opened in the window.
+    private func show(_ path: String) {
+        popover?.close()
+        window?.page.go(path)
+        showWindow()
+    }
+
     /// The pages share one session, so each hears when the other's starts or ends.
     private func share(_ message: PageMessage, of page: CabPage, with other: CabPage) {
         switch message {
         case .signedOut: other.tell(.signedOut)
         case .session(let signedIn):
+            if signedIn { notifications?.askOnce() }
             if let known = other.signedIn, known != signedIn { other.tell(.session) }
         default: break
         }

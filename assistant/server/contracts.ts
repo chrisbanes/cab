@@ -1397,6 +1397,33 @@ export type AssistantPushListResponse = z.infer<
   typeof assistantPushListResponseSchema
 >;
 
+/** The Mac app's poll for alerts; `after` is the cursor its last poll answered with, if any. */
+export const assistantAppAlertsRequestSchema = z
+  .object({ after: z.number().int().nonnegative().optional() })
+  .strict();
+
+/** The alerts recorded after the cursor whose question still waits, oldest first, and the new cursor. */
+export const assistantAppAlertsResponseSchema = z
+  .object({
+    apiVersion: z.literal(assistantApiVersion),
+    cursor: z.number().int().nonnegative(),
+    alerts: z.array(
+      z
+        .object({
+          /** The decision's, so a later alert for the same question replaces the one before. */
+          id: uuid,
+          title: z.string().min(1),
+          /** The same-origin page the alert opens. */
+          path: z.string().regex(/^\/(?![/\\])/),
+        })
+        .strict(),
+    ),
+  })
+  .strict();
+export type AssistantAppAlertsResponse = z.infer<
+  typeof assistantAppAlertsResponseSchema
+>;
+
 /** How often a watch runs, in minutes: every 5 minutes to once a week. */
 export const watchIntervalLimits = { min: 5, max: 10080 } as const;
 const watchInterval = z

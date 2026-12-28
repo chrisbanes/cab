@@ -137,6 +137,8 @@ const PUSH_REVOKE = `${PUSH_SUBSCRIPTIONS}/revoke`;
 const PUSH_STATUS = `${PUSH_SUBSCRIPTIONS}/status`;
 const PUSH_LIST = `${PUSH_SUBSCRIPTIONS}/list`;
 const PUSH_REVOKE_ID = new RegExp(`^${PUSH_SUBSCRIPTIONS}/([^/]+)/revoke$`);
+/** The Mac app's poll for alerts, from its signed-in page: a credential never counts as the app. */
+const APP_ALERTS = `${assistantApiPrefix}/alerts/app`;
 /** Settings and credentials serve a signed-in browser only: a credential never lists or mints one. */
 const CHECK_INS = `${assistantApiPrefix}/settings/check-ins`;
 const CREDENTIALS = `${assistantApiPrefix}/credentials`;
@@ -590,6 +592,7 @@ export class AssistantHttp {
       path === PUSH_REVOKE ||
       path === PUSH_STATUS ||
       path === PUSH_LIST ||
+      path === APP_ALERTS ||
       PUSH_REVOKE_ID.test(path)
     )
       return { method: "POST", kind: "command", path, sessionOnly: true };
@@ -795,7 +798,7 @@ export class AssistantHttp {
    * Answers, dismisses or snoozes the decision a decision path names; archives, restores or
    * snoozes a thread; pins or unpins it; links or revokes a thread's context; moves a task; creates, edits, removes or links a
    * watch or cancels its occurrence; or makes a push endpoint active,
-   * revokes it or reports whether it is active; or lists the active ones or revokes one by id; or records a look; or acknowledges a failed reply;
+   * revokes it or reports whether it is active; or lists the active ones or revokes one by id; or answers the Mac app's poll for alerts; or records a look; or acknowledges a failed reply;
    * or connects or disconnects a coding agent on this host;
    * or adds, changes or removes a repository, or adds or updates one of its tasks;
    * or asks, updates or withdraws an outside decision for `credentialId`. `authorized` runs inside its write transaction. Returns the
@@ -1136,6 +1139,11 @@ export class AssistantHttp {
       return { status: 200, body: assistant.subscriptionStatus(body) };
     if (path === PUSH_LIST)
       return { status: 200, body: assistant.subscriptions(body) };
+    if (path === APP_ALERTS)
+      return {
+        status: 200,
+        body: service.attention.appAlerts(body, authorized),
+      };
     const pushRevoke = PUSH_REVOKE_ID.exec(path);
     if (pushRevoke)
       return {

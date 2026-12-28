@@ -2,6 +2,7 @@ import { apiErrorSchema } from "../../server/contracts.js";
 import type { z } from "zod";
 import {
   assistantApiPrefix,
+  assistantAppAlertsResponseSchema,
   assistantCheckInSettingsSchema,
   assistantCredentialIssueResponseSchema,
   assistantCredentialListResponseSchema,
@@ -274,6 +275,15 @@ export class AssistantClient {
       assistantPushSubscriptionResponseSchema,
       `${assistantApiPrefix}/push/subscriptions/${encodeURIComponent(id)}/revoke`,
       post({}, csrfToken),
+    );
+  }
+
+  /** The Mac app's poll: what to alert since `after`, and that the app is there to show it. */
+  appAlerts(after: number | undefined, csrfToken: string) {
+    return this.request(
+      assistantAppAlertsResponseSchema,
+      `${assistantApiPrefix}/alerts/app`,
+      post(after === undefined ? {} : { after }, csrfToken),
     );
   }
 

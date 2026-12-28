@@ -14,12 +14,15 @@ import { plainText } from "./inline-markdown.js";
 import { onMac, popoverShown, tellMac } from "./mac-app.js";
 import {
   afterRead,
+  alertCursor,
+  alertPath,
+  badgeCount,
   isLit,
   noCheckIn,
   popoverOrder,
 } from "./mac-presentation.js";
 import { draftKey, usePendingActions } from "./pending-actions.js";
-import { stored } from "./safe-storage.js";
+import { store, stored } from "./safe-storage.js";
 import {
   DecisionCard,
   focusAfterLeaving,
@@ -34,6 +37,59 @@ import { Alert } from "./ui/alert.js";
 const shownPollMs = 5000;
 // Hidden, only the menu bar light needs it: changes arrive by themselves, time passing doesn't.
 const hiddenPollMs = 30_000;
+/** The last alert the app was given. Local storage is the address's own, and outlives the app. */
+const alertCursorKey = "cab.assistant.mac.alerts.v1";
+
+/**
+ * After each read of Today, tells the app what to alert. The service counts the app as somewhere
+ * to send an alert only while it keeps asking (docs/adr/1019-mac-app-channel.md).
+ */
+function useMacAlerts(
+  client: AssistantClient,
+  csrfToken: string,
+  read: unknown,
+) {
+  const cursor = useRef(
+    alertCursor(stored(() => localStorage, alertCursorKey)),
+  );
+  // One poll at a time, so no two are given the same alert; a read meanwhile asks once more.
+  const asking = useRef<"no" | "yes" | "again">("no");
+  const here = useRef(true);
+  useEffect(() => {
+    here.current = true;
+    return () => {
+      here.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    if (!read) return;
+    if (asking.current !== "no") {
+      asking.current = "again";
+      return;
+    }
+    const ask = async () => {
+      do {
+        asking.current = "yes";
+        try {
+          const found = await client.appAlerts(cursor.current, csrfToken);
+          if (!here.current) return;
+          cursor.current = found.cursor;
+          // Before the app hears of them: an alert may be lost, but never repeats.
+          store(() => localStorage, alertCursorKey, String(found.cursor));
+          for (const { id, title, path } of found.alerts)
+            tellMac({ type: "alert", id, title, path: alertPath(path) });
+          const { subscriptions } = await client.listPush(undefined, csrfToken);
+          if (!here.current) return;
+          tellMac({ type: "otherAlerts", count: subscriptions.length });
+        } catch {
+          // The next read of Today asks again; an ended session has signed the page out.
+        }
+      } while ((asking.current as string) === "again");
+      asking.current = "no";
+    };
+    void ask();
+  }, [client, csrfToken, read]);
+}
 
 /**
  * The page in the Mac app's popover: as tall as its content, which it reports, and closed by
@@ -178,6 +234,12 @@ export function Popover({
     );
     return () => clearInterval(timer);
   }, [poll, shown]);
+
+  useMacAlerts(client, session.csrfToken, state.data);
+  const badge = state.data ? badgeCount(questions) : 0;
+  useEffect(() => tellMac({ type: "badge", count: badge }), [badge]);
+  // Signed out, nothing is known to be at risk.
+  useEffect(() => () => tellMac({ type: "badge", count: 0 }), []);
 
   const checkIn = useRef(noCheckIn);
   const lit = useRef<boolean | null>(null);

@@ -45,6 +45,18 @@ export const isLit = (
   { due }: CheckInMemory,
 ): boolean => questions.some((q) => q.atRisk) || (due && questions.length > 0);
 
+/** The Dock badge's count: the questions at risk alone, never everything that waits. */
+export const badgeCount = (
+  questions: readonly Pick<AssistantDecision, "atRisk">[],
+): number => questions.filter((q) => q.atRisk).length;
+
+/** The alert cursor this browser stored; undefined, so no history shows, when there is none. */
+export const alertCursor = (stored: string | null): number | undefined =>
+  stored !== null && /^\d{1,15}$/.test(stored) ? Number(stored) : undefined;
+
+/** Opened from an alert, as the service worker marks it, so the page records the look as one. */
+export const alertPath = (path: string) => `${path}&from=alert`;
+
 /** The questions the popover steps through, in the order Today lists them. */
 export const popoverOrder = (
   questions: readonly AssistantDecision[],

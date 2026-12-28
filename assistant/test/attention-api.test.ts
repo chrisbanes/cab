@@ -7,6 +7,7 @@ import { type TestContext, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { alertTitle } from "../server/attention.js";
 import {
+  assistantAppAlertsResponseSchema,
   assistantDecisionResponseSchema,
   assistantInboxResponseSchema,
   assistantPushListResponseSchema,
@@ -1827,4 +1828,174 @@ test("a Notice never alerts, whatever its credential's delivery, even inside a c
   // Even a stored deadline, which no route gives a Notice, alerts nothing and records nothing.
   s.f.db.prepare("UPDATE questions SET deadline = ?").run(s.now + hour / 2);
   await silent();
+});
+
+/** The Mac app's poll, by its signed-in page; without `after`, as a new install asks. */
+async function appPoll(
+  client: Awaited<ReturnType<typeof sessionClient>>,
+  after?: number,
+) {
+  const response = await client.post(
+    `${api}/alerts/app`,
+    after === undefined ? {} : { after },
+  );
+  assert.equal(response.status, 200);
+  return assistantAppAlertsResponseSchema.parse(await response.json());
+}
+
+test("a polling Mac app is alerted once for an at-risk decision, across restarts of either, with push unconfigured", async (t) => {
+  const s = await setup(t, { agent: { runtime: "claude" } });
+  const recorded = () =>
+    s.f.db.prepare("SELECT COUNT(*) AS n FROM alerts").get()!.n;
+  const {
+    threadId,
+    turn,
+    ids: [id = ""],
+  } = await s.asked([
+    { question: "Which train should I take?", deadline: iso(start + hour) },
+  ]);
+  // Neither a subscription nor an app: nothing is recorded, so the app is alerted once it is there.
+  await s.evaluate();
+  assert.equal(recorded(), 0);
+  const first = await appPoll(s.client);
+  assert.deepEqual(first, { apiVersion: 1, cursor: 0, alerts: [] });
+  await s.evaluate();
+  const alert = {
+    id,
+    title: alertTitle,
+    path: `/threads/${threadId}?decision=${id}`,
+  };
+  const second = await appPoll(s.client, first.cursor);
+  assert.deepEqual(second.alerts, [alert]);
+  assert.deepEqual((await appPoll(s.client, second.cursor)).alerts, []);
+
+  // The app restarts with its cursor, or is installed afresh without one.
+  await s.evaluate();
+  assert.deepEqual((await appPoll(s.client, second.cursor)).alerts, []);
+  assert.deepEqual(await appPoll(s.client), { ...second, alerts: [] });
+  // A moved deadline is a new risk; only the latest is given.
+  s.f.runtime
+    .turn(turn)
+    .hooks.setDeadline({ decisionId: id, deadline: iso(start + 2 * hour) });
+  await s.evaluate();
+  assert.equal(recorded(), 2);
+  const third = await appPoll(s.client, first.cursor);
+  assert.deepEqual(third.alerts, [alert]);
+
+  // The service restarts.
+  await s.f.reopen();
+  const client = await sessionClient(await s.f.startWeb());
+  assert.deepEqual((await appPoll(client, third.cursor)).alerts, []);
+  await s.evaluate();
+  assert.deepEqual((await appPoll(client, third.cursor)).alerts, []);
+  assert.equal(recorded(), 2);
+  // A cursor another database gave reads no history.
+  assert.deepEqual(await appPoll(client, 99), { ...third, alerts: [] });
+});
+
+test("an app that stopped polling is nowhere to send an alert, and a settled decision's alert is not given to one that comes back", async (t) => {
+  const s = await setup(t, { agent: { runtime: "claude" } });
+  const { cursor } = await appPoll(s.client);
+  const {
+    threadId,
+    ids: [settled = "", open = ""],
+  } = await s.asked([
+    { question: "Which train should I take?", deadline: iso(start + hour) },
+    { question: "Which hotel should I book?", deadline: iso(start + hour) },
+  ]);
+  await s.evaluate();
+  assert.equal(
+    (
+      await s.command(`${decisionPath(settled)}/dismiss`, {
+        expectedRevision: (
+          await s.thread(threadId)
+        ).decisions.find((d) => d.id === settled)?.revision,
+      })
+    ).status,
+    200,
+  );
+  s.advance(2 * minute);
+  await s.asked(
+    [{ question: "Which seat?", deadline: iso(start + hour) }],
+    "Pick a seat",
+  );
+  await s.evaluate();
+  assert.equal(s.f.db.prepare("SELECT COUNT(*) AS n FROM alerts").get()!.n, 2);
+  assert.deepEqual(
+    (await appPoll(s.client, cursor)).alerts.map((a) => a.id),
+    [open],
+  );
+});
+
+test("a polling Mac app gets no alert for a credential that is not Time-Sensitive, and browsers get theirs as before", async (t) => {
+  const s = await setup(t);
+  await s.subscribe();
+  const { cursor } = await appPoll(s.client);
+  const ask = async (name: string, delivery: string) => {
+    const { credential } = s.f.service.credentials.issue({
+      name,
+      scope: "read-write",
+    });
+    assert.equal(
+      (
+        await s.client.post(`${api}/credentials/${credential.id}/delivery`, {
+          delivery,
+        })
+      ).status,
+      200,
+    );
+    const { response } = await s.f.service.assistant.askFromOutside(
+      credential.id,
+      {
+        commandId: randomUUID(),
+        question: `Ship it, ${name}?`,
+        deadline: iso(start + hour),
+      },
+      s.f.service.access(),
+      () => {},
+    );
+    return response.decision.id;
+  };
+  await ask("Summary", "scheduled-summary");
+  await ask("Muted", "muted");
+  await s.evaluate();
+  assert.deepEqual((await appPoll(s.client, cursor)).alerts, []);
+  const urgent = await ask("Urgent", "time-sensitive");
+  await s.evaluate();
+  assert.deepEqual(
+    (await appPoll(s.client, cursor)).alerts.map((a) => a.id),
+    [urgent],
+  );
+  assert.deepEqual(s.alerted(), [urgent]);
+});
+
+test("only a signed-in page counts as the Mac app", async (t) => {
+  const s = await setup(t, { agent: { runtime: "claude" } });
+  const { token } = s.f.service.credentials.issue({
+    name: "script",
+    scope: "read-write",
+  });
+  const refused = await fetch(`${s.web.origin}${api}/alerts/app`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${token}`,
+      "content-type": "application/json",
+    },
+    body: "{}",
+  });
+  assert.equal(refused.status, 403);
+  assert.equal(
+    (await s.client.post(`${api}/alerts/app`, {}, { "x-csrf-token": "other" }))
+      .status,
+    403,
+  );
+  assert.equal(
+    (await s.client.post(`${api}/alerts/app`, { after: -1 })).status,
+    400,
+  );
+  await s.asked([
+    { question: "Which train should I take?", deadline: iso(start + hour) },
+  ]);
+  await s.evaluate();
+  assert.equal(s.f.db.prepare("SELECT COUNT(*) AS n FROM alerts").get()!.n, 0);
 });

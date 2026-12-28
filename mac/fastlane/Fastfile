@@ -1,0 +1,146 @@
+require "digest"
+require "fileutils"
+require_relative "homebrew_tap"
+
+default_platform(:mac)
+opt_out_usage
+
+REPOSITORY = "chrisbanes/cab"
+ROOT = File.expand_path("..", __dir__)
+BUNDLE_ID = "dev.chrisbanes.cab"
+ENV["HOMEBREW_NO_AUTO_UPDATE"] ||= "1"
+
+def script(name)
+  File.join(ROOT, "Scripts", name)
+end
+
+def require_environment(name)
+  value = ENV[name]
+  UI.user_error!("#{name} must be set") if value.nil? || value.empty?
+  value
+end
+
+def require_version(options)
+  version = options[:version] || ENV["VERSION"]
+  UI.user_error!("Pass version:<0.x.y> or set VERSION") if version.nil?
+  UI.user_error!("Version must be a 0.x.y release, such as 0.1.0") unless version.match?(/\A0\.(0|[1-9]\d*)\.(0|[1-9]\d*)\z/)
+  version
+end
+
+platform :mac do
+  desc "Build, sign, notarize and verify the release DMG"
+  lane :build do |options|
+    version = require_version(options)
+    apple_id = require_environment("APPLE_ID")
+    team_id = require_environment("APPLE_TEAM_ID")
+    # Read by the notarize action itself.
+    require_environment("FASTLANE_APPLE_APPLICATION_SPECIFIC_PASSWORD")
+    output_directory = File.expand_path(options[:output_directory] || File.join(ROOT, ".build/release"))
+    archive_path = File.join(output_directory, "cab.xcarchive")
+    app_path = File.join(archive_path, "Products/Applications/cab.app")
+    staging_directory = File.join(output_directory, "dmg-root")
+    dmg_path = File.join(output_directory, "cab-#{version}-arm64.dmg")
+
+    identity_output = sh("security", "find-identity", "-v", "-p", "codesigning")
+    signing_identity = identity_output[/"(Developer ID Application: [^"]+)"/, 1]
+    UI.user_error!("No Developer ID Application signing identity is available") if signing_identity.nil?
+
+    FileUtils.rm_rf([archive_path, staging_directory])
+    FileUtils.rm_f(dmg_path)
+    FileUtils.mkdir_p(staging_directory)
+    sh(script("generate-xcode-project.sh"))
+    build_mac_app(
+      project: File.join(ROOT, "Cab.xcodeproj"),
+      scheme: "Cab",
+      configuration: "Release",
+      destination: "generic/platform=macOS",
+      archive_path: archive_path,
+      derived_data_path: File.join(output_directory, "DerivedData"),
+      output_directory: File.join(output_directory, "gym-output"),
+      skip_codesigning: true,
+      skip_package_pkg: true,
+      xcargs: "ARCHS=arm64 MARKETING_VERSION=#{version} CURRENT_PROJECT_VERSION=#{version} ONLY_ACTIVE_ARCH=NO"
+    )
+
+    sh("codesign", "--force", "--options", "runtime", "--timestamp", "--sign", signing_identity, app_path)
+    sh("codesign", "--verify", "--deep", "--strict", "--verbose=2", app_path)
+    FileUtils.cp_r(app_path, File.join(staging_directory, "cab.app"))
+    sh("hdiutil", "create", "-volname", "cab", "-srcfolder", staging_directory, "-ov", "-format", "UDZO", dmg_path)
+    notarize(package: dmg_path, bundle_id: BUNDLE_ID, username: apple_id, asc_provider: team_id, print_log: true)
+    sh(script("verify-release-artifact.sh"), version, dmg_path)
+    dmg_path
+  end
+
+  desc "Publish a GitHub release and its Homebrew cask"
+  lane :release do |options|
+    version = require_version(options)
+    source_commit = sh("git", "rev-parse", "HEAD").strip
+    github_token = require_environment("GH_TOKEN")
+    tap_token = require_environment("HOMEBREW_TAP_TOKEN")
+    temporary_directory = require_environment("RUNNER_TEMP")
+    # Outside the npm release's `v*` tags.
+    tag = "mac-v#{version}"
+    asset_name = "cab-#{version}-arm64.dmg"
+    download_directory = File.join(temporary_directory, "release-download")
+
+    # The list endpoint includes drafts; the by-tag endpoint returns only published releases.
+    releases_response = github_api(
+      path: "repos/#{REPOSITORY}/releases?per_page=100",
+      api_bearer: github_token
+    )
+    matching_releases = releases_response[:json].select { |candidate| candidate["tag_name"] == tag }
+    UI.user_error!("Multiple GitHub Releases match #{tag}") if matching_releases.length > 1
+    release = matching_releases.first
+    if release
+      UI.user_error!("Existing GitHub Release does not target the requested source commit") unless release["target_commitish"] == source_commit
+    else
+      tag_response = github_api(
+        path: "repos/#{REPOSITORY}/git/ref/tags/#{tag}",
+        api_bearer: github_token,
+        error_handlers: { 404 => proc {} }
+      )
+      UI.user_error!("Release tag exists without a GitHub Release and cannot be resumed safely: #{tag}") if tag_response[:status] == 200
+    end
+
+    # A retry keeps the DMG an earlier attempt uploaded: another build has another checksum.
+    uploaded = !release.nil? && release.fetch("assets", []).any? { |asset| asset.fetch("name") == asset_name }
+    built_dmg = uploaded ? nil : build(version: version, output_directory: File.join(temporary_directory, "release"))
+
+    if release.nil?
+      release = set_github_release(
+        repository_name: REPOSITORY,
+        api_bearer: github_token,
+        tag_name: tag,
+        name: "cab for Mac #{version}",
+        commitish: source_commit,
+        description: "The Mac app, a client of a running cab-assistant service. Install it with `brew install --cask #{CASK}`.",
+        is_draft: true
+      )
+    end
+    sh("gh", "release", "upload", tag, built_dmg, "--repo", REPOSITORY) unless built_dmg.nil?
+
+    FileUtils.rm_rf(download_directory)
+    FileUtils.mkdir_p(download_directory)
+    sh("gh", "release", "download", tag, "--repo", REPOSITORY, "--pattern", asset_name, "--dir", download_directory)
+    downloaded_dmg = File.join(download_directory, asset_name)
+    sh("cmp", "--silent", built_dmg, downloaded_dmg) unless built_dmg.nil?
+    sh(script("verify-release-artifact.sh"), version, downloaded_dmg)
+
+    update_homebrew_tap(
+      version: version,
+      checksum: Digest::SHA256.file(downloaded_dmg).hexdigest,
+      tap_token: tap_token,
+      app_directory: File.join(temporary_directory, "Applications")
+    ) do
+      if release["draft"]
+        github_api(
+          path: "repos/#{REPOSITORY}/releases/#{release.fetch("id")}",
+          api_bearer: github_token,
+          http_method: "PATCH",
+          # The repository's latest release stays the npm package's.
+          body: { draft: false, make_latest: "false" }
+        )
+      end
+    end
+  end
+end

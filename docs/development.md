@@ -54,8 +54,8 @@ CI runs on pull requests, pushes to `main`, manual dispatches and release calls.
 runs the `changes` gate, then `quality` (build, type checks, lint and format, once)
 and two `assistant` lanes: `assistant-api` runs the service profile without browser
 executables, and `assistant-browser` installs Chromium and runs every case. A change
-under `mac/`, or a manual dispatch, also runs the `mac` job, which builds and tests the Mac app
-on macOS. The
+under `mac/` or to `mac-release.yml`, or a manual dispatch, also runs the `mac` job, which builds
+and tests the Mac app and checks its release scripts on macOS. The
 required `check` context fails when any applicable job is missing, failed, cancelled
 or unexpectedly skipped. Superseded PR runs are cancelled.
 
@@ -113,7 +113,8 @@ names this machine's T3 environment.
 
 `attention.vapidSubject` is the RFC 8292 contact push services see, a `mailto:` address or
 an `https:` URL on a public host name (not `localhost`, `*.invalid` or an IP address). Push
-alerts need it: without it nothing alerts and browsers cannot turn alerts on. An invalid one
+alerts need it: without it browsers cannot turn alerts on, and only the
+[Mac app](../mac/README.md#alerts) alerts. An invalid one
 stops `serve` starting.
 
 `runtime` is `claude` or `codex`; each runs with the service user's own login, from
