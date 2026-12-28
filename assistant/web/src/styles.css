@@ -43,7 +43,7 @@ p {
 }
 
 @layer base {
-  a:not(.nav-link):not([data-slot="button"]) {
+  a:not(.nav-link, .tab-bar > a, [data-slot="button"]) {
     color: var(--foreground);
     text-decoration-line: underline;
     text-underline-offset: 4px;
@@ -515,6 +515,75 @@ select {
   /* The sheet keeps the page's own colours, not the ink header's. */
   .shell-question .menu-panel {
     color-scheme: inherit;
+  }
+}
+
+/* A phone's tabs, on the header's lacquer: the shell's last row, kept at the window's bottom. An
+   open question, task or thread has the bottom to itself. */
+.tab-bar {
+  display: none;
+}
+
+@media (max-width: 719px) {
+  html {
+    --tab-bar-height: calc(56px + env(safe-area-inset-bottom));
+  }
+
+  html:has(:is(.today[data-open], .thread-workspace[data-selected])) {
+    --tab-bar-height: 0px;
+  }
+
+  .tab-bar {
+    position: sticky;
+    z-index: 4;
+    bottom: 0;
+    display: grid;
+    flex: none;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    height: var(--tab-bar-height);
+    padding-bottom: env(safe-area-inset-bottom);
+    background: var(--ink);
+    color-scheme: dark;
+  }
+
+  .shell:has(:is(.today[data-open], .thread-workspace[data-selected]))
+    .tab-bar {
+    display: none;
+  }
+
+  .tab-bar > a {
+    position: relative;
+    display: grid;
+    align-content: center;
+    justify-items: center;
+    gap: 2px;
+    color: var(--fg-2);
+    font-size: 12px;
+    text-decoration: none;
+  }
+
+  .tab-bar > a:hover,
+  .tab-bar > a[aria-current] {
+    color: var(--fg);
+  }
+
+  .tab-bar > a[aria-current] {
+    font-weight: var(--weight-semibold);
+  }
+
+  /* Inside the bar, so the window's edge doesn't cut it. */
+  .tab-bar > a:focus-visible {
+    border-radius: var(--radius-md);
+    outline-offset: -4px;
+  }
+
+  /* On its icon's corner. */
+  .tab-bar .nav-badge {
+    top: 4px;
+    right: auto;
+    left: calc(50% + 4px);
+    padding-block: 0;
+    transform: none;
   }
 }
 

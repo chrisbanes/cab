@@ -59,7 +59,8 @@
    below map onto them. Declared on the navigation too, so its lacquer header resolves its own
    values. */
 :root,
-.shell-nav {
+.shell-nav,
+.tab-bar {
   --bg: light-dark(#ffffff, #252830);
   --surface: light-dark(#f1f1f4, #1d1f26);
   --sunken: light-dark(#e8e8ec, #16181d);

@@ -14,7 +14,7 @@ import { AssistantClient } from "./assistant-api.js";
 import { lenient } from "../../server/lenient.js";
 import { Automations, WatchCreate, WatchDetail } from "./automations.js";
 import { Button } from "./components.js";
-import { Navigation } from "./navigation.js";
+import { Navigation, TabBar } from "./navigation.js";
 import { Notifications } from "./notifications.js";
 import { signOutBlockedNote } from "./decision-presentation.js";
 import { actionPrefix, usePendingActions } from "./pending-actions.js";
@@ -685,6 +685,7 @@ export function App() {
               )}
             </main>
           )}
+          {!gate && <TabBar pathname={pathname} view={todayView} />}
         </div>
       </TodayReadProvider>
     </Changes>
