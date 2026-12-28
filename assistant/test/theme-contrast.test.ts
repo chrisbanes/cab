@@ -124,7 +124,7 @@ for (const theme of themes)
     // Filled controls: the "N new" button and its hover, amber, and ink.
     reaches("bg", "--fg", token("fg", theme), 4.5);
     reaches("bg", "--fg-2", token("fg-2", theme), 4.5);
-    // Buttons and dropdowns have no outline: their words, and a dropdown's chevrons, mark them.
+    // Buttons and dropdowns have no outline: their words or glyph, and a dropdown's chevrons, mark them.
     for (const [text, fill] of [
       ["fg", "control"],
       ["fg-2", "control"],

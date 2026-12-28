@@ -60,7 +60,7 @@ properties and maps the shadcn names onto them. Keep this table in step with it.
 | `--control` | `#FFFFFF` | `#434755` | Secondary and destructive buttons, dropdowns, the pressed side of a switch; in the dark theme a step above the cards they sit on |
 | `--control-hover` | `#F1F1F4` | `#4A4E5C` | Those controls on hover |
 | `--line` | `#E2E2E7` | `#3B3E49` | Hairline separators |
-| `--line-strong` | `#7C7F8A` | `#8A8D99` | Text field, radio button and checkbox borders (at least 3:1 on every ground) |
+| `--line-strong` | `#7C7F8A` | `#8A8D99` | Text field, radio button and checkbox borders, and the edge of a segmented switch's pressed side (at least 3:1 on every ground) |
 | `--fg` | `#15161B` | `#F0F1F4` | Primary text, checked radios and checkboxes |
 | `--fg-2` | `#484A53` | `#BFC2CB` | Secondary text |
 | `--fg-3` | `#5F616B` | `#A5A8B4` | Muted text (at least 4.5:1 on every ground) |
@@ -121,7 +121,7 @@ and the open board card, the pressed side of a switch, the open thread's row and
 Below 1100px the navigation, and a phone's tab bar, have `color-scheme: dark`, so its controls take the dark values on the
 lacquer in either theme; its text and outlines meet the same ratios from `--ink` to `--ink-sheen`.
 
-Text is at least 4.5:1 on every ground it sits on, and text field borders at least 3:1;
+Text is at least 4.5:1 on every ground it sits on, and the borders of text fields, radio buttons and checkboxes at least 3:1;
 `assistant/test/theme-contrast.test.ts` checks the tokens in both themes.
 State text over its soft fill is at least 4.5:1 on the page ground and on every
 surface in both themes; light state text is darker than the dark theme's so amber,
@@ -194,13 +194,13 @@ plain-language state, never the headline.
 | --- | --- |
 | Badges | 20px high, 5px radius, soft fill + text in the state colour, symbol + word, with no border, so none reads as a button |
 | Buttons, inputs, selects | 32px desktop, 10px radius, 10–12px side padding; at least 44px high with a touch pointer or at phone width, and buttons 44px wide. A file field holds a small secondary button |
-| Text fields | `--bg` fill and a `--line-strong` border (at least 3:1): the only outlined controls |
+| Text fields | `--bg` fill and a `--line-strong` border (at least 3:1), which buttons and dropdowns don't have |
 | Selects | A secondary button with a pair of `--fg-2` chevrons, opening the system's own menu |
-| Segmented switch | Two or more buttons on one `--sunken` track with a hairline `--edge`; the pressed one is a secondary button, the others plain `--fg-2` text |
+| Segmented switch | Two or more buttons on one `--sunken` track with a hairline `--edge`; the pressed one is a secondary button with a `--line-strong` edge (at least 3:1), since its glyph alone doesn't say it is chosen; the others plain `--fg-2` text |
 | Radio buttons, checkboxes | Native, checked in ink through `accent-color: var(--fg)`. A question's options draw their own: 20px, a 1.5px `--line-strong` outline (at least 3:1), a radio filled with an ink ring and a checkbox with ink fill and a Lucide `Check` when chosen; the input keeps its role and state |
 | On/off switch | A checkbox with `role="switch"`, after its label, for a setting that saves as it is pressed: 34 × 20px, `--line-strong` off and `--fg` on, a `--bg` knob. In a form with a Save button it stays a checkbox |
 | Primary button | `--enamel` fill with `--enamel-shadow`, `--primary-foreground` text, 1px `--accent-fill-border` border; one per view |
-| Secondary button | `--control` fill and `--control-shadow`, no border, `--control-hover` on hover. Its words mark it as a control, so its edge needs no 3:1 |
+| Secondary button | `--control` fill and `--control-shadow`, no border, `--control-hover` on hover. Its words or glyph mark it as a control, so its edge needs no 3:1 |
 | Ghost button | `--fg-2` text, with a glyph where it adds something, and no fill or border at rest; `--raised` on hover. For Cancel and the lesser of two actions |
 | Icon buttons | Icon-only buttons and tools (the thread pin, Collapse thread list, Today's icon tools): 28px square, 16px Lucide glyph in `--fg-2`, no fill or border at rest, `--raised` on hover, the 2px `--focus` outline on keyboard focus. A pressed one (a pinned thread) turns its glyph `--fg`. With a touch pointer or at phone width the tap target grows to 44px square and stays transparent. The message bar's round Send is not one |
 | Destructive button | A secondary button with `--risk` text and a `--risk-soft` fill on hover, never solid red |

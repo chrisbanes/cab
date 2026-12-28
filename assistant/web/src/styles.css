@@ -399,7 +399,7 @@ select:disabled {
   }
 }
 
-@media (max-width: 676px) {
+@media (pointer: coarse), (max-width: 676px) {
   .field input,
   select {
     min-height: 44px;

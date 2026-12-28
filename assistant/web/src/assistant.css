@@ -738,7 +738,7 @@ html,
   visibility: hidden;
 }
 
-@media (max-width: 676px) {
+@media (pointer: coarse), (max-width: 676px) {
   .thread-search {
     min-height: 44px;
   }
@@ -1778,6 +1778,11 @@ html,
 .today-layout > button {
   min-height: 28px;
   border-radius: 8px;
+}
+
+/* Its glyph alone doesn't say it is chosen, so its edge stands out from the track. */
+.today-layout > [aria-pressed="true"] {
+  border-color: var(--line-strong);
 }
 
 .today-layout > [aria-pressed="false"] {
@@ -3273,7 +3278,7 @@ kbd {
 @media (pointer: coarse), (max-width: 676px) {
   .tool,
   .decision-tools .tool,
-  .shell :is([data-slot="button"], .control) {
+  :is(.shell, .login) :is([data-slot="button"], .control) {
     min-width: 44px;
     min-height: 44px;
   }
