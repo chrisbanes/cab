@@ -17,8 +17,15 @@ import { Button } from "./components.js";
 import { Navigation, TabBar } from "./navigation.js";
 import { Notifications } from "./notifications.js";
 import { signOutBlockedNote } from "./decision-presentation.js";
-import { actionPrefix, usePendingActions } from "./pending-actions.js";
+import {
+  actionPrefix,
+  storedActions,
+  usePendingActions,
+} from "./pending-actions.js";
 import { useLooks } from "./looks.js";
+import { keepMacMode, macMode, onMac, tellMac } from "./mac-app.js";
+import { MacCommands } from "./mac-commands.js";
+import { Popover, PopoverFrame } from "./mac-popover.js";
 import { Settings } from "./settings.js";
 import { ThreadComposer } from "./thread-composer.js";
 import { ThreadInbox } from "./thread-inbox.js";
@@ -226,7 +233,10 @@ function SignIn({
  */
 function forgetDrafts(keepActions = false) {
   try {
-    if (!keepActions) return sessionStorage.clear();
+    if (!keepActions) {
+      sessionStorage.clear();
+      return keepMacMode();
+    }
     for (const key of Object.keys(sessionStorage))
       if (!key.startsWith(actionPrefix)) sessionStorage.removeItem(key);
   } catch {
@@ -248,32 +258,46 @@ function SignOut({
   const pending = usePendingActions();
   const [sending, setSending] = useState(false);
   const [unconfirmed, setUnconfirmed] = useState(0);
+  const signOut = async () => {
+    if (disabled || sending) return;
+    setSending(true);
+    setUnconfirmed(0);
+    try {
+      const left = await pending.flush();
+      setSending(false);
+      if (left > 0) {
+        setUnconfirmed(left);
+        return;
+      }
+      await onSignOut();
+    } finally {
+      setSending(false);
+      pending.reopen();
+    }
+  };
+  // The Mac app's menu holds its Sign Out.
+  const latest = useRef(signOut);
+  latest.current = signOut;
+  useEffect(
+    () =>
+      onMac((message) => {
+        if (message.type === "signOut") void latest.current();
+      }),
+    [],
+  );
   return (
     <>
-      <button
-        type="button"
-        className="nav-link"
-        disabled={disabled || sending}
-        onClick={async () => {
-          setSending(true);
-          setUnconfirmed(0);
-          try {
-            const left = await pending.flush();
-            setSending(false);
-            if (left > 0) {
-              setUnconfirmed(left);
-              return;
-            }
-            await onSignOut();
-          } finally {
-            setSending(false);
-            pending.reopen();
-          }
-        }}
-      >
-        <LogOut aria-hidden="true" size={16} />
-        Sign out
-      </button>
+      {macMode !== "window" && (
+        <button
+          type="button"
+          className="nav-link"
+          disabled={disabled || sending}
+          onClick={signOut}
+        >
+          <LogOut aria-hidden="true" size={16} />
+          Sign out
+        </button>
+      )}
       {unconfirmed > 0 && (
         <p role="alert" className="body">
           {signOutBlockedNote(unconfirmed)}
@@ -397,6 +421,34 @@ export function App() {
       ),
     [load, reload, scope],
   );
+  // The Mac app's window and popover share one session: what one learns of it, the other checks.
+  const signedOut = !session?.authenticated;
+  useEffect(
+    () =>
+      onMac(({ type }) => {
+        if (type === "signedOut") {
+          generation.current++;
+          forgetDrafts();
+          setKept(null);
+          setSession(null);
+          load();
+        } else if (signedOut && (type === "shown" || type === "session")) {
+          load();
+          if (type === "shown") document.getElementById("password")?.focus();
+        }
+      }),
+    [signedOut, load],
+  );
+  const known = session?.authenticated ?? null;
+  useEffect(() => {
+    if (known !== null) tellMac({ type: "session", signedIn: known });
+  }, [known]);
+  // Nobody may be looking at the Mac app to press Try again.
+  useEffect(() => {
+    if (!macMode || !unavailable) return;
+    const timer = setTimeout(load, 5000);
+    return () => clearTimeout(timer);
+  }, [unavailable, load]);
   useLooks(
     client,
     session?.authenticated ? session.csrfToken : null,
@@ -437,6 +489,42 @@ export function App() {
     />
   ) : null;
   const active = session?.authenticated ? session : kept;
+  // Before a sign-in nothing here can send, but this tab may hold what a reload left unconfirmed.
+  const holding = !active;
+  useEffect(
+    () =>
+      holding
+        ? onMac(({ type }) => {
+            if (type === "settle")
+              tellMac({ type: "settled", sent: storedActions().length === 0 });
+          })
+        : undefined,
+    [holding],
+  );
+  if (macMode === "popover")
+    return (
+      <PopoverFrame>
+        <DocumentTitle title="Questions" />
+        {active ? (
+          <Changes session={gate ? null : active.csrfToken}>
+            <TodayReadProvider
+              client={client}
+              scope={gate ? null : active.csrfToken}
+            >
+              <MacCommands
+                client={client}
+                navigate={navigate}
+                path={null}
+                title="Questions"
+              />
+              {gate ?? <Popover client={client} session={active} />}
+            </TodayReadProvider>
+          </Changes>
+        ) : (
+          gate
+        )}
+      </PopoverFrame>
+    );
   if (!active) return gate;
   const thread = threadPath.exec(pathname)?.[1];
   const watch = watchPath.exec(pathname)?.[1];
@@ -491,6 +579,73 @@ export function App() {
                           ? "Settings"
                           : "Page not found";
   const todayView = page === "today" || page === "tasks" ? page : null;
+  const signOutControl = (
+    <>
+      <SignOut
+        disabled={signingOut}
+        onSignOut={async () => {
+          const current = scope();
+          setSigningOut(true);
+          setSignOutIncomplete(false);
+          try {
+            const ok = await bounded((signal) =>
+              fetch("/api/logout", {
+                method: "POST",
+                credentials: "same-origin",
+                headers: {
+                  "content-type": "application/json",
+                  "x-csrf-token": active.csrfToken,
+                },
+                body: "{}",
+                signal,
+              }),
+            ).then(
+              (response) => response.ok,
+              () => false,
+            );
+            // A sign-in made while the sign-out was pending is newer: it stays.
+            if (!current()) return;
+            // Only a read can say whether an unconfirmed sign-out took effect, but not
+            // while an ended session's form is showing: a sign-in there could lose its
+            // cookie to the read.
+            if (!ok && expiredGeneration.current !== generation.current) {
+              // A 401 meanwhile must not queue a second read: every exit below moves the
+              // generation, so the mark cannot outlive it.
+              expiredGeneration.current = generation.current;
+              const next = await reload();
+              if (next?.authenticated) {
+                abandonedGeneration.current = generation.current;
+                setSignOutIncomplete(true);
+                return;
+              }
+              // Signed out, or unreadable: as for a completed sign-out.
+              if (!current()) return;
+              generation.current++;
+              forgetDrafts();
+              tellMac({ type: "signedOut" });
+              setKept(null);
+              if (!next) setSession(null);
+              return;
+            }
+            generation.current++;
+            forgetDrafts();
+            tellMac({ type: "signedOut" });
+            setKept(null);
+            setSession(null);
+            load();
+          } finally {
+            // Held until the re-read settles, so a second sign-out cannot overlap it.
+            setSigningOut(false);
+          }
+        }}
+      />
+      {signOutIncomplete && (
+        <p role="alert" className="body">
+          Couldn't sign out. You're still signed in. Try again.
+        </p>
+      )}
+    </>
+  );
   return (
     <Changes session={session?.authenticated ? session.csrfToken : null}>
       <TodayReadProvider
@@ -502,13 +657,26 @@ export function App() {
           className="shell"
           inert={!!gate}
           data-signed-out={gate ? "" : undefined}
+          data-mac={macMode ? "" : undefined}
         >
           {/* The tab names a thread page without its message. */}
           {!gate && (
             <DocumentTitle title={page === "thread" ? "Thread" : title} />
           )}
           {/* Signed out, only the thread workspace stays, at the same place in the tree. */}
-          {!gate && (
+          {!gate && macMode && (
+            <div className="mac-notice">{signOutControl}</div>
+          )}
+          {/* Stays under the sign-in form: an action the ended session refused is still held. */}
+          {macMode && (
+            <MacCommands
+              client={client}
+              navigate={navigate}
+              path={pathname + search}
+              title={title}
+            />
+          )}
+          {!gate && !macMode && (
             <nav
               ref={menu}
               className="shell-nav"
@@ -556,71 +724,8 @@ export function App() {
                   view={todayView}
                   repository={repository}
                 >
-                  <SignOut
-                    disabled={signingOut}
-                    onSignOut={async () => {
-                      const current = scope();
-                      setSigningOut(true);
-                      setSignOutIncomplete(false);
-                      try {
-                        const ok = await bounded((signal) =>
-                          fetch("/api/logout", {
-                            method: "POST",
-                            credentials: "same-origin",
-                            headers: {
-                              "content-type": "application/json",
-                              "x-csrf-token": active.csrfToken,
-                            },
-                            body: "{}",
-                            signal,
-                          }),
-                        ).then(
-                          (response) => response.ok,
-                          () => false,
-                        );
-                        // A sign-in made while the sign-out was pending is newer: it stays.
-                        if (!current()) return;
-                        // Only a read can say whether an unconfirmed sign-out took effect, but not
-                        // while an ended session's form is showing: a sign-in there could lose its
-                        // cookie to the read.
-                        if (
-                          !ok &&
-                          expiredGeneration.current !== generation.current
-                        ) {
-                          // A 401 meanwhile must not queue a second read: every exit below moves the
-                          // generation, so the mark cannot outlive it.
-                          expiredGeneration.current = generation.current;
-                          const next = await reload();
-                          if (next?.authenticated) {
-                            abandonedGeneration.current = generation.current;
-                            setSignOutIncomplete(true);
-                            return;
-                          }
-                          // Signed out, or unreadable: as for a completed sign-out.
-                          if (!current()) return;
-                          generation.current++;
-                          forgetDrafts();
-                          setKept(null);
-                          if (!next) setSession(null);
-                          return;
-                        }
-                        generation.current++;
-                        forgetDrafts();
-                        setKept(null);
-                        setSession(null);
-                        load();
-                      } finally {
-                        // Held until the re-read settles, so a second sign-out cannot overlap it.
-                        setSigningOut(false);
-                      }
-                    }}
-                  />
+                  {signOutControl}
                 </Navigation>
-                {signOutIncomplete && (
-                  <p role="alert" className="body">
-                    Couldn't sign out. You're still signed in. Try again.
-                  </p>
-                )}
               </div>
             </nav>
           )}
@@ -688,7 +793,7 @@ export function App() {
               )}
             </main>
           )}
-          {!gate && (
+          {!gate && !macMode && (
             <TabBar
               pathname={pathname}
               view={todayView}

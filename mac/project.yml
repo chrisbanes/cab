@@ -1,0 +1,73 @@
+name: Cab
+
+options:
+  defaultConfig: Release
+
+settings:
+  base:
+    ARCHS: arm64
+    CLANG_ENABLE_MODULES: "YES"
+    MACOSX_DEPLOYMENT_TARGET: "26.0"
+    ONLY_ACTIVE_ARCH: "YES"
+    SDKROOT: macosx
+    SWIFT_VERSION: "6.0"
+  configs:
+    Release:
+      SWIFT_COMPILATION_MODE: wholemodule
+
+targets:
+  # The app's code apart from its launcher, so tests run without starting the app.
+  CabApplication:
+    type: library.static
+    platform: macOS
+    sources:
+      - path: Cab
+
+  Cab:
+    type: application
+    platform: macOS
+    sources:
+      - path: CabLauncher
+    dependencies:
+      - target: CabApplication
+    settings:
+      base:
+        CODE_SIGN_IDENTITY: "-"
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGNING_REQUIRED: "NO"
+        CURRENT_PROJECT_VERSION: 1
+        GENERATE_INFOPLIST_FILE: "NO"
+        INFOPLIST_FILE: CabLauncher/Info.plist
+        MARKETING_VERSION: 0.0.0
+        PRODUCT_BUNDLE_IDENTIFIER: dev.chrisbanes.cab
+        PRODUCT_NAME: cab
+      configs:
+        Debug:
+          PRODUCT_BUNDLE_IDENTIFIER: dev.chrisbanes.cab.Debug
+          PRODUCT_NAME: cab Dev
+
+  CabTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: CabTests
+    dependencies:
+      - target: CabApplication
+    settings:
+      base:
+        CODE_SIGNING_ALLOWED: "NO"
+        GENERATE_INFOPLIST_FILE: "YES"
+        PRODUCT_BUNDLE_IDENTIFIER: dev.chrisbanes.cab.Tests
+
+schemes:
+  Cab:
+    build:
+      targets:
+        Cab: all
+        CabTests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - CabTests

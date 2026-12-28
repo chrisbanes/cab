@@ -3318,3 +3318,169 @@ kbd {
     border: 2px solid Highlight;
   }
 }
+
+/* The Mac app's popover (mac-popover.tsx): the page is as tall as its content, on the system's
+   glass, which the app draws. It is a phone's width, so its controls are a phone's 44px. */
+:is(html, body):has(.mac-popover) {
+  background: none;
+  scrollbar-width: none;
+}
+
+.mac-popover {
+  --background: transparent;
+  display: flow-root;
+  cursor: default;
+}
+
+.mac-popover .login {
+  min-height: 0;
+  padding: var(--space-24);
+}
+
+.popover-page {
+  display: grid;
+  gap: var(--space-12);
+  padding: var(--space-16);
+  outline: none;
+}
+
+.popover-header {
+  display: flex;
+  align-items: center;
+}
+
+.popover-header .brand-sign {
+  width: 44px;
+}
+
+.popover-header .shell-sign,
+.mac-popover .decision-asked {
+  color: var(--fg-2);
+}
+
+.mac-popover .decision[data-today] {
+  display: grid;
+  gap: var(--space-12);
+  max-width: none;
+  padding: 0;
+  background: none;
+  box-shadow: none;
+  outline: none;
+}
+
+.mac-popover .decision[data-today] .decision-tools {
+  display: flex;
+}
+
+.mac-popover [data-slot="button"],
+.mac-popover .control,
+.mac-popover .decision-more > summary {
+  min-width: 44px;
+  min-height: 44px;
+}
+
+.mac-popover .decision[data-today] .decision-title {
+  font-size: 18px;
+}
+
+.mac-popover .decision .decision-option {
+  min-height: 44px;
+  padding: 10px var(--space-12);
+  border-radius: 12px;
+}
+
+.mac-popover .decision-key {
+  display: grid;
+  width: 20px;
+  height: 20px;
+}
+
+.mac-popover .decision .decision-option[data-tap]:has(.decision-key) {
+  grid-template-columns: auto minmax(0, 1fr);
+}
+
+.mac-popover .decision-bottom {
+  position: static;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+.mac-popover .message-bar > textarea {
+  padding: 12px 0;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.popover-others {
+  margin-inline: calc(-1 * var(--space-8));
+  padding-top: var(--space-8);
+  border-top: 1px solid var(--edge);
+}
+
+.popover-others .today-row-title {
+  font-size: 14px;
+}
+
+.mac-popover .menu-panel {
+  max-height: 100dvh;
+  overflow-y: auto;
+}
+
+.mac-popover .menu-item {
+  min-height: 44px;
+  font-size: 14px;
+}
+
+/* In the flow at the popover's foot, so the popover grows for it rather than hide an answer. */
+.mac-popover .undo-bar[data-shown] {
+  position: sticky;
+  bottom: 0;
+  left: 0;
+  width: 100%;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.mac-popover .undo-bar-text {
+  font-size: 13px;
+}
+
+/* The Mac app's window draws the navigation, so the page is the whole sheet, edge to edge. */
+html:has(.shell[data-mac]) {
+  --phone-header-height: 0px;
+}
+
+.shell[data-mac] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  background: var(--bg);
+}
+
+.shell[data-mac] > .page {
+  margin: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.shell[data-mac] ~ .undo-bar {
+  left: var(--space-12);
+}
+
+/* Why Sign Out, which is in the app's menu, didn't finish. */
+.mac-notice {
+  position: fixed;
+  z-index: 6;
+  top: var(--space-12);
+  left: 50%;
+  translate: -50%;
+}
+
+.mac-notice > p {
+  margin: 0;
+  padding: var(--space-12) var(--space-16);
+  border-radius: 12px;
+  background: var(--overlay);
+  box-shadow: var(--menu-shadow);
+  color: var(--risk);
+}

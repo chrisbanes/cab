@@ -16,10 +16,11 @@ jobs:
     timeout-minutes: 2
     outputs:
       run: ${{ steps.changes.outputs.run }}
+      mac: ${{ steps.changes.outputs.mac }}
     steps:
       - uses: actions/checkout@v7
         with:
-          # The PR merge commit and its base parent.
+          # The commit and its first parent: a PR's base, or the commit before on main.
           fetch-depth: 2
       - name: Check for changes that need the checks
         id: changes
@@ -96,15 +97,25 @@ jobs:
         run: npx playwright install chromium
       - name: Run assistant tests
         run: npm run test:built -- --profile=${{ matrix.profile }}
+  mac:
+    needs: changes
+    if: needs.changes.outputs.mac == 'true'
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - run: brew install xcodegen
+      - run: mac/Scripts/check.sh
   check:
     name: check
     if: always()
-    needs: [changes, quality, assistant]
+    needs: [changes, quality, assistant, mac]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     env:
       RESULTS: ${{ toJSON(needs) }}
       RUN_CHECKS: ${{ needs.changes.outputs.run }}
+      RUN_MAC: ${{ needs.changes.outputs.mac }}
     steps:
       - uses: actions/checkout@v7
       - name: Require every applicable job to succeed

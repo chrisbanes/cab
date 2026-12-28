@@ -1,0 +1,512 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import type { Browser, BrowserContext, Page } from "playwright";
+import type { Evidence, QuestionForm } from "../server/questions.js";
+import {
+  choiceForm,
+  createFixture,
+  type Fixture,
+  browserTest as test,
+  until,
+} from "./fixtures.js";
+
+const wordsForm: QuestionForm = {
+  version: 1,
+  questions: [
+    { id: "name", kind: "free-text", label: "Name the mode", required: true },
+  ],
+};
+
+async function asked(
+  f: Fixture,
+  form: QuestionForm,
+  label: string,
+  deadline?: number,
+  evidence: Evidence = [],
+) {
+  const { credential } = f.service.credentials.issue({
+    name: "Build bot",
+    scope: "read-write",
+  });
+  const { response } = await f.service.assistant.askFromOutside(
+    credential.id,
+    {
+      commandId: randomUUID(),
+      form: { ...form, questions: [{ ...form.questions[0]!, label }] },
+      evidence,
+      ...(deadline ? { deadline: new Date(deadline).toISOString() } : {}),
+    },
+    f.service.access(),
+    () => {},
+  );
+  return response.decision.id;
+}
+
+const status = (f: Fixture, id: string) =>
+  f.db
+    .prepare("SELECT status, dismissedAt FROM questions WHERE id = ?")
+    .get(id) as { status: string; dismissedAt: number | null };
+
+type Sent = { v: number; type: string; [key: string]: unknown };
+/** What the page told the Mac app, which the test stands in for. */
+const sent = (page: Page, type: string) =>
+  page.evaluate(
+    (type) =>
+      (window as unknown as { sent: Sent[] }).sent.filter(
+        (m) => m.type === type,
+      ),
+    type,
+  );
+const tell = (page: Page, type: string, more: Record<string, string> = {}) =>
+  page.evaluate(
+    (detail) => window.dispatchEvent(new CustomEvent("cab-mac", { detail })),
+    { v: 1, type, ...more },
+  );
+const focusedId = (page: Page) =>
+  page.evaluate(() => document.activeElement?.id ?? "");
+
+/** The popover page as the Mac app opens it, not yet signed in. */
+async function openPopover(browser: Browser, origin: string) {
+  const page = await openPage(browser, origin, "/today?app=mac&view=popover");
+  await page.getByLabel("Password").waitFor();
+  return page;
+}
+
+/** A page of the Mac app, which records what it is told. */
+async function openPage(
+  browser: Browser | BrowserContext,
+  origin: string,
+  path: string,
+) {
+  const page = await browser.newPage();
+  await page.setViewportSize(
+    path.includes("popover")
+      ? { width: 380, height: 640 }
+      : { width: 960, height: 720 },
+  );
+  page.setDefaultTimeout(5000);
+  await page.addInitScript(() => {
+    const sent: unknown[] = [];
+    Object.assign(window, {
+      sent,
+      webkit: {
+        messageHandlers: { cab: { postMessage: (m: unknown) => sent.push(m) } },
+      },
+    });
+  });
+  await page.goto(`${origin}${path}`);
+  return page;
+}
+
+async function signInPopover(page: Page, password: string) {
+  await page.getByLabel("Password").fill(password);
+  await page.keyboard.press("Enter");
+  await page.locator(".popover-page").waitFor();
+}
+
+// Longer than the half second in which a second action counts as a double tap.
+const afterTap = (page: Page) => page.waitForTimeout(600);
+
+test("the Mac popover answers, undoes, snoozes and dismisses by keyboard alone", async (t, browser) => {
+  const f = await createFixture(t);
+  const web = await f.startWeb();
+  const first = await asked(f, choiceForm, "Who is the guide for?");
+  const second = await asked(f, choiceForm, "Who reviews it?");
+  const third = await asked(f, choiceForm, "Who ships it?");
+  const page = await openPopover(browser, web.origin);
+  await signInPopover(page, web.password);
+
+  // One question, the others in a list, and none of the app's own navigation.
+  await page.locator(`#decision-${first}`).waitFor();
+  assert.equal(await page.locator("article.decision").count(), 1);
+  assert.equal(await page.locator(".popover-others li").count(), 2);
+  assert.equal(await page.locator(".shell-nav, .tab-bar").count(), 0);
+  await until(async () => (await focusedId(page)) === `decision-${first}`);
+
+  // Answered by key, the next question takes focus; Z brings the answered one back.
+  await page.keyboard.press("2");
+  await until(async () => (await focusedId(page)) === `decision-${second}`);
+  await page.locator(".undo-bar").getByText("Team owners").waitFor();
+  await page.keyboard.press("z");
+  await until(async () => (await focusedId(page)) === `decision-${first}`);
+  assert.equal(status(f, first).status, "open");
+
+  await page.keyboard.press("Enter");
+  await until(async () => (await focusedId(page)) === `decision-${second}`);
+  await afterTap(page);
+  // Typed without a pause: the menu takes the keys, never the question behind it.
+  await page.keyboard.press("s");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await until(async () => (await focusedId(page)) === `decision-${third}`);
+  await afterTap(page);
+  await page.keyboard.press("d");
+  await page.getByText("Nothing needs you").waitFor();
+  await until(() => status(f, first).status === "answered", 10_000);
+  await until(() => status(f, third).dismissedAt !== null, 10_000);
+  await until(
+    async () =>
+      (await f.service.assistant.today(f.service.access())).snoozed[0]?.decision
+        .id === second,
+    10_000,
+  );
+});
+
+test("Escape closes the Mac popover without undoing the answer, but an open menu takes it first", async (t, browser) => {
+  const f = await createFixture(t);
+  const web = await f.startWeb();
+  const first = await asked(f, choiceForm, "Who is the guide for?");
+  const words = await asked(f, wordsForm, "Name the mode");
+  const page = await openPopover(browser, web.origin);
+  await signInPopover(page, web.password);
+  await page.locator(`#decision-${first}`).waitFor();
+  await page.keyboard.press("s");
+  await page.getByRole("menuitem").first().waitFor();
+  await page.keyboard.press("Escape");
+  await page.getByRole("menuitem").first().waitFor({ state: "hidden" });
+  assert.deepEqual(await sent(page, "close"), []);
+
+  await page.keyboard.press("1");
+  // A question that asks for words starts in its field, and Escape closes from there too.
+  const field = page.locator(`#decision-${words} textarea`);
+  await until(() => field.evaluate((e) => e === document.activeElement));
+  await page.keyboard.type("Dusk");
+  await page.keyboard.press("Escape");
+  assert.deepEqual(await sent(page, "close"), [{ v: 1, type: "close" }]);
+  await until(() => status(f, first).status === "answered", 10_000);
+
+  // Opened again, the words are still there and typing goes on.
+  await tell(page, "hidden");
+  await tell(page, "shown");
+  await page.keyboard.type(" blue");
+  assert.equal(await field.inputValue(), "Dusk blue");
+});
+
+test("the Mac popover reports its height and light, and opens the app's own links outside it", async (t, browser) => {
+  let now = Date.now();
+  const f = await createFixture(t, undefined, () => now);
+  const web = await f.startWeb();
+  const page = await openPopover(browser, web.origin);
+  await until(async () => (await sent(page, "size")).length > 0);
+  await signInPopover(page, web.password);
+  await until(async () => (await sent(page, "lit")).at(-1)?.lit === false);
+
+  const id = await asked(f, choiceForm, "Ship tonight?", now + 60_000);
+  now += 1000;
+  await page.locator(`#decision-${id}`).waitFor({ timeout: 10_000 });
+  await until(async () => (await sent(page, "lit")).at(-1)?.lit === true);
+  const height = await page
+    .locator(".mac-popover")
+    .evaluate((e) => Math.ceil(e.getBoundingClientRect().height));
+  await until(async () => (await sent(page, "size")).at(-1)?.height === height);
+  // No message carries more than its own fact, so none can carry a count.
+  for (const m of [...(await sent(page, "lit")), ...(await sent(page, "size"))])
+    assert.equal(Object.keys(m).length, 3);
+
+  await page.getByRole("link", { name: "Open cab" }).click();
+  assert.deepEqual(await sent(page, "open"), [
+    { v: 1, type: "open", path: "/today" },
+  ]);
+  assert.equal(await page.locator(".popover-page").count(), 1);
+});
+
+test("an ended session asks for sign-in in the Mac popover, shows no old question and puts out the light", async (t, browser) => {
+  const f = await createFixture(t);
+  const web = await f.startWeb();
+  await asked(f, choiceForm, "Ship tonight?", Date.now() + 60_000);
+  const page = await openPopover(browser, web.origin);
+  await signInPopover(page, web.password);
+  await page.getByRole("heading", { name: "Ship tonight?" }).waitFor();
+  await until(async () => (await sent(page, "lit")).at(-1)?.lit === true);
+  await page.evaluate(async () => {
+    const { csrfToken } = await (await fetch("/api/session")).json();
+    await fetch("/api/logout", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-csrf-token": csrfToken,
+      },
+      body: "{}",
+    });
+  });
+  await tell(page, "shown");
+  await page.getByLabel("Password").waitFor({ timeout: 10_000 });
+  assert.equal(await page.getByText("Ship tonight?").count(), 0);
+  await until(async () => (await sent(page, "lit")).at(-1)?.lit === false);
+});
+
+test("every control in the Mac popover is at least 44px high", async (t, browser) => {
+  const f = await createFixture(t);
+  const web = await f.startWeb();
+  // More facts than the card shows at once, so the rest wait behind a disclosure.
+  const facts: Evidence = Array.from({ length: 5 }, (_, n) => ({
+    kind: "fact",
+    label: `Fact ${n + 1}`,
+    value: "Yes",
+  }));
+  const first = await asked(
+    f,
+    choiceForm,
+    "Who is the guide for?",
+    undefined,
+    facts,
+  );
+  const words = await asked(f, wordsForm, "Name the mode");
+  const page = await openPopover(browser, web.origin);
+  const tall = async (where: string) => {
+    const boxes = await page
+      .locator("button, summary, a, textarea, select, input")
+      .evaluateAll((controls) =>
+        controls
+          // A drawn radio button's row is what is pressed.
+          .map((c) => c.closest("label.decision-option") ?? c)
+          .filter((c) => c.checkVisibility())
+          .map(
+            (c) =>
+              [
+                c.getAttribute("aria-label") ?? c.textContent ?? c.id,
+                c.getBoundingClientRect().height,
+              ] as const,
+          ),
+      );
+    assert.ok(boxes.length > 0, where);
+    assert.deepEqual(
+      boxes.filter(([, height]) => height < 44),
+      [],
+      where,
+    );
+  };
+  await tall("sign-in");
+  await signInPopover(page, web.password);
+  await page.locator(`#decision-${first}`).waitFor();
+  await page.locator(".decision-more > summary").waitFor();
+  await tall("a choice with evidence");
+  await page.keyboard.press("s");
+  await page.getByRole("menuitem").first().waitFor();
+  await tall("the Snooze menu");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("1");
+  await page.locator(`#decision-${words} textarea`).waitFor();
+  await page.locator(".undo-bar[data-shown]").waitFor();
+  await tall("words and the Undo bar");
+});
+
+/** Both pages of the Mac app, which share one session, signed in through the window. */
+async function openApp(
+  browser: Browser,
+  web: { origin: string; password: string },
+) {
+  const context = await browser.newContext();
+  const window = await openPage(context, web.origin, "/today?app=mac");
+  await window.getByLabel("Password").fill(web.password);
+  await window.keyboard.press("Enter");
+  await until(
+    async () => (await sent(window, "session")).at(-1)?.signedIn === true,
+  );
+  const popover = await openPage(
+    context,
+    web.origin,
+    "/today?app=mac&view=popover",
+  );
+  await popover.locator(".popover-page").waitFor();
+  return { context, window, popover };
+}
+
+test("the Mac window leaves navigation to the app, follows its sidebar and says what it shows", async (t, browser) => {
+  const f = await createFixture(t);
+  const web = await f.startWeb();
+  const { context, window: page } = await openApp(browser, web);
+  assert.equal(await page.locator(".shell-nav, .tab-bar").count(), 0);
+  assert.equal(await page.getByRole("button", { name: "Sign out" }).count(), 0);
+  assert.deepEqual((await sent(page, "page")).at(-1)?.title, "Today");
+
+  await tell(page, "go", { path: "/tasks" });
+  await until(async () => (await sent(page, "page")).at(-1)?.path === "/tasks");
+  assert.equal((await sent(page, "page")).at(-1)?.title, "Tasks");
+  // Only an address of this service, and only a message the page knows.
+  await tell(page, "go", { path: "//example.com/" });
+  await tell(page, "go", { path: "/threads", extra: "1" });
+  await page.goBack();
+  await until(async () => (await sent(page, "page")).at(-1)?.path !== "/tasks");
+  assert.match(page.url(), /\/today/);
+
+  // The address no longer says so after a reload, but the page is still in the app.
+  await tell(page, "go", { path: "/settings" });
+  await until(() => new URL(page.url()).pathname === "/settings");
+  await page.reload();
+  await until(
+    async () => (await sent(page, "page")).at(-1)?.path === "/settings",
+  );
+  assert.equal(await page.locator(".shell-nav, .tab-bar").count(), 0);
+  await context.close();
+});
+
+test("the Mac app's menus act on the open question, and it sends what waits for Undo before it quits", async (t, browser) => {
+  const f = await createFixture(t);
+  const web = await f.startWeb();
+  const first = await asked(f, choiceForm, "Who is the guide for?");
+  const second = await asked(f, choiceForm, "Who reviews it?");
+  const { context, window: page } = await openApp(browser, web);
+  await page.locator(`#decision-${first}`).waitFor();
+  await tell(page, "act", { action: "dismiss" });
+  await page.locator(`#decision-${second}`).waitFor();
+  await tell(page, "act", { action: "undo" });
+  await page.locator(`#decision-${first}`).waitFor();
+  assert.equal(status(f, first).dismissedAt, null);
+  await afterTap(page);
+  await tell(page, "act", { action: "snooze" });
+  await page.getByRole("menuitem").first().waitFor();
+  await page.keyboard.press("Escape");
+  await tell(page, "act", { action: "answer" });
+  await page.locator(`#decision-${second}`).waitFor();
+  await tell(page, "settle");
+  await until(async () => (await sent(page, "settled")).length > 0);
+  assert.deepEqual(await sent(page, "settled"), [
+    { v: 1, type: "settled", sent: true },
+  ]);
+  assert.equal(status(f, first).status, "answered");
+  await context.close();
+});
+
+test("signing out in the Mac window signs its popover out, and both ask for sign-in again", async (t, browser) => {
+  const f = await createFixture(t);
+  const web = await f.startWeb();
+  const words = await asked(f, wordsForm, "Name the mode");
+  const { context, window: page, popover } = await openApp(browser, web);
+  await popover.locator(`#decision-${words} textarea`).fill("Dusk");
+
+  await tell(page, "signOut");
+  await page.getByLabel("Password").waitFor();
+  assert.equal((await sent(page, "signedOut")).length, 1);
+  assert.equal((await sent(page, "session")).at(-1)?.signedIn, false);
+  assert.equal(await page.getByText("Name the mode").count(), 0);
+  // As the app passes on.
+  await tell(popover, "signedOut");
+  await popover.getByLabel("Password").waitFor();
+  assert.equal(await popover.getByText("Name the mode").count(), 0);
+
+  // Signed in again in the window, the popover follows, without the words typed before.
+  await page.getByLabel("Password").fill(web.password);
+  await page.keyboard.press("Enter");
+  await until(
+    async () => (await sent(page, "session")).at(-1)?.signedIn === true,
+  );
+  await tell(popover, "session");
+  const field = popover.locator(`#decision-${words} textarea`);
+  await field.waitFor();
+  assert.equal(await field.inputValue(), "");
+
+  // Ended without a sign-out, the popover finds out when it is told to look.
+  await page.context().clearCookies();
+  await tell(popover, "session");
+  await popover.getByLabel("Password").waitFor();
+  assert.equal((await sent(popover, "session")).at(-1)?.signedIn, false);
+  await context.close();
+});
+
+test("asked to settle, the Mac app's pages say when an ended session or a stopped service left an answer unconfirmed", async (t, browser) => {
+  const f = await createFixture(t);
+  const web = await f.startWeb();
+  const first = await asked(f, choiceForm, "Who is the guide for?");
+  const { context, window: page, popover } = await openApp(browser, web);
+  /** What the page answers, and that it does so well before the app stops waiting. */
+  const settle = async (page: Page) => {
+    const before = (await sent(page, "settled")).length;
+    await tell(page, "settle");
+    await until(async () => (await sent(page, "settled")).length > before);
+    return (await sent(page, "settled")).at(-1)?.sent;
+  };
+  await popover.locator(`#decision-${first}`).waitFor();
+  await page.locator(`#decision-${first}`).waitFor();
+
+  // Answered in both, and the session ends before either is sent: a page that finds that out by
+  // itself replaces the question with the sign-in form, which covers a held answer.
+  for (const shown of [popover, page]) {
+    await shown.locator(`#decision-${first}`).focus();
+    await shown.keyboard.press("1");
+  }
+  await context.clearCookies();
+  for (const shown of [popover, page]) {
+    assert.equal(await settle(shown), false);
+    await shown.getByLabel("Password").waitFor();
+    assert.equal(await settle(shown), false);
+    // Loaded again, only the tab's storage holds it.
+    await shown.reload();
+    await shown.getByLabel("Password").waitFor();
+    assert.equal(await settle(shown), false);
+  }
+  assert.equal(status(f, first).status, "open");
+
+  // Signed in again it is sent, and nothing is left to ask about, signed in or out.
+  await page.getByLabel("Password").fill(web.password);
+  await page.keyboard.press("Enter");
+  await until(() => status(f, first).status === "answered", 10_000);
+  await until(async () => (await settle(page)) === true, 10_000);
+  await context.clearCookies();
+  await page.reload();
+  await page.getByLabel("Password").waitFor();
+  assert.equal(await settle(page), true);
+
+  // Answered with the service stopped, then loaded again without it.
+  await page.getByLabel("Password").fill(web.password);
+  await page.keyboard.press("Enter");
+  const second = await asked(f, choiceForm, "Who reviews it?");
+  await page.locator(`#decision-${second}`).waitFor({ timeout: 10_000 });
+  await context.route("**/api/**", (route) => route.abort());
+  await page.locator(`#decision-${second}`).focus();
+  await page.keyboard.press("1");
+  assert.equal(await settle(page), false);
+  assert.equal(status(f, second).status, "open");
+  await page.reload();
+  await page.getByText("Sign-in service unavailable").waitFor();
+  assert.equal(await settle(page), false);
+  await context.close();
+});
+
+test("the menu bar item stays unlit while the Mac popover is open, also when it signs in there", async (t, browser) => {
+  const f = await createFixture(t);
+  const web = await f.startWeb();
+  const id = await asked(f, choiceForm, "Ship tonight?", Date.now() + 60_000);
+  const page = await openPopover(browser, web.origin);
+  await tell(page, "shown");
+  await signInPopover(page, web.password);
+  await page.locator(`#decision-${id}`).waitFor();
+  await until(async () => (await sent(page, "lit")).length > 0);
+  assert.ok((await sent(page, "lit")).every(({ lit }) => lit === false));
+  await tell(page, "hidden");
+  await until(async () => (await sent(page, "lit")).at(-1)?.lit === true);
+  await tell(page, "shown");
+  await until(async () => (await sent(page, "lit")).at(-1)?.lit === false);
+});
+
+test("an unconfirmed End snooze keeps its Retry in the Mac popover while another question is shown", async (t, browser) => {
+  const f = await createFixture(t);
+  const web = await f.startWeb();
+  // At risk, so it stays among the questions although it is snoozed.
+  const id = await asked(f, choiceForm, "Ship tonight?", Date.now() + 60_000);
+  const other = await asked(f, choiceForm, "Who reviews it?");
+  await f.service.assistant.snoozeDecision(
+    id,
+    { commandId: randomUUID(), until: Date.now() + 3_600_000 },
+    f.service.access(),
+    () => {},
+  );
+  const page = await openPopover(browser, web.origin);
+  await signInPopover(page, web.password);
+  await page.locator(`#decision-${id}`).waitFor();
+  const snooze = "**/api/**/snooze";
+  await page.route(snooze, (route) => route.abort());
+  await page.getByRole("button", { name: "End snooze" }).click();
+  const retry = page.getByRole("button", { name: "Retry" });
+  await retry.waitFor();
+  await page.locator(`#decision-${id}`).focus();
+  await page.keyboard.press("j");
+  await page.locator(`#decision-${other}`).waitFor();
+  assert.equal(await retry.count(), 0);
+  await page.keyboard.press("k");
+  await page.unroute(snooze);
+  await retry.click();
+  await page.getByRole("button", { name: "End snooze" }).waitFor({
+    state: "detached",
+  });
+});

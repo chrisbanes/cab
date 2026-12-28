@@ -80,7 +80,8 @@ Node.js binding, upgrade, uninstall) is implemented and covered by automated tes
 publish job is implemented and its gating checked structurally, but its publish step has
 never run, no version is published and the lifecycle is not
 qualified on a published package. The existing bundled-Node tarball is an optional channel. The Mac app is
-planned as a client of the installed service ([ADR-1019](adr/1019-mac-app-channel.md)) and does
+a client of the installed service ([ADR-1019](adr/1019-mac-app-channel.md)), built from
+[`mac/`](../mac/README.md) and not yet signed or distributed, and does
 not gate the npm release.
 
 ## Operator CLI
