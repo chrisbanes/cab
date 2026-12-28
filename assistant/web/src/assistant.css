@@ -1907,28 +1907,26 @@ html,
   display: contents;
 }
 
-/* From 720px the open question fills its pane, its answers at the pane's bottom however short it
-   is. In a window with the height for it, options a tap answers with stay there too while the
-   question scrolls; ones that need more than their share scroll by themselves. */
-@media (min-width: 720px) {
-  .today-detail {
-    display: flex;
-    flex-direction: column;
-  }
-
-  .today-detail > .decision[data-today]:not([hidden]) {
-    display: flex;
-    flex: 1 0 auto;
-    flex-direction: column;
-    width: 100%;
-  }
-
-  .today-detail > .decision[data-today] .decision-bottom {
-    margin-top: auto;
-  }
+/* The open question fills its pane, its answers at the pane's bottom however short it is. In a
+   window with the height for it, options a tap answers with stay there too while the question
+   scrolls; ones that need more than their share scroll by themselves. */
+.today-detail {
+  display: flex;
+  flex-direction: column;
 }
 
-@media (min-width: 720px) and (min-height: 600px) {
+.today-detail > .decision[data-today]:not([hidden]) {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+  width: 100%;
+}
+
+.today-detail > .decision[data-today] .decision-bottom {
+  margin-top: auto;
+}
+
+@media (min-height: 600px) {
   .today-detail > .decision[data-today] > .decision-answers[data-tap] {
     position: sticky;
     bottom: 0;
@@ -1939,10 +1937,14 @@ html,
     flex: 1 0 60dvh;
     max-height: max-content;
     margin: auto calc(-1 * var(--space-8)) 0;
-    padding: var(--space-12) var(--space-8) var(--space-16);
+    padding: var(--space-12) var(--space-8)
+      max(var(--space-16), env(safe-area-inset-bottom));
     overflow-y: auto;
     /* A focused option scrolls clear of the message bar. */
-    scroll-padding-bottom: 5rem;
+    scroll-padding-bottom: calc(
+      var(--message-bar-height, 0px) +
+      var(--space-8)
+    );
     background: var(--bg);
   }
 
@@ -1964,13 +1966,29 @@ html,
 }
 
 /* A focused control scrolls clear of the action row, even wrapped to two rows, and of pinned
-   answers, whose height the open question measures. */
-.today-detail {
-  scroll-padding-bottom: max(
+   answers and a grown message bar, whose heights the open question measures. Padding on what
+   scrolls, not a margin on the control: a text field scrolls to its caret, which ignores it.
+   5rem is the rest of an empty field below its first line. */
+html {
+  --answers-clearance: max(
     calc(7rem + env(safe-area-inset-bottom)),
     var(--answers-height, 0px) +
-    var(--space-8)
+    var(--space-8),
+    var(--message-bar-height, 0px) +
+    5rem
   );
+}
+
+.today-detail {
+  scroll-padding-bottom: var(--answers-clearance);
+}
+
+/* Focus inside pinned answers is in view already, and they clear their own message bar. */
+@media (min-height: 600px) {
+  html:has(.today-detail .decision-answers[data-tap]:focus-within),
+  .today-detail:has(.decision-answers[data-tap]:focus-within) {
+    scroll-padding-bottom: 0;
+  }
 }
 
 .decision > [role="alert"] {
@@ -2264,7 +2282,11 @@ input:checked + .decision-check {
 
   /* Pinned to the window's bottom, in thumb reach however short the question; the pane keeps room for it. */
   .today-detail {
-    padding-bottom: calc(6rem + env(safe-area-inset-bottom));
+    padding-bottom: calc(
+      6rem +
+      env(safe-area-inset-bottom) +
+      var(--keyboard-inset, 0px)
+    );
   }
 
   .today-detail .decision[data-today] > .decision-actions {
@@ -2293,7 +2315,39 @@ input:checked + .decision-check {
   }
 
   html {
-    scroll-padding-bottom: calc(7rem + env(safe-area-inset-bottom));
+    scroll-padding-bottom: var(--answers-clearance);
+  }
+
+  /* An open question fills the window under the header. */
+  .today-page:has(> .today[data-open]),
+  .today[data-open] {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .today[data-open],
+  .today[data-open] > .today-detail {
+    flex: 1 0 auto;
+    min-width: 0;
+  }
+}
+
+/* Pinned on a phone, the options keep room for the fixed message bar, and rise with it above the
+   on-screen keyboard. */
+@media (max-width: 719px) and (min-height: 600px) {
+  .today-detail
+    > .decision[data-today]
+    > .decision-answers[data-tap]:has(> .decision-bottom) {
+    bottom: var(--keyboard-inset, 0px);
+    /* Half of what the keyboard leaves of the window, so the question keeps the rest. */
+    flex-basis: calc((100dvh - var(--keyboard-inset, 0px)) / 2);
+    padding-bottom: calc(var(--message-bar-height, 0px) + var(--space-8));
+  }
+
+  .today-detail:has(
+    > .decision[data-today]:not([hidden]) > .decision-answers[data-tap]
+  ) {
+    padding-bottom: var(--keyboard-inset, 0px);
   }
 }
 
@@ -2876,16 +2930,29 @@ kbd {
   }
 }
 
-/* On a phone, across the bottom above the message bar and keyboard; never over an open sheet. */
+/* Beside a tablet's list (320px), no wider than it, so it never covers the question's answers. */
+@media (min-width: 720px) and (max-width: 1099px) {
+  .undo-bar {
+    width: calc(320px - 2 * var(--space-12));
+  }
+}
+
+/* On a phone, across the bottom above the message bar and keyboard, pinned answers or the tabs;
+   never over an open sheet. */
 @media (max-width: 719px) {
   .undo-bar {
     left: var(--space-12);
     right: var(--space-12);
     width: auto;
-    bottom: calc(
+    bottom: max(
       var(--message-bar-height, 0px) +
       var(--keyboard-inset, 0px) +
-      max(var(--space-12), env(safe-area-inset-bottom))
+      max(var(--space-12), env(safe-area-inset-bottom)),
+      var(--answers-height, 0px) +
+      var(--keyboard-inset, 0px) +
+      var(--space-12),
+      var(--tab-bar-height, 0px) +
+      var(--space-12)
     );
   }
 
@@ -3112,6 +3179,10 @@ kbd {
   .reading-item,
   .today-board .today-rows > li {
     border: 1px solid;
+  }
+
+  .tab-bar {
+    border-top: 1px solid;
   }
 
   .decision[data-highlighted],

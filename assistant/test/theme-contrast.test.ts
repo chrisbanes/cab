@@ -142,7 +142,7 @@ for (const theme of themes)
     reaches("on-ink", "--ink", token("ink", theme), 4.5);
   });
 
-test("on the lacquer, from ink to its sheen, the compact header's dark text reaches 4.5:1 and its outlines 3:1", () => {
+test("on the lacquer, from ink to its sheen, the compact header's and the tab bar's dark text reaches 4.5:1 and its outlines 3:1", () => {
   for (const name of ["ink", "ink-sheen"]) {
     const ground = token(name, "dark");
     for (const [colour, least] of [

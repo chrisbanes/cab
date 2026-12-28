@@ -1332,8 +1332,8 @@ test("an open decision's message bar stays in view past tall evidence, and its q
   await snoozeForAnHour(card);
   await until(() => snoozedUntil(f, snoozed) !== null, 10_000);
 
-  // On a phone too, where Dismiss is under More in the header.
-  await page.setViewportSize({ width: 390, height: 600 });
+  // On a phone too short to pin the options, where Dismiss is under More in the header.
+  await page.setViewportSize({ width: 390, height: 560 });
   const other = page.locator(`#decision-${dismissed}`);
   await openCard(other);
   await rowInViewPastEvidence(page, other);
@@ -1345,8 +1345,10 @@ test("an open decision's message bar stays in view past tall evidence, and its q
 
   // On the thread page the bar holds too, at the bottom of what scrolls: the page on a phone,
   // the reading pane on a wide screen.
-  await page.getByRole("button", { name: "Menu" }).click();
-  await page.getByRole("link", { name: "Threads" }).click();
+  await page
+    .getByRole("navigation", { name: "Tabs" })
+    .getByRole("link", { name: "Threads" })
+    .click();
   await page.getByRole("link", { name: "Plan the trip" }).click();
   const inThread = page.locator(`#decision-${snoozed}`);
   await inThread.getByRole("button", { name: "End snooze" }).waitFor();
@@ -1544,11 +1546,26 @@ async function openRoutes(
     name: "Build bot",
     scope: "read-write",
   });
+  // A task for the question to be about, so it has an "About" link.
+  const repository = "octo/routes";
+  f.service.repositories.add(
+    { name: repository, leadThread: "lead" },
+    () => {},
+  );
+  const { task } = (
+    await f.service.repositories.addTask(
+      credential.id,
+      { commandId: randomUUID(), repository, title: "Pick a route" },
+      f.service.access(),
+      () => {},
+    )
+  ).response;
   const { decision } = (
     await f.service.assistant.askFromOutside(
       credential.id,
       {
         commandId: randomUUID(),
+        repositoryTaskId: task.id,
         form: {
           version: 1,
           questions: [
@@ -1585,6 +1602,15 @@ async function openRoutes(
   };
 }
 
+/** The gap between two boxes, the second below; negative where it overlaps the first. */
+async function gap(above: Locator, below: Locator) {
+  const [top, bottom] = await Promise.all([
+    above.boundingBox(),
+    below.boundingBox(),
+  ]);
+  return bottom!.y - (top!.y + top!.height);
+}
+
 test("a focused link in a question is never hidden behind its pinned answers", async (t, browser) => {
   const { page, card, openAt } = await openRoutes(t, browser, 3, [
     ...[1, 2, 3].map((n) => ({
@@ -1602,24 +1628,209 @@ test("a focused link in a question is never hidden behind its pinned answers", a
     [1366, 900],
     [1366, 640],
     [800, 768],
+    [390, 844],
   ]) {
     await openAt(width!, height!);
     const more = card.getByText("5 more checks");
     await more.press("Enter");
-    for (let n = 1; n <= 5; n++) {
+    for (const name of [
+      ...[1, 2, 3, 4, 5].map((n) => `Report ${n}`),
+      "About: Pick a route",
+    ]) {
       await page.keyboard.press("Tab");
-      const link = card.getByRole("link", { name: `Report ${n}` });
-      assert.ok(await link.evaluate((e) => e === document.activeElement));
-      const [box, answers] = await Promise.all([
-        link.boundingBox(),
-        card.locator(".decision-answers").boundingBox(),
-      ]);
+      const link = card.getByRole("link", { name });
       assert.ok(
-        box!.y + box!.height <= answers!.y,
-        `Report ${n} at ${width}x${height}`,
+        await link.evaluate((e) => e === document.activeElement),
+        `${name} at ${width}x${height}`,
+      );
+      assert.ok(
+        (await gap(link, card.locator(".decision-answers"))) >= 0,
+        `${name} at ${width}x${height}`,
       );
     }
   }
+});
+
+test("a focused option is clear of a tall draft's message bar, and focusing one in view leaves the question where it was", async (t, browser) => {
+  const { page, card, openAt } = await openRoutes(
+    t,
+    browser,
+    9,
+    [1, 2, 3].map((n) => ({
+      kind: "fact" as const,
+      label: `Check ${n}`,
+      value: "It passed after a long wait. ".repeat(8),
+    })),
+  );
+  const field = card.getByLabel("Your own words"),
+    title = card.getByRole("heading", { name: "Which route?" });
+  for (const [width, height] of [
+    [1366, 640],
+    [390, 844],
+  ]) {
+    await openAt(width!, height!);
+    await card.focus();
+    const top = (await title.boundingBox())!.y;
+    // Enter goes to the first option, as none is recommended.
+    await page.keyboard.press("Enter");
+    const first = card.getByRole("button", { name: /^Route 0/ });
+    assert.ok(await first.evaluate((e) => e === document.activeElement));
+    assert.equal((await title.boundingBox())!.y, top, `title at ${width}`);
+
+    await field.fill("one\ntwo\nthree\nfour\nfive");
+    // The grown bar is measured in the next frame.
+    await until(() =>
+      card
+        .locator(".decision-bottom")
+        .evaluate(
+          (bar: HTMLElement) =>
+            document.documentElement.style.getPropertyValue(
+              "--message-bar-height",
+            ) === `${bar.offsetHeight}px`,
+        ),
+    );
+    await first.focus();
+    for (let n = 0; n < 9; n++) {
+      const option = card.getByRole("button", {
+        name: new RegExp(`^Route ${n}`),
+      });
+      assert.ok(await option.evaluate((e) => e === document.activeElement));
+      assert.ok(
+        (await gap(option, card.locator(".decision-bottom"))) >= 0,
+        `Route ${n} at ${width}x${height}`,
+      );
+      await page.keyboard.press("Tab");
+    }
+    assert.equal((await title.boundingBox())!.y, top, `title at ${width}`);
+    await field.fill("");
+  }
+});
+
+test("a text field reached by Tab in a form of several questions stays clear of its Answer bar while typed in", async (t, browser) => {
+  const { f, page } = await signedInPage(t, browser);
+  const choice = {
+    kind: "single-choice",
+    required: true,
+    customAllowed: false,
+    options: ["North", "South", "East", "West"].map((label) => ({
+      id: label.toLowerCase(),
+      label,
+      description: "Goes there.",
+    })),
+  };
+  const [id] = await askedThree(f, page, [
+    {
+      form: {
+        version: 1,
+        questions: [
+          { ...choice, id: "way", label: "Which area?" },
+          {
+            id: "why",
+            kind: "free-text",
+            label: "Why?",
+            required: true,
+          },
+          {
+            ...choice,
+            id: "back",
+            label: "Which one?",
+            customAllowed: true,
+          },
+        ],
+      },
+      evidence: Array.from({ length: 5 }, (_, n) => ({
+        kind: "fact",
+        label: `Check ${n + 1}`,
+        value: "Passed on every platform. ".repeat(12),
+      })),
+    },
+  ]);
+  const card = page.locator(`#decision-${id}`);
+  for (const [width, height] of [
+    [390, 844],
+    [800, 768],
+    [1366, 900],
+  ]) {
+    await page.setViewportSize({ width: width!, height: height! });
+    await page.goto(new URL(`/today/${id}`, page.url()).href);
+    const fields = card.locator("textarea, input[type=text]");
+    await fields.first().waitFor();
+    assert.equal(await fields.count(), 2);
+    await card.focus();
+    for (const field of await fields.all()) {
+      const focused = () => field.evaluate((e) => e === document.activeElement);
+      for (let n = 0; n < 12 && !(await focused()); n++)
+        await page.keyboard.press("Tab");
+      assert.ok(await focused());
+      const clear = async (when: string) =>
+        assert.ok(
+          (await gap(field, card.locator(".decision-bottom"))) >= 0,
+          `${when} at ${width}x${height}`,
+        );
+      await clear("focused");
+      await page.keyboard.type("because");
+      await clear("typed in");
+      await field.fill("");
+    }
+  }
+});
+
+test("the Undo bar never covers the next question's pinned options", async (t, browser) => {
+  const { f, page } = await signedInPage(t, browser);
+  const two = (id: string, customAllowed: boolean) => ({
+    form: {
+      version: 1,
+      questions: [
+        {
+          id,
+          kind: "single-choice",
+          label: `Merge ${id}?`,
+          required: true,
+          customAllowed,
+          options: ["Merge it", "Hold off"].map((label, n) => ({
+            id: `o${n}`,
+            label,
+            description: `${label} and carry on.`,
+          })),
+        },
+      ],
+    },
+  });
+  const ids = await askedThree(f, page, [
+    two("one", true),
+    two("two", true),
+    two("three", false),
+    two("four", false),
+  ]);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(new URL(`/today/${ids[0]}`, page.url()).href);
+  const answer = (id: string) =>
+    page
+      .locator(`#decision-${id}`)
+      .getByRole("button", { name: "Merge it" })
+      .click();
+  const clear = async (id: string, beside = false) => {
+    const answers = page.locator(`#decision-${id} .decision-answers`);
+    await answers.waitFor();
+    await until(async () => {
+      const [bar, box] = await Promise.all([
+        undoBar(page).boundingBox(),
+        answers.boundingBox(),
+      ]);
+      if (!bar || !box) return false;
+      return beside
+        ? bar.x + bar.width <= box.x
+        : bar.y >= 60 && bar.y + bar.height <= box.y;
+    });
+  };
+  await answer(ids[0]!);
+  await clear(ids[1]!);
+  await afterTap(page);
+  await answer(ids[1]!);
+  await clear(ids[2]!);
+  // Beside them on a tablet.
+  await page.setViewportSize({ width: 800, height: 768 });
+  await clear(ids[2]!, true);
 });
 
 test("a question with room to spare shows every option before any scroll", async (t, browser) => {
@@ -2488,6 +2699,141 @@ test("on a phone Today shows the list or one question, and Back returns to the l
     async () => (await page.evaluate(() => window.scrollY)) === scrolled,
   );
   assert.equal(new URL(page.url()).pathname, "/today");
+});
+
+test("on a phone a question's options stay above its message bar at the window's bottom while it scrolls", async (t, browser) => {
+  const { f, page } = await signedInPage(t, browser);
+  const [id] = await askedThree(f, page, [tall("phone")]);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(new URL(`/today/${id}`, page.url()).href);
+  const card = page.locator(`#decision-${id}`);
+  const option = card.getByRole("button", { name: "Hold off", exact: true });
+  await option.waitFor();
+  const bar = card.locator(".decision-bottom");
+  const atBottom = async () => {
+    assert.ok((await gap(option, bar)) >= 0);
+    const box = (await bar.boundingBox())!;
+    assert.equal(Math.round(box.y + box.height), 844);
+  };
+  await atBottom();
+  // The tabs leave an open question the window's bottom.
+  assert.equal(
+    await page.getByRole("navigation", { name: "Tabs" }).isVisible(),
+    false,
+  );
+  await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
+  assert.ok((await page.evaluate(() => scrollY)) > 0);
+  await atBottom();
+
+  // An on-screen keyboard lifts the bar, and the options with it: the last can still be reached.
+  await page.evaluate(() => {
+    document.documentElement.style.setProperty("--keyboard-inset", "336px");
+    document.querySelector(".decision-answers[data-tap]")!.scrollTo(0, 1e5);
+  });
+  const lifted = (await bar.boundingBox())!;
+  assert.equal(Math.round(lifted.y + lifted.height), 844 - 336);
+  const last = card.getByRole("button", { name: "Drop it", exact: true });
+  assert.ok((await gap(last, bar)) >= 0);
+  const answers = (await card.locator(".decision-answers").boundingBox())!;
+  assert.ok(answers.y > 60, "the question shows above them");
+  assert.ok(
+    answers.y <= (await last.boundingBox())!.y,
+    "the option shows whole",
+  );
+});
+
+test("on a phone the tabs lead to Today, Tasks, Threads and Settings from the window's bottom, with the Undo bar above them", async (t, browser) => {
+  const { f, page } = await signedInPage(t, browser);
+  const [first] = await askedThree(
+    f,
+    page,
+    Array.from({ length: 14 }, (_, i) => ({
+      question: `Which stop is number ${i + 1}?`,
+    })),
+  );
+  const tabs = page.getByRole("navigation", { name: "Tabs" });
+  await page.goto(new URL("/tasks", page.url()).href);
+  await page.getByRole("heading", { level: 1, name: "Tasks" }).waitFor();
+  await page.setViewportSize({ width: 720, height: 844 });
+  assert.equal(await tabs.isVisible(), false);
+  await page.setViewportSize({ width: 390, height: 844 });
+  for (const [name, path] of [
+    ["Tasks", "/tasks"],
+    ["Threads", "/threads"],
+    ["Settings", "/settings"],
+    ["Today", "/today"],
+  ] as const) {
+    await tabs.getByRole("link", { name }).click();
+    await page.getByRole("heading", { level: 1, name }).waitFor();
+    assert.equal(new URL(page.url()).pathname, path);
+    assert.deepEqual(
+      await tabs.locator("[aria-current=page]").allInnerTexts(),
+      name === "Today" ? ["Today\n14"] : [name],
+    );
+    const box = (await tabs.boundingBox())!;
+    assert.equal(Math.round(box.y + box.height), 844, name);
+    assert.equal(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+      390,
+      name,
+    );
+  }
+  // The menu keeps every destination.
+  const nav = page.getByRole("navigation", { name: "Main" });
+  await nav.getByRole("button", { name: "Menu" }).click();
+  for (const name of ["Today", "Tasks", "Threads", "Settings", "Automations"])
+    assert.ok(await nav.getByRole("link", { name }).isVisible(), name);
+  await page.keyboard.press("Escape");
+
+  // Followed by keyboard to the list's last row, focus stays clear of the tabs.
+  await page.locator(".today-row").last().focus();
+  assert.ok((await gap(page.locator(".today-row").last(), tabs)) >= 0);
+
+  await page.goto(new URL(`/today/${first}`, page.url()).href);
+  const card = page.locator(`#decision-${first}`);
+  await card.getByLabel("Answer").fill("This one");
+  await card.getByRole("button", { name: "Send", exact: true }).click();
+  await undoBar(page).getByText("Answering “This one”").waitFor();
+  await page.getByRole("link", { name: "Today", exact: true }).first().click();
+  await tabs.waitFor();
+  await undoBar(page).getByText("Answering “This one”").waitFor();
+  await until(async () => (await gap(undoBar(page), tabs)) >= 0);
+});
+
+test("an open thread keeps the tabs while its list shows beside it, and has the window's bottom alone", async (t, browser) => {
+  const { f, page } = await signedInPage(t, browser);
+  await askedThree(f, page);
+  await page.goto(new URL("/threads", page.url()).href);
+  await page.getByRole("link", { name: "Plan the trip" }).click();
+  const tabs = page.getByRole("navigation", { name: "Tabs" });
+  for (const [width, shown] of [
+    [719, true],
+    [677, true],
+    [676, false],
+    [390, false],
+  ] as const) {
+    await page.setViewportSize({ width, height: 800 });
+    for (const part of [tabs, page.locator(".thread-workspace-list")])
+      assert.equal(await part.isVisible(), shown, `${width}`);
+    if (!shown) continue;
+    // Threads is still where the operator is, and the thread ends above the tabs.
+    assert.deepEqual(await tabs.locator("[aria-current]").allInnerTexts(), [
+      "Threads",
+    ]);
+    assert.ok(
+      (await gap(page.locator(".thread-workspace-reading"), tabs)) >= 0,
+    );
+  }
+  // Pages with no tab of their own mark none, as in the menu.
+  for (const path of [
+    "/threads/new",
+    "/threads/archived",
+    "/threads/snoozed",
+  ]) {
+    await page.goto(new URL(path, page.url()).href);
+    await tabs.waitFor();
+    assert.equal(await tabs.locator("[aria-current]").count(), 0, path);
+  }
 });
 
 test("on a phone the header stays pinned at the top, and is as high on New thread as on Today", async (t, browser) => {

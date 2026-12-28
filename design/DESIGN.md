@@ -62,7 +62,7 @@ properties and maps the shadcn names onto them. Keep this table in step with it.
 | `--fg` | `#15161B` | `#F0F1F4` | Primary text, checked radios and checkboxes |
 | `--fg-2` | `#484A53` | `#BFC2CB` | Secondary text |
 | `--fg-3` | `#5F616B` | `#A5A8B4` | Muted text (at least 4.5:1 on every ground) |
-| `--ink` | `#11131A` | `#11131A` | The lacquer header below 1100px, in both themes; the Undo bar |
+| `--ink` | `#11131A` | `#11131A` | The lacquer header below 1100px and a phone's tab bar, in both themes; the Undo bar |
 | `--ink-sheen` | `#343843` | `#343843` | The soft light at the top of the lacquer |
 | `--ink-hover` | `#343742` | `#343742` | A control's hover and open state on ink |
 | `--on-ink` | `#FFFFFF` | `#FFFFFF` | Text on ink, such as the Undo bar's |
@@ -116,7 +116,7 @@ Finishes built from those tokens, the same in both themes unless said:
 In forced-colours mode, which drops shadows, cards, panels, menus and dialogs take a 1px border
 and the open board card, the open thread's row and a linked decision a 2px `Highlight` one.
 
-Below 1100px the navigation has `color-scheme: dark`, so its controls take the dark values on the
+Below 1100px the navigation, and a phone's tab bar, have `color-scheme: dark`, so its controls take the dark values on the
 lacquer in either theme; its text and outlines meet the same ratios from `--ink` to `--ink-sheen`.
 
 Text is at least 4.5:1 on every ground it sits on, and control borders at least 3:1;
@@ -248,6 +248,15 @@ fixed application dimensions.
   Repositories included, and Sign out.
   Escape, a click outside or choosing a destination closes it. That header is pinned to
   the top edge of every page, and in-page links and focused fields scroll clear of it.
+
+  Below 720px a tab bar runs along the window's bottom too, on the same ink: Today, Tasks,
+  Threads and Settings, each a 22px Lucide icon over its name at 12px, 56px high plus the
+  bottom safe area. A tab is `--fg-2`; the open page's is `--fg` at 600 with
+  `aria-current`, and so is Threads while a thread is open beside its list.
+  Today's icon carries the waiting count in ink on an amber pill, left out at none. An open
+  question or task, or a thread shown without its list (through 676px), hides the tabs, so its
+  answers or reply have the bottom of the window. The header's Menu still holds every
+  destination, and alone holds Automations, New thread, Repositories and Sign out.
 - **Alerts bell:** an icon button named "Alerts" that turns this browser's alerts on and
   off: `Bell` and pressed while they are on, `BellOff` otherwise, its tooltip saying which
   ("Alerts on", "Alerts off", "Alerts stopped for this browser", "Couldn't check alerts"). A failure, alerts found
@@ -264,8 +273,8 @@ fixed application dimensions.
   divider; through 676px it shows one pane at a time.
 - **Breakpoints:** below 1100px the navigation is the compact header and the page takes
   the full width under the pinned header; phone controls are 44px from 676px down. The viewport is
-  `viewport-fit=cover`, and the phone header's top, the shell's sides and the page's end
-  honour `env(safe-area-inset-*)`.
+  `viewport-fit=cover`, and the phone header's top, the shell's sides, the page's end and
+  the tab bar's bottom honour `env(safe-area-inset-*)`.
 - **Settings:** one page, at most 1000px wide, of hairline-separated sections: Check-ins,
   Notifications, Repositories and Connected agents. Each has its heading and description in
   a 240px column on the left and one card of summary rows on the right; through 760px they
@@ -366,8 +375,9 @@ fixed application dimensions.
 - **Pending actions:** an answer, dismissal or snooze started anywhere in the app is written
   to the tab's storage, then waits five seconds while the operator carries on. Its question
   leaves Today's list, the waiting count and the sign at once, and the next question opens.
-  An Undo bar at the bottom of the window (above the message bar on a phone, beside the
-  sidebar from 1100px) says what is waiting, "Answering “Hold off”", "Snoozing until 13:00",
+  An Undo bar at the bottom of the window (above the answers or the tab bar on a phone, over the
+  list from 720px and beside the sidebar from 1100px) says what is waiting,
+  "Answering “Hold off”", "Snoozing until 13:00",
   'Dismissing “Ship 4.2?”', with Undo and a draining line; it follows the operator to other
   pages. Undo or Escape takes back the latest action first and reopens its question with
   focus. Two starts within half a second count as one tap. Leaving doesn't drop an action: a
@@ -396,8 +406,8 @@ fixed application dimensions.
   - **720–1099px:** a compact header with the alerts bell and a Menu that holds the
     navigation and Sign out, then the list (260–320px) and the question pane.
   - **Below 720px, on a phone, and in a menu-bar window:** the same header, then the
-    list or one question, never both. An open question's Back, Snooze and "⋯" take the
-    header in place of the sign, the bell and Menu. The question starts with a 44px "‹ Today" Back link
+    list over the tab bar, or one question, never both. An open question's Back, Snooze and "⋯"
+    take the header in place of the sign, the bell and Menu, and it has no tab bar. The question starts with a 44px "‹ Today" Back link
     that returns to the list where it was left, and its action row is fixed at the
     viewport's bottom.
 
@@ -507,10 +517,12 @@ fixed application dimensions.
     real radio button or checkbox with a drawn 22px marker.
   - **Bottom (cab's):** the message bar, or the Answer button of a form, after a hairline,
     sticky at the bottom of what scrolls. A question answered by a tap alone has none.
-    From 720px it sits at the pane's bottom however short the question is. In a window at least
-    600px high the options a tap answers with are fixed there too, two abreast where they fit, while
-    the question scrolls; past 60% of the window's height, or the room a short question leaves, they
-    scroll by themselves. A focused control scrolls clear of them.
+    It sits at the bottom of the pane, or of a phone's window, however short the question is. In a
+    window at least 600px high the options a tap answers with are fixed there too, two abreast where
+    they fit, while the question scrolls; past 60% of the window's height (50% on a phone), or the
+    room a short question leaves, they scroll by themselves. On a phone they rise above the
+    on-screen keyboard with the message bar, and take half of what it leaves of the window. A
+    focused control scrolls clear of them, and focusing one of them leaves the question where it is.
     Snooze opens a menu from the toolbar without moving the other tools. On touch every
     control in Today is at least 44px high.
   - **Unsent answer:** an answer typed or chosen but not sent is kept in the tab
@@ -580,7 +592,7 @@ fixed application dimensions.
 
 | Component | Use |
 | --- | --- |
-| Navigation | Every screen: the roof sign with its waiting count, the alerts bell, the destinations, the repositories and Sign out; a compact header with the bell and a Menu below 1100px |
+| Navigation | Every screen: the roof sign with its waiting count, the alerts bell, the destinations, the repositories and Sign out; a compact header with the bell and a Menu below 1100px, and a tab bar below 720px |
 | Foundations and controls ([`web/src/ui/`](https://github.com/chrisbanes/cab/tree/archive/legacy-task-service/web/src/ui)) | Buttons, fields, selects, badges, cards, dialogs, sheets and alerts |
 | Domain components | Request row, board card, source identity chip, execution blocker, recorded response, structured answers, phone headers, navigation row, column tabs |
 | Action feedback | Success line, Details toggle and panel, warning and destructive alerts, Copy button (Copy, Copied, Copy unavailable) |
@@ -595,8 +607,8 @@ Rules:
   assignments are table rows that disclose their facts. Grouped multi-select
   questions use checkboxes, single-choice questions radios. Labels, descriptions,
   selected values, validation messages and response controls remain explicit.
-- Phone screens have the one compact header (the sign, its count and Menu); a detail
-  view adds a 44px back link with the parent's name, such as "‹ Today", above its
+- Phone screens have the one compact header (the sign, its count and Menu) and the tab bar; a
+  detail view has no tab bar and adds a 44px back link with the parent's name, such as "‹ Today", above its
   heading.
 - The Reply destination (Comment on item, Message item lead) is a segmented radio
   group named Send to; Send is the only primary button in Reply. An unavailable

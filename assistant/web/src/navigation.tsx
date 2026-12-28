@@ -38,6 +38,61 @@ function NavLink({
   );
 }
 
+/** How many questions wait. The roof sign says the same count in words. */
+function WaitingBadge({ count }: { count: number }) {
+  return count > 0 ? (
+    <span className="nav-badge metadata" aria-hidden="true">
+      {count}
+    </span>
+  ) : null;
+}
+
+/** A phone's main destinations, along the window's bottom; the header's menu holds every one. */
+export function TabBar({
+  pathname,
+  view,
+  inThread,
+}: {
+  pathname: string;
+  view: TodayView | null;
+  /** Whether a thread is open, which is within Threads. */
+  inThread: boolean;
+}) {
+  const { questions } = useWaiting();
+  const tabs = [
+    ["/today", "Today", CalendarCheck, view === "today"],
+    ["/tasks", "Tasks", SquareKanban, view === "tasks"],
+    [
+      "/threads",
+      "Threads",
+      MessagesSquare,
+      pathname === "/threads" || inThread,
+    ],
+    ["/settings", "Settings", SettingsIcon, pathname === "/settings"],
+  ] as const;
+  return (
+    <nav className="tab-bar" aria-label="Tabs">
+      {tabs.map(([href, label, Icon, current]) => (
+        <a
+          key={href}
+          href={href}
+          aria-current={
+            current
+              ? href === "/threads" && inThread
+                ? "true"
+                : "page"
+              : undefined
+          }
+        >
+          <Icon aria-hidden="true" size={22} />
+          {label}
+          {href === "/today" && <WaitingBadge count={questions.length} />}
+        </a>
+      ))}
+    </nav>
+  );
+}
+
 /**
  * The app's destinations, then the repositories, each keeping Today or Tasks, whichever is open,
  * to its own items; from any other page it opens Today.
@@ -67,12 +122,7 @@ export function Navigation({
               Icon={CalendarCheck}
               current={view === "today"}
             />
-            {/* The roof sign says the same count in words. */}
-            {questions.length > 0 && (
-              <span className="nav-badge metadata" aria-hidden="true">
-                {questions.length}
-              </span>
-            )}
+            <WaitingBadge count={questions.length} />
           </li>
           <li>
             <NavLink
