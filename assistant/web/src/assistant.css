@@ -1690,6 +1690,8 @@ html,
   min-width: 0;
   padding: var(--space-4);
   overflow-x: auto;
+  /* A card scrolled into view keeps its ring clear of the edge. */
+  scroll-padding-inline: var(--space-4);
 }
 
 .today-board[hidden] {
@@ -1777,7 +1779,6 @@ html,
   .today-board {
     grid-auto-columns: 84%;
     scroll-snap-type: x mandatory;
-    scroll-padding-inline: var(--space-4);
   }
 
   .today-column {
@@ -3037,5 +3038,31 @@ kbd {
   .decision-tools .tool {
     min-width: 44px;
     min-height: 44px;
+  }
+}
+
+/* Forced colours drop shadows, so what a shadow edges takes a border there, and what a ring or
+   lifted ground marks takes the system's highlight. Last in the file, so no base rule undoes it. */
+@media (forced-colors: active) {
+  .shell-menu,
+  .alerts-bubble,
+  .menu-panel,
+  .key-help > .key-list,
+  .watch-confirm,
+  .form-dialog,
+  .settings-card,
+  .thread-message,
+  .task,
+  .decision,
+  .reading-item,
+  .today-section[data-section="tasks"],
+  .today-board .today-rows > li {
+    border: 1px solid;
+  }
+
+  .decision[data-highlighted],
+  .thread-list .thread-row:has(> a[aria-current]),
+  .today-board .today-rows > li:has(> [aria-current]) {
+    border: 2px solid Highlight;
   }
 }

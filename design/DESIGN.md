@@ -110,6 +110,9 @@ Finishes built from those tokens, the same in both themes unless said:
 | `--sheet-shadow` | The sheet over the lacquer, from 1100px |
 | `--menu-shadow` | Menus, popovers, dialogs and the Undo bar; deeper in the dark theme |
 
+In forced-colours mode, which drops shadows, cards, panels, menus and dialogs take a 1px border
+and the open board card, the open thread's row and a linked decision a 2px `Highlight` one.
+
 The navigation carries the `dark` class, so its controls take the dark values on the lacquer
 in either theme; its text and outlines meet the same ratios from `--ink` to `--ink-sheen`.
 
