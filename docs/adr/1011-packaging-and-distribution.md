@@ -42,9 +42,9 @@ the primary first-release channel: one package installs the server, web UI and
   Settings → Runtime or restarting the service, enables it.
   A `claude` that resolves but whose runtime fails is unavailable instead. The
   operator turns each runtime on or off in Settings → Runtime (ADR-1012).
-- A Mac app installed through a Homebrew tap is a deferred channel for the same
-  build ([ADR-1019](1019-mac-app-channel.md)). Desktop feasibility, signing,
-  notarization and Homebrew upgrades are not npm release gates.
+- The Mac app, installed through a Homebrew tap, is a client of an installed service and
+  not another channel for it ([ADR-1019](1019-mac-app-channel.md)). It does not gate the
+  npm release.
 
 ## Install and upgrade
 
@@ -140,5 +140,4 @@ on start, in either service mode, and `service upgrade` takes none of its own.
 Pending migrations, not the package version, trigger it: the database records the
 migration level its last completed start reached, and one below the running build's
 (or unrecorded) is snapshotted before any migration; an equal level takes none,
-whatever the version. Shared app configuration is deferred with ADR-1019. Delivery scope and
-qualification are owned by [#1267](https://github.com/chrisbanes/cab/issues/1267).
+whatever the version. Delivery scope and qualification are owned by [#1267](https://github.com/chrisbanes/cab/issues/1267).
