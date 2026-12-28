@@ -1501,6 +1501,35 @@ test("keys 1 to 9 answer a lone single-choice decision with that option after th
   );
 });
 
+test("a question's options stay at the bottom of its pane, in view, however far its body scrolls", async (t, browser) => {
+  const { f, page } = await signedInPage(t, browser);
+  const [id] = await askedThree(f, page, [tall("pinned")]);
+  await page.setViewportSize({ width: 1366, height: 640 });
+  await page.goto(new URL(`/today/${id}`, page.url()).href);
+  const option = page
+    .locator(`#decision-${id}`)
+    .getByRole("button", { name: "Hold off", exact: true });
+  const pane = page.locator(".today-detail");
+  await option.waitFor();
+  const inView = async () => {
+    const [box, around] = await Promise.all([
+      option.boundingBox(),
+      pane.boundingBox(),
+    ]);
+    return (
+      box!.y >= around!.y && box!.y + box!.height <= around!.y + around!.height
+    );
+  };
+  assert.ok(await pane.evaluate((e) => e.scrollHeight > e.clientHeight));
+  assert.ok(await inView());
+  await pane.evaluate((e) => e.scrollTo(0, e.scrollHeight));
+  assert.ok(await inView());
+  // So its key answers from anywhere in the question.
+  await pane.evaluate((e) => e.scrollTo(0, 0));
+  await page.keyboard.press("2");
+  await undoBar(page).getByText("Answering “Hold off”").waitFor();
+});
+
 test("a digit never answers with an option that is not on screen", async (t, browser) => {
   const { f, page } = await signedInPage(t, browser);
   const [id] = await askedThree(f, page, [tall("hidden")]);

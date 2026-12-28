@@ -9,12 +9,16 @@ import {
   until,
 } from "./fixtures.js";
 
-/** Today with two repositories, tasks at three stages, a question about one and one about none. */
-async function twoRepositories(t: TestContext, browser: Browser) {
+/** Two repositories, tasks at three stages, a question about one and one about none. */
+async function twoRepositories(
+  t: TestContext,
+  browser: Browser,
+  path: "/today" | "/tasks" = "/tasks",
+) {
   const tools = await fakeRepositoryTools(t);
   await tools.pullRequest("alpha", 12, "MERGED");
   await tools.thread("worker", "running", Date.now());
-  const signedIn = await signedInPage(t, browser, "/today", {
+  const signedIn = await signedInPage(t, browser, path, {
     agent: { runtime: "claude" },
     sources: tools.sources,
   });
@@ -61,26 +65,29 @@ async function twoRepositories(t: TestContext, browser: Browser) {
   return { ...signedIn, add, credential, working, queued, merge, captain };
 }
 
-test("Today lists every repository's tasks in one Tasks panel after the questions, and the filter keeps to one", async (t, browser) => {
+/** A repository's entry in the navigation, whose name ends with its waiting count, if any. */
+const entry = (page: Page, name: string) =>
+  page
+    .getByRole("navigation", { name: "Main" })
+    .getByRole("list", { name: "Repositories" })
+    .getByRole("link", { name });
+
+/** The current address, without its origin. */
+const address = (page: Page) => {
+  const { pathname, search } = new URL(page.url());
+  return pathname + search;
+};
+
+test("Tasks lists every repository's tasks, and Today the questions alone", async (t, browser) => {
   const { page, queued, working } = await twoRepositories(t, browser);
   await page.getByRole("button", { name: "List", exact: true }).click();
   const section = (key: string) => page.locator(`[data-section="${key}"]`);
-  const titles = (key: string) =>
-    section(key).locator(".today-row-title").allTextContents();
   await section("tasks").waitFor();
-  assert.deepEqual(await titles("needs"), [
-    "Merge the sign fix?",
-    "Which captain?",
-  ]);
-  assert.deepEqual(await titles("tasks"), [
+  assert.deepEqual(await page.locator(".today-row-title").allTextContents(), [
     "Fix the sign",
     "Paint the door",
     "Ship the font",
   ]);
-  assert.deepEqual(
-    await page.locator(".today-section-heading").allTextContents(),
-    ["Needs you 2", "Tasks 3"],
-  );
   // The bar is only decoration: a row reads its stage once, and leaves the agent's note to its page.
   const row = page.locator(`#today-row-${working.id}`);
   assert.equal(await row.locator(".task-bar[aria-hidden=true]").count(), 1);
@@ -100,31 +107,153 @@ test("Today lists every repository's tasks in one Tasks panel after the question
     .getByText("PR #12 merged")
     .waitFor({ timeout: 10_000 });
 
-  const filter = page.getByLabel("Repository", { exact: true });
-  await filter.selectOption("octo/beta");
-  await section("needs").waitFor({ state: "detached" });
+  await page.getByRole("link", { name: "Today", exact: true }).click();
+  await page.getByRole("heading", { name: "Today", level: 1 }).waitFor();
   assert.deepEqual(await page.locator(".today-row-title").allTextContents(), [
-    "Paint the door",
+    "Merge the sign fix?",
+    "Which captain?",
   ]);
-  await page.getByRole("heading", { name: "Tasks 1" }).waitFor();
-  // Questions the filter leaves out are never silently hidden.
-  await page
-    .getByRole("button", { name: "2 questions outside this repository" })
-    .click();
-  assert.equal(await filter.inputValue(), "");
-  await section("needs").waitFor();
+  assert.deepEqual(
+    await page.locator(".today-section-heading").allTextContents(),
+    ["Needs you 2"],
+  );
+});
 
-  // Another repository's address opens its item and shows every repository again.
-  await filter.selectOption("octo/alpha");
-  await page.locator(`#today-row-${queued.id}`).waitFor({ state: "detached" });
-  await page.locator(`#today-row-${working.id}`).click();
+test("the sidebar's repositories count their waiting questions and keep Today or Tasks to one, at an address that reloads and goes Back", async (t, browser) => {
+  const { page, queued } = await twoRepositories(t, browser, "/today");
+  const nav = page.getByRole("navigation", { name: "Main" });
+  const alpha = entry(page, "octo/alpha"),
+    beta = entry(page, "octo/beta");
+  const titles = () => page.locator(".today-row-title").allTextContents();
+  const shows = (...expected: string[]) =>
+    until(async () => String(await titles()) === String(expected));
+  await shows("Merge the sign fix?", "Which captain?");
+  assert.equal(await nav.locator(".nav-badge").textContent(), "2");
+  // The question about no task counts for no repository, and none waiting is no count.
+  assert.equal(await alpha.textContent(), "octo/alpha1 waiting");
+  assert.equal(await beta.textContent(), "octo/beta");
+
+  await alpha.click();
+  await shows("Merge the sign fix?");
+  assert.equal(address(page), "/today?repository=octo%2Falpha");
+  assert.equal(await alpha.getAttribute("aria-current"), "true");
+  // Questions left out are never silently hidden.
+  await page.getByText("1 question outside this repository").waitFor();
+  await page.reload();
+  await shows("Merge the sign fix?");
+  // A question opened there keeps to the repository.
+  await page.locator(".today-row").click();
+  assert.match(address(page), /^\/today\/[^/]+\?repository=octo%2Falpha$/);
   await page.goBack();
+  await page.goBack();
+  await shows("Merge the sign fix?", "Which captain?");
+  assert.equal(await alpha.getAttribute("aria-current"), null);
+
+  // On Tasks the same entries keep the tasks to one repository.
+  await nav.getByRole("link", { name: "Tasks" }).click();
+  await beta.click();
+  await shows("Paint the door");
+  assert.equal(address(page), "/tasks?repository=octo%2Fbeta");
+  await page.getByRole("link", { name: "Show all repositories" }).click();
+  await until(async () => (await titles()).length === 3);
+  assert.equal(address(page), "/tasks");
+  await beta.click();
+  await shows("Paint the door");
+  await nav.getByRole("link", { name: "Show all" }).click();
+  await until(async () => (await titles()).length === 3);
+
+  // From any other page an entry opens Today.
+  await nav.getByRole("link", { name: "Threads" }).click();
+  await alpha.click();
+  await shows("Merge the sign fix?");
+
+  // An address whose item is in another repository opens it, and shows every repository again.
   await page.evaluate((id) => {
-    history.pushState(null, "", `/today/${id}`);
+    history.pushState(null, "", `/tasks/${id}?repository=octo%2Falpha`);
     dispatchEvent(new PopStateEvent("popstate"));
   }, queued.id);
   await page.getByRole("heading", { name: "Paint the door" }).waitFor();
-  assert.equal(await filter.inputValue(), "");
+  await until(() => address(page) === `/tasks/${queued.id}`);
+  assert.equal(await page.locator("[aria-current=true].nav-link").count(), 0);
+});
+
+test("a task has its own address, which reloads and goes Back, and its old one under Today still opens it", async (t, browser) => {
+  const { page, web, working } = await twoRepositories(t, browser);
+  const task = page
+    .locator(`#task-${working.id}`)
+    .getByRole("heading", { name: "Fix the sign" });
+  await page.locator(`#today-row-${working.id}`).click();
+  await task.waitFor();
+  assert.equal(address(page), `/tasks/${working.id}`);
+  await page.reload();
+  await task.waitFor();
+  assert.equal(await page.title(), "Tasks · cab");
+  await page.goBack();
+  await task.waitFor({ state: "detached" });
+  assert.equal(address(page), "/tasks");
+  await page.goto(`${web.origin}/today/${working.id}`);
+  await task.waitFor();
+  assert.equal(address(page), `/tasks/${working.id}`);
+  // One that is no task's opens nothing.
+  await page.goto(`${web.origin}/tasks/${randomUUID()}`);
+  await page
+    .getByRole("status")
+    .getByText("That task is no longer in Tasks.")
+    .waitFor();
+  assert.equal(address(page), "/tasks");
+});
+
+test("below 1100px the Menu holds the repositories, and a long name neither hides a count nor widens the page", async (t, browser) => {
+  const { f, page } = await twoRepositories(t, browser, "/today");
+  f.service.repositories.add(
+    { name: `octo/${"r".repeat(90)}`, leadThread: "lead-thread" },
+    () => {},
+  );
+  await page.reload();
+  const nav = page.getByRole("navigation", { name: "Main" });
+  const menu = nav.getByRole("button", { name: "Menu" });
+  for (const width of [720, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await menu.click();
+    const [badge, count, panel] = await Promise.all([
+      nav.locator(".nav-badge").boundingBox(),
+      nav.locator(".nav-count").boundingBox(),
+      nav.locator(".shell-menu").boundingBox(),
+    ]);
+    for (const box of [badge!, count!])
+      assert.ok(box.x + box.width <= panel!.x + panel!.width);
+    assert.ok(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= window.innerWidth,
+      ),
+    );
+    // Choosing one closes the menu and keeps the list to it.
+    await entry(page, "octo/alpha").click();
+    await page.getByText("1 question outside this repository").waitFor();
+    await page.locator(".shell-menu").waitFor({ state: "hidden" });
+    await page.getByRole("link", { name: "Show all repositories" }).click();
+    await page.locator(".today-scope").waitFor({ state: "detached" });
+  }
+});
+
+test("a typed answer waits while the operator looks at tasks, and Undo from there reopens its question", async (t, browser) => {
+  const { captain, page } = await twoRepositories(t, browser, "/today");
+  const nav = page.getByRole("navigation", { name: "Main" });
+  await page.locator(`#today-row-${captain.id}`).click();
+  const answer = page.locator(`#decision-${captain.id}`).getByLabel("Answer");
+  await answer.fill("Ada");
+  await nav.getByRole("link", { name: "Tasks" }).click();
+  await page.locator(".today-board").waitFor();
+  await page.goBack();
+  await answer.waitFor();
+  assert.equal(await answer.inputValue(), "Ada");
+  await answer.press("Enter");
+  await nav.getByRole("link", { name: "Tasks" }).click();
+  await page.locator(".today-board").waitFor();
+  await page.getByRole("button", { name: "Undo" }).click();
+  await answer.waitFor();
+  assert.equal(await answer.inputValue(), "Ada");
+  assert.equal(address(page), `/today/${captain.id}`);
 });
 
 test("opening a task shows its progress, details, questions and what happened, and follows its changes", async (t, browser) => {
@@ -135,7 +264,8 @@ test("opening a task shows its progress, details, questions and what happened, a
   assert.ok(await task.evaluate((e) => e === document.activeElement));
   const step = task.locator("[aria-current=step]");
   assert.equal(await step.textContent(), "Working");
-  await task.getByText("Agent running").waitFor();
+  // T3's answer arrives after the first read, so the next poll has it.
+  await task.getByText("Agent running").waitFor({ timeout: 10_000 });
   assert.equal(
     await task.getByRole("link", { name: "#7" }).getAttribute("href"),
     "https://github.com/octo/alpha/issues/7",
@@ -175,6 +305,7 @@ test("a question's link opens its task though the task finished before today", a
   const { credential, f, merge, page, working } = await twoRepositories(
     t,
     browser,
+    "/today",
   );
   await f.service.repositories.updateTask(
     working.id,
@@ -202,7 +333,11 @@ test("a question's link opens its task though the task finished before today", a
 });
 
 test("a question names its task while it waits and once answered, and one about no task does not", async (t, browser) => {
-  const { captain, f, merge, page } = await twoRepositories(t, browser);
+  const { captain, f, merge, page } = await twoRepositories(
+    t,
+    browser,
+    "/today",
+  );
   const about = (id: string) =>
     page.locator(`#today-row-${id}`).getByText("About: Fix the sign");
   await about(merge.id).waitFor();
@@ -266,12 +401,12 @@ test("on a phone a task opens from the list, goes back to it, and nothing runs o
   await row.click();
   await page.locator(`#task-${long.id}`).waitFor();
   assert.ok(await fits());
-  await page.getByRole("link", { name: "Today", exact: true }).last().click();
+  await page.getByRole("link", { name: "Tasks", exact: true }).click();
   await row.waitFor();
 });
 
 test("an opened task or answered question takes focus without an outline on a phone only, and its controls keep theirs", async (t, browser) => {
-  const { captain, f, page, working } = await twoRepositories(t, browser);
+  const { captain, f, page, web, working } = await twoRepositories(t, browser);
   await page.setViewportSize({ width: 375, height: 740 });
   const focused = () =>
     page.evaluate(() => {
@@ -311,7 +446,7 @@ test("an opened task or answered question takes focus without an outline on a ph
     () => {},
   );
   await page.setViewportSize({ width: 375, height: 740 });
-  await page.getByRole("link", { name: "Today", exact: true }).last().click();
+  await page.goto(`${web.origin}/today`);
   const row = page.locator(`[data-section="sent"] #today-row-${captain.id}`);
   await page
     .getByRole("button", { name: "Answered 1" })
@@ -397,22 +532,6 @@ test("a task moves across the board's columns as its agents update it, beside th
     await page.locator(`#today-row-${stopped.id} .task-stage`).textContent(),
     "Stopped",
   );
-  // The questions, one about no task among them, stay above the columns.
-  assert.deepEqual(
-    await page
-      .locator('[data-section="needs"] .today-row-title')
-      .allTextContents(),
-    ["Merge the sign fix?", "Which captain?"],
-  );
-  assert.ok(
-    await page.evaluate(
-      () =>
-        document
-          .querySelector('[data-section="needs"]')!
-          .getBoundingClientRect().bottom <=
-        document.querySelector(".today-board")!.getBoundingClientRect().top,
-    ),
-  );
   for (const [stage, column] of [
     ["planning", "building"],
     ["working", "building"],
@@ -428,9 +547,8 @@ test("a task moves across the board's columns as its agents update it, beside th
   }
 
   // One repository's tasks alone, in either layout.
-  await page
-    .getByLabel("Repository", { exact: true })
-    .selectOption("octo/beta");
+  await entry(page, "octo/beta").click();
+  await page.locator(".today-scope").waitFor();
   assert.deepEqual(await board(page), {
     "Up next 1": ["Oil the hinge"],
     "Building 0": ["Nothing building"],
@@ -447,20 +565,20 @@ test("a task moves across the board's columns as its agents update it, beside th
   );
 });
 
-test("the filter and the open task carry over between the layouts", async (t, browser) => {
+test("the chosen repository and the open task carry over between the layouts", async (t, browser) => {
   const { page, working } = await twoRepositories(t, browser);
-  const filter = page.getByLabel("Repository", { exact: true });
+  const alpha = entry(page, "octo/alpha");
   const card = page.locator(`#today-row-${working.id}`);
   const task = page.locator(`#task-${working.id}`);
-  await filter.selectOption("octo/alpha");
+  await alpha.click();
   await card.click();
   await task.waitFor();
   for (const layout of ["List", "Board"] as const) {
     await layoutButton(page, layout).click();
     assert.ok(await task.isVisible());
-    assert.equal(await filter.inputValue(), "octo/alpha");
+    assert.equal(await alpha.getAttribute("aria-current"), "true");
     assert.equal(await card.getAttribute("aria-current"), "true");
-    assert.ok(page.url().endsWith(`/today/${working.id}`));
+    assert.equal(address(page), `/tasks/${working.id}?repository=octo%2Falpha`);
   }
   // The open task sits beside the board, its card still in view.
   const [pane, open] = await Promise.all([
@@ -509,7 +627,7 @@ test("a card opens by keyboard, and closing its task returns focus to it", async
   const size = await task.boundingBox();
   assert.ok(size!.width > 340);
   assert.ok(await fits());
-  await page.getByRole("link", { name: "Today", exact: true }).last().click();
+  await page.getByRole("link", { name: "Tasks", exact: true }).click();
   await page.locator(`#today-row-${working.id}:focus`).waitFor();
 });
 
@@ -529,10 +647,8 @@ test("J and K go down the filtered board's columns in turn", async (t, browser) 
   await add("octo/alpha", "Tune the bell");
   await page.locator(`#today-row-${stopped.id}`).getByText("Stopped").waitFor();
   await page.locator(".today-column", { hasText: "Tune the bell" }).waitFor();
-  await page
-    .getByLabel("Repository", { exact: true })
-    .selectOption("octo/alpha");
-  // The keys are ignored while the filter itself has focus.
+  await entry(page, "octo/alpha").click();
+  await page.locator(".today-scope").waitFor();
   await page.locator("#today-heading").focus();
   const cards = await page
     .locator(".today-board .today-row-title")
@@ -546,9 +662,10 @@ test("J and K go down the filtered board's columns in turn", async (t, browser) 
     "Ship the font",
   ]);
   const open = (title: string) =>
-    page.locator('[aria-current="true"]', { hasText: title }).waitFor();
-  // From the question about this repository, then down each column.
-  await open("Merge the sign fix?");
+    page
+      .locator('.today-row[aria-current="true"]', { hasText: title })
+      .waitFor();
+  // Nothing is open at first; then down each column.
   for (const title of cards) {
     await page.keyboard.press("j");
     await open(title);
@@ -689,7 +806,12 @@ test("Settings adds, changes, removes and restores a repository, and Today witho
   );
   await page.goto(`${web.origin}/today`);
   await page.getByRole("heading", { name: "Today" }).waitFor();
-  assert.equal(await page.getByLabel("Repository", { exact: true }).count(), 0);
+  assert.equal(
+    await page.getByRole("list", { name: "Repositories" }).count(),
+    0,
+  );
+  await page.getByRole("link", { name: "Tasks" }).click();
+  await page.getByText(/^Tasks come from the leads/).waitFor();
   assert.equal(await page.getByRole("group", { name: "Layout" }).count(), 0);
   await page.goto(`${web.origin}/settings`);
   await addAlpha();
@@ -770,21 +892,24 @@ test("a repository added with a display name goes by it in Settings and on Today
   await section.getByRole("heading", { name: "Garden app" }).waitFor();
   await section.getByText("acme/garden", { exact: true }).waitFor();
 
-  const filtered = async () => {
-    await page.goto(`${web.origin}/today`);
-    const filter = page.getByLabel("Repository", { exact: true });
-    await filter.waitFor();
-    return filter.locator("option").allTextContents();
-  };
-  assert.deepEqual(await filtered(), ["All", "Garden app"]);
+  const listed = page
+    .getByRole("list", { name: "Repositories" })
+    .getByRole("link");
+  await page.goto(`${web.origin}/today`);
+  await listed.getByText("Garden app", { exact: true }).waitFor();
+  assert.equal(await listed.count(), 1);
 
   await page.goto(`${web.origin}/settings`);
   await section.getByRole("button", { name: "Edit Garden app" }).click();
   const garden = page.getByRole("dialog", { name: "Garden app's lead" });
   await garden.getByLabel("Display name").fill("");
   await garden.getByRole("button", { name: "Save" }).click();
-  await section.getByRole("heading", { name: "acme/garden" }).waitFor();
-  assert.deepEqual(await filtered(), ["All", "acme/garden"]);
+  // Exactly: the closing dialog's title starts with the same name.
+  await section
+    .getByRole("heading", { name: "acme/garden", exact: true })
+    .waitFor();
+  await page.goto(`${web.origin}/today`);
+  await listed.getByText("acme/garden", { exact: true }).waitFor();
 });
 
 test("Settings lists a folder's T3 threads to choose the lead from, again once saved, and takes a pasted link when no project holds the folder", async (t, browser) => {

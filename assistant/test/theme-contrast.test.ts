@@ -120,6 +120,13 @@ for (const theme of themes)
       ])
         reaches(outline, name, ground, 3);
     }
+    // The sidebar's rows, and Today's open one, under their own text.
+    for (const row of ["nav-hover", "nav-current", "row-current"])
+      for (const text of ["fg", "fg-2"])
+        reaches(text, `--${row}`, token(row, theme), 4.5);
+    for (const text of ["fg-3", "attn"])
+      reaches(text, "--row-current", token("row-current", theme), 4.5);
+    reaches("ink", "--accent-fill", token("accent-fill", theme), 4.5);
     // Filled controls: the "N new" button and its hover, amber, and ink.
     reaches("bg", "--fg", token("fg", theme), 4.5);
     reaches("bg", "--fg-2", token("fg-2", theme), 4.5);
@@ -135,7 +142,7 @@ for (const theme of themes)
     reaches("on-ink", "--ink", token("ink", theme), 4.5);
   });
 
-test("on the lacquer, from ink to its sheen, the navigation's dark text reaches 4.5:1 and its outlines 3:1", () => {
+test("on the lacquer, from ink to its sheen, the compact header's dark text reaches 4.5:1 and its outlines 3:1", () => {
   for (const name of ["ink", "ink-sheen"]) {
     const ground = token(name, "dark");
     for (const [colour, least] of [

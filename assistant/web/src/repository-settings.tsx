@@ -283,7 +283,7 @@ export function RepositorySettings({
           Repositories
         </h2>
         <p className="metadata muted">
-          Agents keep these repositories' tasks in cab, and Today lists them.
+          Agents keep these repositories' tasks in cab, and Tasks lists them.
           Slots are how many tasks the lead may have under way at once. Merge
           without asking lets it merge once review and checks have passed. Both
           save as you change them.

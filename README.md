@@ -62,8 +62,9 @@ other developers, after a two-week own-use pilot
   with the T3 Code thread that leads it, its slots and whether it merges without asking. Agents then
   keep its tasks in cab with the `cab_add_task`, `cab_update_task`, `cab_may_i` and `cab_list_tasks`
   [tools](docs/mcp.md#repository-tasks), following the `cab-lead` and `cab-task`
-  [skills](docs/mcp.md#repository-skills), and Today lists them beside your questions, by stage and
-  with a filter by repository, as a list or as a board with a column for each stage. cab runs none of
+  [skills](docs/mcp.md#repository-skills), and the web app's Tasks page (`/tasks`) lists them by stage,
+  as a list or as a board with a column for each stage. The sidebar lists each repository with its
+  waiting questions, and choosing one keeps Today or Tasks to it. cab runs none of
   these tasks. It reads for itself whether a pull request
   has merged and whether a thread is running, says when it couldn't check, and shows a lead that has
   gone quiet for 60 minutes with tasks under way.

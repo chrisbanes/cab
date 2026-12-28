@@ -109,7 +109,6 @@ import { onIos } from "./platform.js";
 import { answerSummary } from "./question-response-state.js";
 import {
   LeadNotes,
-  RepositoryFilter,
   TaskDetail,
   StartTask,
   TaskRow,
@@ -119,6 +118,8 @@ import {
   repositoryLabel,
   type TodayLayout,
   todayLayout,
+  type TodayView,
+  viewAddress,
 } from "./repository-presentation.js";
 import { useResource } from "./resource.js";
 import { store, stored } from "./safe-storage.js";
@@ -568,21 +569,25 @@ export function SnoozeMenu({
 }
 
 /** Today's keys, which the "?" button beside the Today heading shows. */
-function KeyList() {
+function KeyList({ view }: { view: TodayView }) {
   return (
     <dl className="key-list metadata">
       <dt>
         <kbd>J</kbd> <kbd>K</kbd>
       </dt>
       <dd>Next, previous</dd>
-      <dt>
-        <kbd>1</kbd>–<kbd>9</kbd>
-      </dt>
-      <dd>Answer with that option</dd>
-      <dt>
-        <kbd>Enter</kbd>
-      </dt>
-      <dd>Answer with the recommended option</dd>
+      {view === "today" && (
+        <>
+          <dt>
+            <kbd>1</kbd>–<kbd>9</kbd>
+          </dt>
+          <dd>Answer with that option</dd>
+          <dt>
+            <kbd>Enter</kbd>
+          </dt>
+          <dd>Answer with the recommended option</dd>
+        </>
+      )}
       <dt>
         <kbd>Esc</kbd>
       </dt>
@@ -1017,7 +1022,17 @@ export function DecisionCard({
           };
     const box = shown.getBoundingClientRect();
     const middle = (box.top + box.bottom) / 2;
-    return box.height > 0 && middle > top && middle < bottom;
+    // Pinned answers taller than their share of the pane scroll by themselves.
+    const answers = shown.closest(".decision-answers");
+    const clip =
+      answers && answers.scrollHeight > answers.clientHeight
+        ? answers.getBoundingClientRect()
+        : null;
+    return (
+      box.height > 0 &&
+      middle > Math.max(top, clip?.top ?? top) &&
+      middle < Math.min(bottom, clip?.bottom ?? bottom)
+    );
   };
   const answerKeyed = (digit: number) => {
     const option = keyed?.options[digit - 1];
@@ -1216,7 +1231,7 @@ export function DecisionCard({
       {decision.repositoryTask && (
         <a
           className="decision-row-link metadata"
-          href={`/today/${decision.repositoryTask.id}`}
+          href={viewAddress("tasks", decision.repositoryTask.id, null)}
         >
           {about && <InlineText text={about} />}
           <ChevronRight aria-hidden="true" size={16} />
@@ -1458,9 +1473,12 @@ export function DecisionCard({
         </details>
       )}
       {lineage}
-      {formView}
-      {notices}
-      {bottom}
+      {/* A tap's options stay at the pane's bottom, where there is room, while the rest scrolls. */}
+      <div className="decision-answers" data-tap={tap ? "" : undefined}>
+        {formView}
+        {notices}
+        {bottom}
+      </div>
     </>
   );
   return (
@@ -2033,11 +2051,13 @@ const paneId = (item: Pick<Item, "kind" | "id">) =>
 /** A row of Today's list: who asked, when, one state chip and the title; it opens the item. */
 function TodayRow({
   item,
+  href,
   current,
   unconfirmed,
   onFollow,
 }: {
   item: Exclude<Item, { kind: "task" }>;
+  href: string;
   current: boolean;
   /** Its answer or dismissal awaits Retry or Discard. */
   unconfirmed: boolean;
@@ -2069,7 +2089,7 @@ function TodayRow({
       <a
         id={`today-row-${item.id}`}
         className="today-row"
-        href={`/today/${item.id}`}
+        href={href}
         aria-current={current || undefined}
         data-quiet={quiet || undefined}
         onClick={onFollow}
@@ -2242,6 +2262,7 @@ export function TodayReadProvider({
 }
 
 const foldedKey = "cab.assistant.today.folded.v1";
+const noneFolded: ReadonlySet<TodaySectionKey> = new Set();
 const layoutKey = "cab.assistant.today.layout.v1";
 const layouts = [
   ["list", "List"],
@@ -2265,6 +2286,12 @@ const waitingLeft = (
       decisions: state.data.decisions.filter((d) => !hidden.has(d.id)),
     },
   });
+
+/** Why an address opened nothing, or its item closed. */
+const goneNote = (view: TodayView) =>
+  view === "tasks"
+    ? "That task is no longer in Tasks."
+    : "That question is no longer in Today.";
 
 /** An unmodified primary click; other clicks keep the browser's own link behaviour. */
 const isPlainClick = (event: MouseEvent) =>
@@ -2306,27 +2333,36 @@ function useKeyboardInset() {
 
 /**
  * Today: a list of every open decision no snooze hides (and any at risk despite one), the
- * replies not delivered, the repositories' tasks, the Notices, the snoozed, the recent answers and each thread's latest reply, in sections
- * (the tasks as rows, or as a board of columns), beside the one item open at `/today/<id>` (design/DESIGN.md "Today"). Plain `/today` opens the
+ * replies not delivered, the Notices, the snoozed, the recent answers and each thread's latest reply, in sections,
+ * beside the one item open at `/today/<id>` (design/DESIGN.md "Today"). Plain `/today` opens the
  * first decision beside the list, and on a phone shows the list alone. J and K move between
  * items from anywhere on the page. When the open decision leaves, the next one opens, else the
  * previous, else none; focus follows it from the question pane, and a status line says why.
  * Decisions that arrive while the list is open wait behind its "N new" button. A section folds to
  * its heading, remembered in this browser; J, K and what opens by itself skip its items, and an
  * address unfolds it.
+ *
+ * As the Tasks `view` it lists the repositories' tasks instead, as rows or as a board of columns,
+ * beside the task open at `/tasks/<id>`; plain `/tasks` opens none. It is one component, so a
+ * question's draft, or a Next step's Undo, waits while the operator looks at tasks.
  */
 export function Today({
   client,
   session,
+  view,
   addressed,
-  onSelect,
+  repository,
+  navigate,
 }: {
   client: AssistantClient;
   session: Session;
-  /** The item the address opens, or null for plain `/today`. */
+  view: TodayView;
+  /** The item the address opens, or null for the view alone. */
   addressed: string | null;
-  /** Opens an item, or the list alone for null; `replace` keeps the history entry. */
-  onSelect: (id: string | null, replace: boolean) => void;
+  /** The repository the address keeps the view to; null for every one. */
+  repository: string | null;
+  /** Goes to an address; `replace` keeps the history entry. */
+  navigate: (href: string, replace?: boolean) => void;
 }) {
   const { state, refresh: read, poll } = useTodayRead();
   // A newer refresh aborts the read before it, yet that read still resolves; waiters follow the latest.
@@ -2379,22 +2415,18 @@ export function Today({
     ? admittedIds(
         shownIds,
         today.decisions.map((d) => d.id),
-        { listed: listed.map((d) => d.id), addressed, all: opening },
+        {
+          listed: listed.map((d) => d.id),
+          addressed,
+          // No question's row can move while Tasks is open.
+          all: opening || view === "tasks",
+        },
       )
     : shownIds;
   if (admitted !== shownIds) setShownIds(admitted);
   if (opening && today && (state.fetchedAt ?? 0) >= mountedAt.current)
     setOpening(false);
   const repositories = today?.repositories;
-  // One repository's questions and tasks alone; every item while null.
-  const [chosen, setChosen] = useState<string | null>(null);
-  const filter = repositories?.some(({ name }) => name === chosen)
-    ? chosen
-    : null;
-  const inFilter = (d: AssistantDecision) =>
-    filter === null || d.repositoryTask?.repository === filter;
-  const held = listed.filter((d) => !admitted.has(d.id) && inFilter(d));
-  const outside = listed.filter((d) => d.kind !== "notice" && !inFilter(d));
   const day = new Date().toDateString();
   const everything = useMemo(
     () =>
@@ -2415,6 +2447,30 @@ export function Today({
         : [],
     [today, closed, hidden, listed, admitted, day],
   );
+  // One repository's items alone, unless the address opens another one's; every item while null.
+  const filter =
+    repositories?.some(({ name }) => name === repository) &&
+    !everything.some(({ items }) =>
+      items.some((i) => i.id === addressed && itemRepository(i) !== repository),
+    )
+      ? repository
+      : null;
+  const inFilter = (d: AssistantDecision) =>
+    filter === null || d.repositoryTask?.repository === filter;
+  const held = listed.filter((d) => !admitted.has(d.id) && inFilter(d));
+  const outside = listed.filter((d) => d.kind !== "notice" && !inFilter(d));
+  /** Opens an item, or the list alone for null; `replace` keeps the history entry. */
+  const onSelect = useCallback(
+    (id: string | null, replace: boolean) =>
+      navigate(viewAddress(view, id, filter), replace),
+    [navigate, view, filter],
+  );
+  // The address stops naming a repository its own item isn't in.
+  const misfiled =
+    addressed !== null && today && repository !== null && filter === null;
+  useEffect(() => {
+    if (misfiled) onSelect(addressed, true);
+  }, [misfiled, onSelect, addressed]);
   const [layout, setLayout] = useState<TodayLayout>(() =>
     todayLayout(
       stored(() => localStorage, layoutKey),
@@ -2425,8 +2481,10 @@ export function Today({
     setLayout(next);
     store(() => localStorage, layoutKey, next);
   };
-  const board = layout === "board" && !!repositories?.length;
-  const sections = useMemo(() => {
+  const board =
+    view === "tasks" && layout === "board" && !!repositories?.length;
+  // Both views' sections: a question's card stays mounted, with its draft, behind the tasks.
+  const mounted = useMemo(() => {
     const kept =
       filter === null
         ? everything
@@ -2451,19 +2509,16 @@ export function Today({
       };
     });
   }, [everything, filter, board]);
-  // An address opens its item whichever repository was chosen.
-  if (
-    filter !== null &&
-    addressed !== null &&
-    everything.some(({ items }) =>
-      items.some((i) => i.id === addressed && itemRepository(i) !== filter),
-    )
-  )
-    setChosen(null);
+  const sections = useMemo(
+    () => mounted.filter(({ key }) => (key === "tasks") === (view === "tasks")),
+    [mounted, view],
+  );
   const items = useMemo(() => sections.flatMap((s) => s.items), [sections]);
-  const [folded, setFolded] = useState<ReadonlySet<TodaySectionKey>>(() =>
+  const [remembered, setFolded] = useState<ReadonlySet<TodaySectionKey>>(() =>
     foldedSections(stored(() => localStorage, foldedKey)),
   );
+  // Tasks is one section under the page's own heading, with nothing to fold it.
+  const folded = view === "tasks" ? noneFolded : remembered;
   const fold = (keys: readonly TodaySectionKey[], value: boolean) => {
     const next = new Set(folded);
     for (const key of keys)
@@ -2487,12 +2542,21 @@ export function Today({
     revealed.current = found;
     if (home && folded.has(home.key)) fold([home.key], false);
   });
-  const decisions = items.flatMap((i) =>
+  const kept = mounted.flatMap((s) => s.items);
+  const decisions = kept.flatMap((i) =>
     i.kind === "decision" ? [i.decision] : [],
   );
   // Plain `/today` keeps the decision it opened while that stays open, else the first; after a
   // gone address ("") it opens nothing until the operator picks one.
   const [auto, setAuto] = useState<string | null>(null);
+  // Another list, not an item leaving this one: nothing is announced and focus stays.
+  const list = viewAddress(view, null, filter);
+  const [lastList, setLastList] = useState(list);
+  if (list !== lastList) {
+    setLastList(list);
+    setAuto(null);
+    setAnnouncement("");
+  }
   // A question can link to a task no section lists any more, as one finished before today.
   const linked = useMemo<Item | null>(() => {
     for (const repository of repositories ?? [])
@@ -2507,6 +2571,11 @@ export function Today({
           };
     return null;
   }, [repositories, addressed]);
+  // Tasks were once at `/today/<id>`: a link kept from then opens the task where it is now.
+  useLayoutEffect(() => {
+    if (view === "today" && linked)
+      navigate(viewAddress("tasks", linked.id, filter), true);
+  }, [view, linked, filter, navigate]);
   // An address shows only its own item, never a stand-in the keys could answer.
   const selected =
     addressed !== null
@@ -2536,11 +2605,11 @@ export function Today({
   });
   // A row followed on a phone remembers where the list was; Back returns there.
   const cameFromList = useRef(false);
-  const prior = useRef(addressed);
+  const prior = useRef({ view, addressed });
   useLayoutEffect(() => {
-    const left = prior.current;
-    prior.current = addressed;
-    if (left === null || addressed !== null) return;
+    const { view: was, addressed: left } = prior.current;
+    prior.current = { view, addressed };
+    if (was !== view || left === null || addressed !== null) return;
     if (narrow()) window.scrollTo(0, listScroll);
     // A closed task gives focus back to its row or card, unless the operator has put it elsewhere.
     const row = document.getElementById(`today-row-${left}`);
@@ -2554,7 +2623,7 @@ export function Today({
       row.focus({ preventScroll: true });
       row.scrollIntoView({ block: "nearest", inline: "nearest" });
     }
-  }, [addressed]);
+  }, [view, addressed]);
   // The pane opening narrows the board, so the open task's card is brought back into view.
   const openCard = board && selected?.kind === "task" ? selected.id : null;
   useLayoutEffect(() => {
@@ -2585,18 +2654,22 @@ export function Today({
   // the decision settled elsewhere shows it once, with its accepted answer.
   const isInFilter = (id: string) =>
     today?.decisions.some((d) => d.id === id && inFilter(d)) ?? false;
-  const latestSelect = useRef({ addressed, onSelect, isInFilter });
-  latestSelect.current = { addressed, onSelect, isInFilter };
+  const latestSelect = useRef({ view, addressed, filter, isInFilter });
+  latestSelect.current = { view, addressed, filter, isInFilter };
   useEffect(
     () =>
       pending.subscribe({
         reopened: (id) => {
-          const { addressed, onSelect, isInFilter } = latestSelect.current;
-          if (!isInFilter(id)) setChosen(null);
+          const { view, addressed, filter, isInFilter } = latestSelect.current;
+          const listed = view === "today" && isInFilter(id);
           focusNext.current = `decision-${id}`;
           setAnnouncement("");
-          if (addressed === null && !narrow()) setAuto(id);
-          else onSelect(id, addressed !== null);
+          if (listed && addressed === null && !narrow()) setAuto(id);
+          else
+            navigate(
+              viewAddress("today", id, isInFilter(id) ? filter : null),
+              view === "today" && addressed !== null,
+            );
         },
         settled: async ({ action, refused }) => {
           if (refused !== "conflict" || action.kind === "snooze") return;
@@ -2618,7 +2691,7 @@ export function Today({
           void refresh();
         },
       }),
-    [pending, client, refresh],
+    [pending, client, refresh, navigate],
   );
   // J and K open the next and previous item from anywhere on the page, but never in an editable
   // field, dialog or open menu, or with Ctrl, Alt or Meta held.
@@ -2674,14 +2747,18 @@ export function Today({
   }, []);
   // When the open decision leaves (or the open reply is marked done), the next opens, else the
   // previous, else none; focus follows from the question pane, and the status line says why.
-  const shown = useRef<{ selected: Item | null; items: Item[] }>({
+  const shown = useRef<{ list: string; selected: Item | null; items: Item[] }>({
+    list,
     selected: null,
     items: [],
   });
   useEffect(() => {
     if (!today) return;
-    const before = shown.current;
-    shown.current = { selected, items };
+    const before =
+      shown.current.list === list
+        ? shown.current
+        : { selected: null, items: [] };
+    shown.current = { list, selected, items };
     // An address whose item is no longer listed, unless it just left from here.
     if (
       addressed !== null &&
@@ -2689,7 +2766,7 @@ export function Today({
       selected === null &&
       before.selected?.id !== addressed
     ) {
-      setAnnouncement("That question is no longer in Today.");
+      setAnnouncement(goneNote(view));
       setAuto("");
       onSelect(null, true);
       return;
@@ -2707,9 +2784,7 @@ export function Today({
       gone.kind === "task"
     ) {
       if (addressed === gone.id) {
-        setAnnouncement(
-          `That ${gone.kind === "task" ? "task" : "question"} is no longer in Today.`,
-        );
+        setAnnouncement(goneNote(view));
         setAuto("");
         onSelect(null, true);
       }
@@ -2764,16 +2839,9 @@ export function Today({
     onSelect,
     state.fetchedAt,
     hidden,
+    view,
+    list,
   ]);
-
-  const choose = (name: string | null) => {
-    // Another list, not an item leaving this one: nothing is announced and focus stays.
-    shown.current = { selected: null, items: [] };
-    setAnnouncement("");
-    setAuto(null);
-    if (addressed !== null) onSelect(null, true);
-    setChosen(name);
-  };
 
   const controlsFor = (name: string) => ({
     client,
@@ -2848,6 +2916,7 @@ export function Today({
       <TaskRow
         key={item.id}
         task={item.task}
+        href={viewAddress(view, item.id, filter)}
         label={item.label}
         needsYou={listed.some((d) => d.repositoryTask?.id === item.id)}
         controls={controlsFor(item.repository)}
@@ -2866,6 +2935,7 @@ export function Today({
       <TodayRow
         key={item.id}
         item={item}
+        href={viewAddress(view, item.id, filter)}
         current={current}
         unconfirmed={pending.of(item.id)?.phase === "unconfirmed"}
         onFollow={follow}
@@ -2873,13 +2943,17 @@ export function Today({
     );
   };
 
+  const viewTitle = view === "tasks" ? "Tasks" : "Today";
   return (
     <div
       className="today"
+      data-view={view}
       data-open={addressed !== null || undefined}
       data-layout={board ? "board" : undefined}
       // Whether the pane has anything to show: a board without it takes the whole width.
-      data-detail={selected || elsewhere ? true : undefined}
+      data-detail={
+        selected || (elsewhere && view === "today") ? true : undefined
+      }
     >
       {/* What last left the list and where focus went: shown, and read out. */}
       <p className="today-status body" role="status">
@@ -2887,7 +2961,7 @@ export function Today({
       </p>
       {/* Apart from the line above, so neither cuts the other off. */}
       <p className="sr-only" role="status">
-        {held.length > 0 && arrivalsWaitingNote}
+        {view === "today" && held.length > 0 && arrivalsWaitingNote}
       </p>
       <div className="today-list">
         <h1
@@ -2896,21 +2970,32 @@ export function Today({
           tabIndex={-1}
           className="page-heading today-heading"
         >
-          Today
+          {viewTitle}
         </h1>
         <details className="key-help">
           <summary className="tool" aria-label="Keyboard shortcuts">
             <CircleHelp aria-hidden="true" size={18} />
           </summary>
-          <KeyList />
+          <KeyList view={view} />
         </details>
-        {repositories && repositories.length > 0 && (
+        {filter !== null && (
+          <p className="today-scope body">
+            <strong>
+              {repositories
+                ?.filter(({ name }) => name === filter)
+                .map(repositoryLabel)}
+            </strong>
+            <a href={viewAddress(view, null, null)}>Show all repositories</a>
+            {/* Questions the filter leaves out are never silently hidden. */}
+            {view === "today" && outside.length > 0 && (
+              <span className="metadata muted">
+                {filteredOutNote(outside.length)}
+              </span>
+            )}
+          </p>
+        )}
+        {view === "tasks" && repositories && repositories.length > 0 && (
           <div className="today-repositories">
-            <RepositoryFilter
-              repositories={repositories}
-              value={filter}
-              onChange={choose}
-            />
             <fieldset className="today-layout" aria-label="Layout">
               {layouts.map(([value, label]) => (
                 <Button
@@ -2931,18 +3016,9 @@ export function Today({
               session={session}
               onChanged={() => void refresh()}
             />
-            {outside.length > 0 && (
-              <button
-                type="button"
-                className="today-outside metadata"
-                onClick={() => choose(null)}
-              >
-                {filteredOutNote(outside.length)}
-              </button>
-            )}
           </div>
         )}
-        {(decisions.length > 0 || held.length > 0) && (
+        {view === "today" && (decisions.length > 0 || held.length > 0) && (
           <div className="today-bar">
             <p className="body today-batch">
               {decisions.length > 0 && cardCount(decisions)}
@@ -2960,7 +3036,7 @@ export function Today({
           <ResourceStatus
             state={state}
             retry={() => void refresh()}
-            label="Today"
+            label={viewTitle}
           />
         )}
         {repositories && (
@@ -2971,7 +3047,7 @@ export function Today({
           />
         )}
         {/* Said only while the count is known: never after a failed refresh. */}
-        {today && waitingLeft(state, hidden) === 0 && (
+        {view === "today" && today && waitingLeft(state, hidden) === 0 && (
           <div className="today-empty">
             <p className="body">
               {closureNote(today.nextCheckInAt, Date.now())}
@@ -2979,31 +3055,45 @@ export function Today({
             <p className="body muted">The light comes on when an agent asks.</p>
           </div>
         )}
+        {view === "tasks" && today && sections.length === 0 && (
+          <p className="body muted">
+            {repositories?.length ? (
+              "Nothing under way, up next or finished today."
+            ) : (
+              <>
+                Tasks come from the leads of your repositories. Add one in{" "}
+                <a href="/settings">Settings</a>.
+              </>
+            )}
+          </p>
+        )}
         {sections.map(({ key, title, items: rows, columns }) => (
           <section
             key={key}
             className="today-section"
-            aria-labelledby={`today-${key}`}
+            aria-labelledby={key === "tasks" ? "today-heading" : `today-${key}`}
             data-section={key}
           >
-            <h2 id={`today-${key}`} className="today-section-heading">
-              <button
-                type="button"
-                className="today-fold"
-                aria-expanded={!folded.has(key)}
-                aria-controls={`today-rows-${key}`}
-                onClick={() => fold([key], !folded.has(key))}
-              >
-                <span>
-                  {title} <span className="muted">{rows.length}</span>
-                </span>
-                {folded.has(key) ? (
-                  <ChevronRight aria-hidden="true" size={16} />
-                ) : (
-                  <ChevronDown aria-hidden="true" size={16} />
-                )}
-              </button>
-            </h2>
+            {key !== "tasks" && (
+              <h2 id={`today-${key}`} className="today-section-heading">
+                <button
+                  type="button"
+                  className="today-fold"
+                  aria-expanded={!folded.has(key)}
+                  aria-controls={`today-rows-${key}`}
+                  onClick={() => fold([key], !folded.has(key))}
+                >
+                  <span>
+                    {title} <span className="muted">{rows.length}</span>
+                  </span>
+                  {folded.has(key) ? (
+                    <ChevronRight aria-hidden="true" size={16} />
+                  ) : (
+                    <ChevronDown aria-hidden="true" size={16} />
+                  )}
+                </button>
+              </h2>
+            )}
             {columns ? (
               <div
                 id={`today-rows-${key}`}
@@ -3046,7 +3136,7 @@ export function Today({
           createPortal(
             <a
               className="today-back tool"
-              href="/today"
+              href={viewAddress(view, null, filter)}
               onClick={(event) => {
                 if (!isPlainClick(event)) return;
                 event.preventDefault();
@@ -3059,12 +3149,12 @@ export function Today({
               }}
             >
               <ChevronLeft aria-hidden="true" size={22} />
-              Today
+              {viewTitle}
             </a>,
             headerSlot,
           )}
         {/* Its Answered row, when open, shows it already. */}
-        {elsewhere && selected?.id !== elsewhere.id && (
+        {view === "today" && elsewhere && selected?.id !== elsewhere.id && (
           <div className="decision-elsewhere">
             <p className="body">
               <InlineText
@@ -3083,7 +3173,7 @@ export function Today({
           </div>
         )}
         {/* Every reply stays mounted too, so a Next step's Undo and Retry wait while another is open. */}
-        {items.map((item) =>
+        {kept.map((item) =>
           item.kind === "reading" ? (
             <ReadingDetail
               key={item.id}
@@ -3114,6 +3204,18 @@ export function Today({
       </div>
     </div>
   );
+}
+
+/** The questions waiting as last read, less those an action's window hides, and the repositories. */
+export function useWaiting() {
+  const { data } = useTodayRead().state;
+  const { hidden } = usePendingActions();
+  return {
+    questions: (data?.decisions ?? []).filter(
+      (d) => d.kind !== "notice" && !hidden.has(d.id),
+    ),
+    repositories: data?.repositories ?? [],
+  };
 }
 
 /**

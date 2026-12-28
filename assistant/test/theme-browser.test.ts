@@ -41,8 +41,18 @@ test("the page before any script, and Today, are dark in a dark system theme, an
 
   await page.emulateMedia({ colorScheme: "light" });
   await until(async () => (await grounds(page))[0]! > 240);
-  // The navigation stays ink's own dark values.
-  assert.equal((await grounds(page))[1], nav);
+  // The sidebar follows it; the compact header of a narrower window is ink's own dark.
+  const sidebar = () =>
+    page
+      .locator(".shell-nav")
+      .evaluate(
+        (e) => getComputedStyle(e).color.match(/\d+/g)!.map(Number)[0]!,
+      );
+  assert.ok((await sidebar()) < 64);
+  await page.setViewportSize({ width: 834, height: 900 });
+  assert.ok((await sidebar()) > 200);
+  assert.ok((await grounds(page))[1]! < 64);
+  await page.setViewportSize({ width: 1280, height: 720 });
   await page.emulateMedia({ colorScheme: "dark" });
   await until(async () => (await grounds(page))[0] === dark);
 });

@@ -1,11 +1,4 @@
-import {
-  CalendarCheck,
-  Menu,
-  MessageSquarePlus,
-  MessagesSquare,
-  Repeat,
-  Settings as SettingsIcon,
-} from "lucide-react";
+import { Menu } from "lucide-react";
 import {
   type FormEvent,
   useCallback,
@@ -21,6 +14,7 @@ import { AssistantClient } from "./assistant-api.js";
 import { lenient } from "../../server/lenient.js";
 import { Automations, WatchCreate, WatchDetail } from "./automations.js";
 import { Button } from "./components.js";
+import { Navigation } from "./navigation.js";
 import { Notifications } from "./notifications.js";
 import { signOutBlockedNote } from "./decision-presentation.js";
 import { actionPrefix, usePendingActions } from "./pending-actions.js";
@@ -34,7 +28,7 @@ import { Alert } from "./ui/alert.js";
 import cabSign from "./assets/cab-sign.svg";
 
 const threadPath = /^\/threads\/([0-9a-f-]{36})$/;
-const todayPath = /^\/today\/([0-9a-f-]{36})$/;
+const viewPath = /^\/(today|tasks)(?:\/([0-9a-f-]{36}))?$/;
 const watchPath = /^\/automations\/([0-9a-f-]{36})$/;
 
 /** An unmodified primary click; other clicks keep the browser's own link behaviour. */
@@ -287,7 +281,7 @@ function SignOut({
   );
 }
 
-/** The assistant web app: sign-in, then Today, Threads, New thread, each thread, Automations and Settings. */
+/** The assistant web app: sign-in, then Today, Tasks, Threads, New thread, each thread, Automations and Settings. */
 export function App() {
   const { pathname, search, visit, navigate } = useLocation();
   const [session, setSession] = useState<Session | null>(null);
@@ -444,12 +438,13 @@ export function App() {
   if (!active) return gate;
   const thread = threadPath.exec(pathname)?.[1];
   const watch = watchPath.exec(pathname)?.[1];
-  const question = todayPath.exec(pathname)?.[1] ?? null;
+  const [, view, addressed = null] = viewPath.exec(pathname) ?? [];
+  const repository = new URLSearchParams(search).get("repository");
   const page =
     pathname === "/" || pathname === "/login"
       ? "today"
-      : pathname === "/today" || question
-        ? "today"
+      : view === "today" || view === "tasks"
+        ? view
         : pathname === "/threads"
           ? "threads"
           : pathname === "/threads/archived"
@@ -472,32 +467,28 @@ export function App() {
   const title =
     page === "today"
       ? "Today"
-      : page === "threads"
-        ? "Threads"
-        : page === "archived"
-          ? "Archived threads"
-          : page === "snoozed"
-            ? "Snoozed threads"
-            : page === "new"
-              ? "New thread"
-              : page === "thread"
-                ? (threadTitle ?? "Thread")
-                : page === "automations"
-                  ? "Automations"
-                  : page === "watch-new"
-                    ? "New watch"
-                    : page === "watch"
-                      ? "Watch"
-                      : page === "settings"
-                        ? "Settings"
-                        : "Page not found";
-  const nav = [
-    { href: "/today", label: "Today", Icon: CalendarCheck },
-    { href: "/threads", label: "Threads", Icon: MessagesSquare },
-    { href: "/threads/new", label: "New thread", Icon: MessageSquarePlus },
-    { href: "/automations", label: "Automations", Icon: Repeat },
-    { href: "/settings", label: "Settings", Icon: SettingsIcon },
-  ];
+      : page === "tasks"
+        ? "Tasks"
+        : page === "threads"
+          ? "Threads"
+          : page === "archived"
+            ? "Archived threads"
+            : page === "snoozed"
+              ? "Snoozed threads"
+              : page === "new"
+                ? "New thread"
+                : page === "thread"
+                  ? (threadTitle ?? "Thread")
+                  : page === "automations"
+                    ? "Automations"
+                    : page === "watch-new"
+                      ? "New watch"
+                      : page === "watch"
+                        ? "Watch"
+                        : page === "settings"
+                          ? "Settings"
+                          : "Page not found";
+  const todayView = page === "today" || page === "tasks" ? page : null;
   return (
     <Changes session={session?.authenticated ? session.csrfToken : null}>
       <TodayReadProvider
@@ -518,7 +509,7 @@ export function App() {
           {!gate && (
             <nav
               ref={menu}
-              className="shell-nav dark"
+              className="shell-nav"
               aria-label="Main"
               onKeyDown={(event) => {
                 if (
@@ -558,25 +549,11 @@ export function App() {
                 className="shell-menu"
                 data-open={menuOpen || undefined}
               >
-                <ul>
-                  {nav.map(({ href, label, Icon }) => (
-                    <li key={href}>
-                      <a
-                        className="nav-link"
-                        href={href}
-                        aria-current={
-                          pathname === href ||
-                          (href === "/today" && page === "today")
-                            ? "page"
-                            : undefined
-                        }
-                      >
-                        <Icon aria-hidden="true" size={16} />
-                        {label}
-                      </a>
-                    </li>
-                  ))}
-                </ul>
+                <Navigation
+                  pathname={pathname}
+                  view={todayView}
+                  repository={repository}
+                />
                 <SignOut
                   disabled={signingOut}
                   onSignOut={async () => {
@@ -657,17 +634,17 @@ export function App() {
               onTitle={setThreadTitle}
             />
           ) : gate ? null : (
-            <main className={page === "today" ? "page today-page" : "page"}>
-              {/* Today's heading tops its list. */}
-              {page !== "today" && <h1 className="page-heading">{title}</h1>}
-              {page === "today" ? (
+            <main className={todayView ? "page today-page" : "page"}>
+              {/* Today's and Tasks' headings top their lists. */}
+              {!todayView && <h1 className="page-heading">{title}</h1>}
+              {todayView ? (
                 <Today
                   client={client}
                   session={active}
-                  addressed={question}
-                  onSelect={(id, replace) =>
-                    navigate(id ? `/today/${id}` : "/today", replace)
-                  }
+                  view={todayView}
+                  addressed={addressed}
+                  repository={repository}
+                  navigate={navigate}
                 />
               ) : page === "archived" || page === "snoozed" ? (
                 <ThreadInbox client={client} session={active} view={page} />

@@ -46,17 +46,20 @@
   color-scheme: light dark;
 }
 
-/* The lacquer navigation is dark in both themes. */
-.dark {
-  color-scheme: dark;
-  /* accent-color inherits as a computed colour, so a dark subtree sets its own. */
-  accent-color: var(--fg);
+/* Below 1100px the navigation is the lacquer header, dark in both themes. */
+@media (max-width: 1099px) {
+  .shell-nav {
+    color-scheme: dark;
+    /* accent-color inherits as a computed colour, so a dark subtree sets its own. */
+    accent-color: var(--fg);
+  }
 }
 
 /* Tokens from design/DESIGN.md (Tokens), a themed one as light-dark(light, dark); the shadcn names
-   below map onto them. Declared on .dark too, so the lacquer navigation resolves its own values. */
+   below map onto them. Declared on the navigation too, so its lacquer header resolves its own
+   values. */
 :root,
-.dark {
+.shell-nav {
   --bg: light-dark(#ffffff, #252830);
   --surface: light-dark(#f1f1f4, #1d1f26);
   --sunken: light-dark(#e8e8ec, #16181d);
@@ -85,8 +88,12 @@
   --accent-soft: light-dark(#15161b14, #f0f1f41f);
   --accent-soft-border: light-dark(#15161b40, #f0f1f459);
   --focus: light-dark(#15161b, #f0f1f4);
-  /* The lacquer body, behind the navigation and round the sheet: ink in both themes, with a soft
-     sheen from the top. */
+  /* The sidebar's row under the pointer, and the open page's. */
+  --nav-hover: light-dark(#e8e8ec, #2c2f38);
+  --nav-current: light-dark(#dcdce2, #3b3e49);
+  /* Today's open row, on the sheet. */
+  --row-current: light-dark(#e8e8ec, #343742);
+  /* The lacquer of the compact header: ink in both themes, with a soft sheen from the top. */
   --ink: #11131a;
   --ink-sheen: #343843;
   --ink-hover: #343742;
@@ -124,7 +131,8 @@
     0 0 0 0.5px var(--edge), 0 1px 2px rgba(0, 0, 0, 0.06),
     0 4px 12px -4px rgba(0, 0, 0, 0.12);
   --sheet-shadow:
-    0 0 0 0.5px rgba(0, 0, 0, 0.5), 0 12px 32px -8px rgba(0, 0, 0, 0.55);
+    0 0 0 0.5px var(--edge),
+    0 8px 24px -12px light-dark(rgba(0, 0, 0, 0.18), rgba(0, 0, 0, 0.55));
   --menu-shadow:
     0 0 0 0.5px var(--edge),
     0 18px 50px -10px light-dark(rgba(0, 0, 0, 0.35), rgba(0, 0, 0, 0.7));
