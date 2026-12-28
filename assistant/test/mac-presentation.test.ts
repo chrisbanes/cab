@@ -1,0 +1,43 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { afterRead, isLit, noCheckIn } from "../web/src/mac-presentation.js";
+
+const calm = [{ atRisk: false }];
+const read = { waiting: 1, nextCheckInAt: 100, now: 50, shown: false };
+
+test("the menu bar light is on while a question is at risk, whatever the check-ins", () => {
+  assert.equal(isLit(calm, noCheckIn), false);
+  assert.equal(isLit([...calm, { atRisk: true }], noCheckIn), true);
+});
+
+test("a check-in that opens with questions waiting lights it until the popover is opened", () => {
+  let memory = afterRead(noCheckIn, read);
+  assert.equal(isLit(calm, memory), false);
+  memory = afterRead(memory, { ...read, now: 100, nextCheckInAt: 200 });
+  assert.equal(isLit(calm, memory), true);
+  // Later reads name the next check-in; this one still waits to be seen.
+  memory = afterRead(memory, { ...read, now: 150, nextCheckInAt: 200 });
+  assert.equal(isLit(calm, memory), true);
+  memory = afterRead(memory, { ...read, now: 160, shown: true });
+  assert.equal(isLit(calm, memory), false);
+});
+
+test("a check-in that opens with nothing waiting lights nothing, even for a later question", () => {
+  let memory = afterRead(noCheckIn, { ...read, waiting: 0 });
+  memory = afterRead(memory, {
+    ...read,
+    waiting: 0,
+    now: 100,
+    nextCheckInAt: 200,
+  });
+  memory = afterRead(memory, { ...read, now: 120, nextCheckInAt: 200 });
+  assert.equal(isLit(calm, memory), false);
+});
+
+test("answering the last question puts out a check-in's light", () => {
+  let memory = afterRead(noCheckIn, read);
+  memory = afterRead(memory, { ...read, now: 100, nextCheckInAt: 200 });
+  assert.equal(isLit([], memory), false);
+  memory = afterRead(memory, { ...read, waiting: 0, now: 110 });
+  assert.equal(memory.due, false);
+});

@@ -745,6 +745,7 @@ export function DecisionCard({
   today = false,
   active = false,
   headerSlot = null,
+  popover = false,
 }: {
   decision: AssistantDecision;
   client: AssistantClient;
@@ -771,6 +772,8 @@ export function DecisionCard({
   active?: boolean;
   /** Where a phone's ink header takes the open question's Snooze and "⋯" menu. */
   headerSlot?: HTMLElement | null;
+  /** In the Mac app's popover: S snoozes and D dismisses, and it is replaced without a transition. */
+  popover?: boolean;
 }) {
   const pending = usePendingActions();
   const action = pending.of(decision.id);
@@ -927,7 +930,7 @@ export function DecisionCard({
         snoozeRevision: decision.snoozeRevision,
         notice: asksNothing,
       },
-      today ? (commit) => moving("next", commit) : undefined,
+      today && !popover ? (commit) => moving("next", commit) : undefined,
     );
     if (started) {
       setNotice(null);
@@ -1096,6 +1099,21 @@ export function DecisionCard({
         event.preventDefault();
         toFirstField();
       }
+    } else if (popover && open && plain && !target.closest(keysIgnoredIn)) {
+      const key = event.key.toLowerCase();
+      if (key === "d") {
+        event.preventDefault();
+        dismiss();
+      } else if (key === "s" && canSnooze) {
+        event.preventDefault();
+        // The Snooze menu, or End snooze. The menu takes focus at once, as its own does only after
+        // it has opened: a quick Enter must not answer the question behind it.
+        const control = card.current?.querySelector("[data-snooze]");
+        control
+          ?.querySelector<HTMLElement>(":scope > button, summary")
+          ?.click();
+        control?.querySelector<HTMLElement>("[open] [role=menuitem]")?.focus();
+      }
     }
   };
   const latestKey = useRef(onKey);
@@ -1174,7 +1192,7 @@ export function DecisionCard({
             <span className="tool-label">Open in thread</span>
           </a>
         )}
-        {canSnooze && snoozeControl("tool")}
+        {canSnooze && <span data-snooze>{snoozeControl("tool")}</span>}
         {open && (
           <button
             type="button"
@@ -1505,6 +1523,7 @@ export function DecisionCard({
           today && "J K",
           (recommended || (today && needsInput)) && "Enter",
           keyed?.options.map((_, i) => i + 1).join(" "),
+          popover && open && (canSnooze ? "S D" : "D"),
         ]
           .filter(Boolean)
           .join(" ") || undefined
@@ -2065,7 +2084,7 @@ const paneId = (item: Pick<Item, "kind" | "id">) =>
   `${item.kind === "sent" ? "decision" : item.kind}-${item.id}`;
 
 /** A row of Today's list: who asked, when, one state chip and the title; it opens the item. */
-function TodayRow({
+export function TodayRow({
   item,
   href,
   current,
@@ -2210,7 +2229,7 @@ function ReadingDetail({
 
 type TodayResource = ReturnType<typeof useResource<AssistantTodayResponse>>;
 const TodayRead = createContext<TodayResource | null>(null);
-const useTodayRead = () => {
+export const useTodayRead = () => {
   const read = useContext(TodayRead);
   if (!read) throw new Error("Today's read needs a TodayReadProvider.");
   return read;

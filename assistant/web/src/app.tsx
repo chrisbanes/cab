@@ -19,6 +19,8 @@ import { Notifications } from "./notifications.js";
 import { signOutBlockedNote } from "./decision-presentation.js";
 import { actionPrefix, usePendingActions } from "./pending-actions.js";
 import { useLooks } from "./looks.js";
+import { inMacPopover, keepMacMode, onMac } from "./mac-app.js";
+import { Popover, PopoverFrame } from "./mac-popover.js";
 import { Settings } from "./settings.js";
 import { ThreadComposer } from "./thread-composer.js";
 import { ThreadInbox } from "./thread-inbox.js";
@@ -226,7 +228,10 @@ function SignIn({
  */
 function forgetDrafts(keepActions = false) {
   try {
-    if (!keepActions) return sessionStorage.clear();
+    if (!keepActions) {
+      sessionStorage.clear();
+      return keepMacMode();
+    }
     for (const key of Object.keys(sessionStorage))
       if (!key.startsWith(actionPrefix)) sessionStorage.removeItem(key);
   } catch {
@@ -397,6 +402,16 @@ export function App() {
       ),
     [load, reload, scope],
   );
+  // The app's window may have signed in since: its popover, signed out, looks again when shown.
+  const signedOut = !session?.authenticated;
+  useEffect(() => {
+    if (!inMacPopover || !signedOut) return;
+    return onMac((message) => {
+      if (message !== "shown") return;
+      load();
+      document.getElementById("password")?.focus();
+    });
+  }, [signedOut, load]);
   useLooks(
     client,
     session?.authenticated ? session.csrfToken : null,
@@ -437,6 +452,24 @@ export function App() {
     />
   ) : null;
   const active = session?.authenticated ? session : kept;
+  if (inMacPopover)
+    return (
+      <PopoverFrame>
+        <DocumentTitle title="Questions" />
+        {active ? (
+          <Changes session={gate ? null : active.csrfToken}>
+            <TodayReadProvider
+              client={client}
+              scope={gate ? null : active.csrfToken}
+            >
+              {gate ?? <Popover client={client} session={active} />}
+            </TodayReadProvider>
+          </Changes>
+        ) : (
+          gate
+        )}
+      </PopoverFrame>
+    );
   if (!active) return gate;
   const thread = threadPath.exec(pathname)?.[1];
   const watch = watchPath.exec(pathname)?.[1];

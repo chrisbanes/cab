@@ -40,6 +40,7 @@ look ([ADR-1045](docs/adr/1045-notification-centre-for-agents.md)).
 
 `cab-assistant`, in [`assistant/`](assistant/), is a **TypeScript, Node.js and SQLite**
 service and React web app ([ADR-1042](docs/adr/1042-assistant-own-modules-and-database.md)).
+A second program, a Mac app in [`mac/`](mac/), is being built around that web app.
 [Epic #1981](https://github.com/chrisbanes/cab/issues/1981) owns the first release for
 other developers, after a two-week own-use pilot
 ([#1982](https://github.com/chrisbanes/cab/issues/1982)).
@@ -221,7 +222,8 @@ evidence of something only a cab-run agent can do.
   `npm install -g`, qualified in a VM.
 - **Mac app ([#2112](https://github.com/chrisbanes/cab/issues/2112)).** A window and a
   menu bar popover, in Swift around the web app
-  ([ADR-1019](docs/adr/1019-mac-app-channel.md)).
+  ([ADR-1019](docs/adr/1019-mac-app-channel.md)). The popover [builds and
+  runs](mac/README.md) from this repository; the window and a signed release do not exist yet.
 - **After the pilot.** Removing the frozen execution with Today as home
   ([#2232](https://github.com/chrisbanes/cab/issues/2232)), card-sized visual decision
   surfaces ([#2164](https://github.com/chrisbanes/cab/issues/2164)), optimistic consent
