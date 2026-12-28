@@ -56,6 +56,10 @@ in_order(
 for check in ("codesign --verify --deep --strict", "stapler validate", "spctl --assess"):
     assert check in VERIFIER, check
 
+# A retry keeps a whole DMG and replaces one whose upload broke off.
+assert 'asset.fetch("name") == asset_name && asset["state"] == "uploaded"' in FASTFILE
+assert 'built_dmg, "--clobber", "--repo", REPOSITORY) unless built_dmg.nil?' in FASTFILE
+
 # Published once audited; pushed to the tap once installed with its quarantine.
 in_order(
     TAP,

@@ -37,6 +37,8 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
     /// Given the address a clicked alert opens.
     @ObservationIgnored private let onOpen: (String) -> Void
     @ObservationIgnored private var asking: Task<Void, Never>?
+    /// Counts the addresses left, so an alert still waiting for permission is dropped with its own.
+    @ObservationIgnored private var addressesLeft = 0
 
     /// Made before the app finishes launching, so a click that launched it is heard.
     init(onOpen: @escaping (String) -> Void) {
@@ -65,9 +67,11 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
     }
 
     func show(id: String, title: String, path: String) {
+        let left = addressesLeft
         Task {
             // While the operator still decides, an alert waits: macOS would refuse it.
             await asking?.value
+            guard left == addressesLeft else { return }
             do {
                 try await center.add(Self.request(id: id, title: title, path: path))
             } catch {
@@ -86,7 +90,10 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
     }
 
     /// The questions behind them are at an address the app has left.
-    func removeAll() { center.removeAllDeliveredNotifications() }
+    func removeAll() {
+        addressesLeft += 1
+        center.removeAllDeliveredNotifications()
+    }
 
     static func badge(_ count: Int) -> String? { count > 0 ? "\(count)" : nil }
 

@@ -102,8 +102,11 @@ platform :mac do
       UI.user_error!("Release tag exists without a GitHub Release and cannot be resumed safely: #{tag}") if tag_response[:status] == 200
     end
 
-    # A retry keeps the DMG an earlier attempt uploaded: another build has another checksum.
-    uploaded = !release.nil? && release.fetch("assets", []).any? { |asset| asset.fetch("name") == asset_name }
+    # A retry keeps the DMG an earlier attempt uploaded: another build has another checksum. One
+    # whose upload broke off is built again, and replaced below.
+    uploaded = !release.nil? && release.fetch("assets", []).any? { |asset|
+      asset.fetch("name") == asset_name && asset["state"] == "uploaded"
+    }
     built_dmg = uploaded ? nil : build(version: version, output_directory: File.join(temporary_directory, "release"))
 
     if release.nil?
@@ -117,7 +120,7 @@ platform :mac do
         is_draft: true
       )
     end
-    sh("gh", "release", "upload", tag, built_dmg, "--repo", REPOSITORY) unless built_dmg.nil?
+    sh("gh", "release", "upload", tag, built_dmg, "--clobber", "--repo", REPOSITORY) unless built_dmg.nil?
 
     FileUtils.rm_rf(download_directory)
     FileUtils.mkdir_p(download_directory)

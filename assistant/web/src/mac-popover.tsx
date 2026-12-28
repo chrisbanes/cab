@@ -38,6 +38,8 @@ const shownPollMs = 5000;
 // Hidden, the menu bar light, the badge and alerts need it: changes arrive by themselves, time
 // passing doesn't, and the service alerts the app only while it keeps asking.
 const hiddenPollMs = 30_000;
+/** One poll runs at a time, so a request that never settles would end the alerts. */
+const alertRequestMs = 10_000;
 /** The last alert the app was given. Local storage is the address's own, and outlives the app. */
 const alertCursorKey = "cab.assistant.mac.alerts.v1";
 
@@ -72,14 +74,22 @@ function useMacAlerts(
       do {
         asking.current = "yes";
         try {
-          const found = await client.appAlerts(cursor.current, csrfToken);
+          const found = await client.appAlerts(
+            cursor.current,
+            csrfToken,
+            AbortSignal.timeout(alertRequestMs),
+          );
           if (!here.current) return;
           cursor.current = found.cursor;
           // Before the app hears of them: an alert may be lost, but never repeats.
           store(() => localStorage, alertCursorKey, String(found.cursor));
           for (const { id, title, path } of found.alerts)
             tellMac({ type: "alert", id, title, path: alertPath(path) });
-          const { subscriptions } = await client.listPush(undefined, csrfToken);
+          const { subscriptions } = await client.listPush(
+            undefined,
+            csrfToken,
+            AbortSignal.timeout(alertRequestMs),
+          );
           if (!here.current) return;
           tellMac({ type: "otherAlerts", count: subscriptions.length });
         } catch {

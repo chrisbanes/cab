@@ -239,6 +239,21 @@ test("the hidden Mac popover hands the app one alert for an at-risk question, no
   assert.deepEqual(await sent(page, "alert"), []);
 });
 
+test("a request that never settles delays the Mac popover's next alert, and doesn't end them", async (t, browser) => {
+  const f = await createFixture(t);
+  const web = await f.startWeb();
+  const page = await openPopover(browser, web.origin);
+  let stalled = 0;
+  await page.route("**/push/subscriptions/list", () => {
+    stalled += 1;
+  });
+  await signInPopover(page, web.password);
+  await until(() => stalled > 0);
+  const id = await asked(f, choiceForm, "Ship tonight?", Date.now() + 60_000);
+  await until(async () => (await sent(page, "alert")).length > 0, 20_000);
+  assert.equal((await sent(page, "alert"))[0]?.id, id);
+});
+
 test("an ended session asks for sign-in in the Mac popover, shows no old question and puts out the light", async (t, browser) => {
   const f = await createFixture(t);
   const web = await f.startWeb();
