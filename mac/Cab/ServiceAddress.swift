@@ -15,7 +15,8 @@ struct ServiceAddress: Equatable {
         guard
             let parts = URLComponents(string: text.trimmingCharacters(in: .whitespacesAndNewlines)),
             let scheme = parts.scheme?.lowercased(),
-            let host = parts.host?.lowercased(), !host.isEmpty,
+            // As the web view reports it: an international name in its ASCII form.
+            let host = parts.encodedHost?.lowercased(), !host.isEmpty,
             parts.user == nil, parts.password == nil,
             parts.query == nil, parts.fragment == nil,
             parts.path.isEmpty || parts.path == "/",
@@ -53,7 +54,7 @@ struct ServiceAddress: Equatable {
 
     func contains(_ other: URL) -> Bool {
         guard let parts = URLComponents(url: other, resolvingAgainstBaseURL: true),
-            let scheme = parts.scheme, let host = parts.host
+            let scheme = parts.scheme, let host = parts.encodedHost
         else { return false }
         let port = parts.port.map { ":\($0)" } ?? ""
         return ServiceAddress("\(scheme)://\(host)\(port)") == self

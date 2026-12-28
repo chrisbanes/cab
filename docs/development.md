@@ -54,7 +54,8 @@ CI runs on pull requests, pushes to `main`, manual dispatches and release calls.
 runs the `changes` gate, then `quality` (build, type checks, lint and format, once)
 and two `assistant` lanes: `assistant-api` runs the service profile without browser
 executables, and `assistant-browser` installs Chromium and runs every case. A change
-under `mac/` also runs the `mac` job, which builds and tests the Mac app on macOS. The
+under `mac/`, or a manual dispatch, also runs the `mac` job, which builds and tests the Mac app
+on macOS. The
 required `check` context fails when any applicable job is missing, failed, cancelled
 or unexpectedly skipped. Superseded PR runs are cancelled.
 

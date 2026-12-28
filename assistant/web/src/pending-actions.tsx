@@ -155,7 +155,7 @@ export function usePendingActions(): PendingActions {
 }
 
 /** Every action a reload or reopened tab finds stored, oldest first; a malformed one is skipped. */
-function storedActions(): ActionRecord[] {
+export function storedActions(): ActionRecord[] {
   let keys: string[];
   try {
     keys = Object.keys(sessionStorage).filter((key) =>

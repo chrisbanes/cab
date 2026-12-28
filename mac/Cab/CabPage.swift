@@ -28,6 +28,9 @@ final class CabPage: NSObject {
         }
     }
 
+    /// What shows while the page can't.
+    var noticeText: String { notice.stringValue }
+
     private let address: ServiceAddress
     private let query: String
     /// What to load: the last address asked for or shown.
@@ -36,18 +39,23 @@ final class CabPage: NSObject {
     private let overlay: NSStackView
     private var retry: Task<Void, Never>?
     private var failures = 0
+    /// The load this class last started, until it ends.
+    private var loading: WKNavigation?
+    /// Whether any page here ever used the app's messages. Before that, none can hold an action.
+    private var hasSpoken = false
     private var asked: (path: String, at: Date)?
     private var settling: [CheckedContinuation<Bool, Never>] = []
     private var settleLimit: Task<Void, Never>?
 
-    /// `query` tells the page which part of the app shows it.
-    init(address: ServiceAddress, query: String) {
+    /// `query` tells the page which part of the app shows it. `store` is the address's own, unless
+    /// a test keeps its data in memory.
+    init(address: ServiceAddress, query: String, store: WKWebsiteDataStore? = nil) {
         self.address = address
         self.query = query
         start = "/today"
         let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = WKWebsiteDataStore(
-            forIdentifier: address.storeIdentifier)
+        configuration.websiteDataStore =
+            store ?? WKWebsiteDataStore(forIdentifier: address.storeIdentifier)
         // Out of sight, the page still listens for changes: they light the menu bar item.
         configuration.preferences.inactiveSchedulingPolicy = .none
         configuration.preferences.tabFocusesLinks = true
@@ -59,7 +67,9 @@ final class CabPage: NSObject {
         web.navigationDelegate = self
         web.uiDelegate = self
         web.underPageBackgroundColor = .clear
-        web.isInspectable = true
+        #if DEBUG
+            web.isInspectable = true
+        #endif
         web.isHidden = true
 
         notice.alignment = .center
@@ -95,12 +105,12 @@ final class CabPage: NSObject {
         asked = nil
         let page = start + (start.contains("?") ? "&" : "?") + query
         guard let url = address.page(page) else { return }
-        web.load(
+        loading = web.load(
             URLRequest(url: url, cachePolicy: .reloadRevalidatingCacheData, timeoutInterval: 10))
     }
 
     func reload() {
-        if isReached { web.reload() } else { load() }
+        if isReached { loading = web.reload() } else { load() }
     }
 
     /// Shows `path`: in place once the page runs signed in, otherwise by loading it.
@@ -128,10 +138,12 @@ final class CabPage: NSObject {
         view.removeFromSuperview()
     }
 
-    private func unreachable() {
+    private func unreachable(_ reason: String? = nil) {
+        loading = nil
         isReached = false
         settled(false)
-        notice.stringValue = "Can’t reach cab at \(address.origin). Trying again…"
+        notice.stringValue =
+            (reason ?? "Can’t reach cab at \(address.origin).") + " Trying again…"
         let delay = min(30, 1 << min(failures, 5))
         failures += 1
         retry?.cancel()
@@ -151,8 +163,8 @@ final class CabPage: NSObject {
 
     /// Has the page send what waits for Undo; false when it couldn't confirm all of it in time.
     func settle() async -> Bool {
-        // A page nobody is signed in to, or that has none of the app's messages, holds nothing.
-        guard isReached, signedIn == true else { return true }
+        // Asked signed out and unreachable too: the page then still holds what wasn't confirmed.
+        guard hasSpoken else { return true }
         return await withCheckedContinuation { continuation in
             settling.append(continuation)
             tell(.settle)
@@ -175,6 +187,7 @@ final class CabPage: NSObject {
         guard message.frameInfo.isMainFrame, let page = message.frameInfo.request.url,
             address.contains(page), let message = PageMessage(message.body)
         else { return }
+        hasSpoken = true
         switch message {
         case .settled(let sent): return settled(sent)
         case .session(let signedIn): self.signedIn = signedIn
@@ -193,8 +206,15 @@ extension CabPage: WKNavigationDelegate, WKUIDelegate {
         _ webView: WKWebView, decidePolicyFor action: WKNavigationAction
     ) async -> WKNavigationActionPolicy {
         guard let url = action.request.url else { return .cancel }
-        if address.contains(url), action.targetFrame?.isMainFrame == true { return .allow }
-        if action.navigationType == .linkActivated { openElsewhere(url) }
+        let isMain = action.targetFrame?.isMainFrame == true
+        if isMain, address.contains(url) { return .allow }
+        if action.navigationType == .linkActivated {
+            openElsewhere(url)
+        } else if isMain {
+            unreachable(
+                "\(address.origin) sent cab to \(url.host() ?? "another address"), which isn’t the address you chose."
+            )
+        }
         return .cancel
     }
 
@@ -231,6 +251,7 @@ extension CabPage: WKNavigationDelegate, WKUIDelegate {
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         failures = 0
+        loading = nil
         isReached = true
     }
 
@@ -238,13 +259,21 @@ extension CabPage: WKNavigationDelegate, WKUIDelegate {
         _ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
         withError error: Error
     ) {
-        if (error as? URLError)?.code != .cancelled, (error as NSError).domain != "WebKitErrorDomain" {
-            unreachable()
-        }
+        failed(navigation, error)
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-        if (error as? URLError)?.code != .cancelled { unreachable() }
+        failed(navigation, error)
+    }
+
+    private func failed(_ navigation: WKNavigation?, _ error: Error) {
+        let isCancelled =
+            (error as? URLError)?.code == .cancelled
+            || (error as NSError).domain == "WebKitErrorDomain"
+        // Cancelled, it matters only as the present load: a newer one replaced any other, or this
+        // class refused it and has said why.
+        if isCancelled, loading == nil || navigation !== loading { return }
+        unreachable()
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { unreachable() }

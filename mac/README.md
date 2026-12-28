@@ -35,7 +35,8 @@ removes everything the old one showed.
 
 Sign in once, in the window or the popover. **A service restart signs the app out**, because the
 service keeps its sessions in memory: both then ask for sign-in and show no old questions. While
-the service can't be reached at launch, both say so and try again. If it stops later, the page
+the service can't be reached at launch, or sends the app to another address, both say so and try
+again. If it stops later, the page
 says that what it shows is out of date.
 
 A service from before the app shows its normal browser layout, navigation included.
@@ -67,7 +68,9 @@ waits for Undo, and asks if that can't be confirmed.
 ## The popover
 
 ⌥Space or a click on the menu bar item opens and closes it. Mac App Settings change the
-shortcut. If another app holds it, Settings and the item's menu (right-click) say so.
+shortcut. If macOS refuses it, Settings and the item's menu (right-click) say so. That happens
+only when another app holds it exclusively: two apps that share a shortcut the usual way get no
+warning.
 
 | Key | Does |
 | --- | --- |
@@ -83,4 +86,5 @@ line and Shift-Tab reaches Dismiss and Snooze. Closing the popover sends an acti
 still waiting for Undo, and keeps words not yet sent.
 
 The menu bar item is an outline. It lights while a question is at risk, or once a check-in
-opens with questions waiting, until the popover is opened.
+opens with questions waiting, until the popover is opened. It never lights while the popover is
+open.

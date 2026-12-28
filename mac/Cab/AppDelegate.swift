@@ -111,18 +111,19 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Sends the actions still waiting for Undo. When one isn't confirmed, the operator decides.
     private func settle(orAsk question: String, _ proceed: String) async -> Bool {
-        for page in [popover?.page, window?.page] {
-            guard let page, await !page.settle() else { continue }
-            let alert = NSAlert()
-            alert.messageText = question
-            alert.informativeText =
-                "cab couldn’t confirm that your last answer, snooze or dismissal was sent. If it wasn’t, the question stays open."
-            alert.addButton(withTitle: "Cancel")
-            alert.addButton(withTitle: proceed)
-            NSApp.activate()
-            return alert.runModal() == .alertSecondButtonReturn
-        }
-        return true
+        guard let popover = popover?.page, let window = window?.page else { return true }
+        // Both, whatever the first says: going ahead anyway must not leave the other unsent.
+        async let popoverSent = popover.settle()
+        async let windowSent = window.settle()
+        if await (popoverSent, windowSent) == (true, true) { return true }
+        let alert = NSAlert()
+        alert.messageText = question
+        alert.informativeText =
+            "cab couldn’t confirm that your last answer, snooze or dismissal was sent. If it wasn’t, the question stays open."
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: proceed)
+        NSApp.activate()
+        return alert.runModal() == .alertSecondButtonReturn
     }
 
     // MARK: The menu bar item
@@ -162,6 +163,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// The roof sign: an outline, or amber when lit. It never shows a count.
     private func light(_ lit: Bool) {
+        let sign = Self.sign(lit: lit)
+        item?.button?.image = sign
+        item?.button?.setAccessibilityLabel(sign.accessibilityDescription)
+    }
+
+    static func sign(lit: Bool) -> NSImage {
         let image = NSImage(size: NSSize(width: 22, height: 16), flipped: false) { _ in
             let sign = NSBezierPath()
             sign.lineJoinStyle = .round
@@ -177,8 +184,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             return true
         }
         image.isTemplate = !lit
-        item?.button?.image = image
-        item?.button?.setAccessibilityLabel(lit ? "cab, a question needs you" : "cab")
+        image.accessibilityDescription = lit ? "cab, a question needs you" : "cab"
+        return image
     }
 
     // MARK: Menu actions
@@ -242,7 +249,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: The main menu
 
-    private func mainMenu() -> NSMenu {
+    func mainMenu() -> NSMenu {
         let app = NSMenu(title: "cab")
         app.add("About cab", #selector(NSApplication.orderFrontStandardAboutPanel(_:)))
         app.addItem(.separator())

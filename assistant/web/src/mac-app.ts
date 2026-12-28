@@ -83,6 +83,14 @@ export function tellMac(message: PageMessage) {
   webkit?.messageHandlers?.cab?.postMessage({ v: version, ...message });
 }
 
+let shown = false;
+/** Whether the popover is open, heard from the page's start: it may open before a sign-in. */
+export const popoverShown = () => shown;
+if (macMode === "popover")
+  onMac(({ type }) => {
+    if (type === "shown" || type === "hidden") shown = type === "shown";
+  });
+
 /** Calls `heard` for each message from the Mac app; one the page doesn't know is ignored. */
 export function onMac(heard: (message: AppMessage) => void): () => void {
   const listener = (event: Event) => {

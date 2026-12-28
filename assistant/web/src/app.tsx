@@ -17,7 +17,11 @@ import { Button } from "./components.js";
 import { Navigation, TabBar } from "./navigation.js";
 import { Notifications } from "./notifications.js";
 import { signOutBlockedNote } from "./decision-presentation.js";
-import { actionPrefix, usePendingActions } from "./pending-actions.js";
+import {
+  actionPrefix,
+  storedActions,
+  usePendingActions,
+} from "./pending-actions.js";
 import { useLooks } from "./looks.js";
 import { keepMacMode, macMode, onMac, tellMac } from "./mac-app.js";
 import { MacCommands } from "./mac-commands.js";
@@ -485,6 +489,18 @@ export function App() {
     />
   ) : null;
   const active = session?.authenticated ? session : kept;
+  // Before a sign-in nothing here can send, but this tab may hold what a reload left unconfirmed.
+  const holding = !active;
+  useEffect(
+    () =>
+      holding
+        ? onMac(({ type }) => {
+            if (type === "settle")
+              tellMac({ type: "settled", sent: storedActions().length === 0 });
+          })
+        : undefined,
+    [holding],
+  );
   if (macMode === "popover")
     return (
       <PopoverFrame>
@@ -649,15 +665,16 @@ export function App() {
           )}
           {/* Signed out, only the thread workspace stays, at the same place in the tree. */}
           {!gate && macMode && (
-            <>
-              <MacCommands
-                client={client}
-                navigate={navigate}
-                path={pathname + search}
-                title={title}
-              />
-              <div className="mac-notice">{signOutControl}</div>
-            </>
+            <div className="mac-notice">{signOutControl}</div>
+          )}
+          {/* Stays under the sign-in form: an action the ended session refused is still held. */}
+          {macMode && (
+            <MacCommands
+              client={client}
+              navigate={navigate}
+              path={pathname + search}
+              title={title}
+            />
           )}
           {!gate && !macMode && (
             <nav

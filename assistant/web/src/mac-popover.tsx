@@ -11,7 +11,7 @@ import type { AssistantClient } from "./assistant-api.js";
 import { Button, ResourceStatus } from "./components.js";
 import { closureNote, settledElsewhereNote } from "./decision-presentation.js";
 import { plainText } from "./inline-markdown.js";
-import { onMac, tellMac } from "./mac-app.js";
+import { onMac, popoverShown, tellMac } from "./mac-app.js";
 import {
   afterRead,
   isLit,
@@ -118,7 +118,7 @@ export function Popover({
   const questions = popoverOrder(useWaiting().questions);
   const ids = questions.map((q) => q.id);
   const [picked, setPicked] = useState<string | null>(null);
-  const [shown, setShown] = useState(false);
+  const [shown, setShown] = useState(popoverShown);
   // An answer the service refused because another was recorded first.
   const [lost, setLost] = useState<string | null>(null);
   const page = useRef<HTMLElement>(null);
@@ -186,7 +186,8 @@ export function Popover({
       now: Date.now(),
       shown,
     });
-    const now = isLit(questions, checkIn.current);
+    // Open, the popover itself shows what the light would say.
+    const now = !shown && isLit(questions, checkIn.current);
     if (now === lit.current) return;
     lit.current = now;
     tellMac({ type: "lit", lit: now });

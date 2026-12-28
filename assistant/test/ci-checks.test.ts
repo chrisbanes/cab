@@ -43,13 +43,19 @@ test("CI passes with the Mac job skipped only when nothing under mac/ changed", 
   assert.equal(check("skipped", "").status, 1);
 });
 
-test("a change under mac/ selects the Mac job", async () => {
-  const { macChanged } = await import(
+test("the Mac job runs for a change under mac/, and always in a run started by hand", async () => {
+  const { macSelected } = await import(
     new URL("check-changes.mjs", scripts).href
   );
-  assert.equal(macChanged(["README.md", "mac/Cab/Popover.swift"]), true);
-  assert.equal(
-    macChanged(["assistant/web/src/mac-app.ts", "docs/mac/x.md"]),
-    false,
-  );
+  const others = ["assistant/web/src/mac-app.ts", "docs/mac/x.md"];
+  for (const event of ["pull_request", "push"]) {
+    assert.equal(
+      macSelected(event, [...others, "mac/Cab/Popover.swift"]),
+      true,
+    );
+    assert.equal(macSelected(event, others), false);
+  }
+  // Its branch may hold more commits than the one that is compared.
+  for (const event of ["workflow_dispatch", "schedule", undefined])
+    assert.equal(macSelected(event, others), true);
 });

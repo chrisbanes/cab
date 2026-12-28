@@ -388,3 +388,75 @@ test("signing out in the Mac window signs its popover out, and both ask for sign
   assert.equal((await sent(popover, "session")).at(-1)?.signedIn, false);
   await context.close();
 });
+
+test("asked to settle, the Mac app's pages say when an ended session or a stopped service left an answer unconfirmed", async (t, browser) => {
+  const f = await createFixture(t);
+  const web = await f.startWeb();
+  const first = await asked(f, choiceForm, "Who is the guide for?");
+  const { context, window: page, popover } = await openApp(browser, web);
+  /** What the page answers, and that it does so well before the app stops waiting. */
+  const settle = async (page: Page) => {
+    const before = (await sent(page, "settled")).length;
+    await tell(page, "settle");
+    await until(async () => (await sent(page, "settled")).length > before);
+    return (await sent(page, "settled")).at(-1)?.sent;
+  };
+  await popover.locator(`#decision-${first}`).waitFor();
+  await page.locator(`#decision-${first}`).waitFor();
+
+  // The session ends, then the question is answered in both: the sign-in form covers a held answer.
+  await context.clearCookies();
+  for (const shown of [popover, page]) {
+    await shown.locator(`#decision-${first}`).focus();
+    await shown.keyboard.press("1");
+    assert.equal(await settle(shown), false);
+    await shown.getByLabel("Password").waitFor();
+    assert.equal(await settle(shown), false);
+    // Loaded again, only the tab's storage holds it.
+    await shown.reload();
+    await shown.getByLabel("Password").waitFor();
+    assert.equal(await settle(shown), false);
+  }
+  assert.equal(status(f, first).status, "open");
+
+  // Signed in again it is sent, and nothing is left to ask about, signed in or out.
+  await page.getByLabel("Password").fill(web.password);
+  await page.keyboard.press("Enter");
+  await until(() => status(f, first).status === "answered", 10_000);
+  await until(async () => (await settle(page)) === true, 10_000);
+  await context.clearCookies();
+  await page.reload();
+  await page.getByLabel("Password").waitFor();
+  assert.equal(await settle(page), true);
+
+  // Answered with the service stopped, then loaded again without it.
+  await page.getByLabel("Password").fill(web.password);
+  await page.keyboard.press("Enter");
+  const second = await asked(f, choiceForm, "Who reviews it?");
+  await page.locator(`#decision-${second}`).waitFor({ timeout: 10_000 });
+  await context.route("**/api/**", (route) => route.abort());
+  await page.locator(`#decision-${second}`).focus();
+  await page.keyboard.press("1");
+  assert.equal(await settle(page), false);
+  assert.equal(status(f, second).status, "open");
+  await page.reload();
+  await page.getByText("Sign-in service unavailable").waitFor();
+  assert.equal(await settle(page), false);
+  await context.close();
+});
+
+test("the menu bar item stays unlit while the Mac popover is open, also when it signs in there", async (t, browser) => {
+  const f = await createFixture(t);
+  const web = await f.startWeb();
+  const id = await asked(f, choiceForm, "Ship tonight?", Date.now() + 60_000);
+  const page = await openPopover(browser, web.origin);
+  await tell(page, "shown");
+  await signInPopover(page, web.password);
+  await page.locator(`#decision-${id}`).waitFor();
+  await until(async () => (await sent(page, "lit")).length > 0);
+  assert.ok((await sent(page, "lit")).every(({ lit }) => lit === false));
+  await tell(page, "hidden");
+  await until(async () => (await sent(page, "lit")).at(-1)?.lit === true);
+  await tell(page, "shown");
+  await until(async () => (await sent(page, "lit")).at(-1)?.lit === false);
+});

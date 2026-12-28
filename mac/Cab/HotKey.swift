@@ -80,7 +80,7 @@ final class HotKey {
     private static var pressed: () -> Void = {}
 
     private(set) var shortcut: Shortcut
-    /// False while the system or another app refuses the shortcut, which the app then says.
+    /// False when the shortcut couldn't be registered, which the app then says.
     private(set) var isAvailable = false
     private(set) var isRecording = false
     @ObservationIgnored private let defaults: UserDefaults
@@ -149,7 +149,8 @@ final class HotKey {
     private func register() {
         unregister()
         let id = EventHotKeyID(signature: 0x6361_6221, id: 1)  // "cab!"
-        // Only an exclusive registration fails when another app holds the shortcut.
+        // Fails only when another app holds the shortcut exclusively. One that holds it the usual
+        // way goes unnoticed: this still succeeds.
         isAvailable =
             RegisterEventHotKey(
                 shortcut.code, shortcut.carbonModifiers, id, GetApplicationEventTarget(),

@@ -377,7 +377,10 @@ fixed application dimensions.
   Ctrl, Alt or Meta held, in a text field (text input, textarea, select, contenteditable) or
   in an open menu, and J and K do nothing in dialogs. Escape closes an open menu first, then
   leaves a text field, then undoes the latest action. A "?" button beside the Today heading
-  lists the keys from 761px; phones have no keys.
+  lists the keys from 761px; phones have no keys. In the Mac app, in its window's Today and its
+  popover, S opens Snooze (or ends one) and D dismisses the open question, where the digits
+  would work. In the popover Escape closes an open menu, then the popover, from a text field
+  too, and never undoes; Z does.
 - **Pending actions:** an answer, dismissal or snooze started anywhere in the app is written
   to the tab's storage, then waits five seconds while the operator carries on. Its question
   leaves Today's list, the waiting count and the sign at once, and the next question opens.

@@ -79,7 +79,7 @@ enum PageMessage: Equatable {
 
 /// What the app tells the page, as a `cab-mac` event.
 enum AppMessage {
-    enum Action: String { case answer, snooze, dismiss, undo, next, previous }
+    enum Action: String, CaseIterable { case answer, snooze, dismiss, undo, next, previous }
 
     case shown, hidden
     /// Show this address of the web app.

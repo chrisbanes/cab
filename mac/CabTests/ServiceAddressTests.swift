@@ -29,6 +29,15 @@ final class ServiceAddressTests: XCTestCase {
         }
     }
 
+    func testAnInternationalNameIsTheOneTheWebViewReports() throws {
+        let address = try XCTUnwrap(ServiceAddress("https://München.example"))
+        XCTAssertEqual(address.origin, "https://xn--mnchen-3ya.example")
+        XCTAssertEqual(address, ServiceAddress("https://xn--mnchen-3ya.example"))
+        XCTAssertTrue(address.contains(URL(string: "https://xn--mnchen-3ya.example/today")!))
+        XCTAssertEqual(
+            address.page("/today")?.absoluteString, "https://xn--mnchen-3ya.example/today")
+    }
+
     func testEachAddressHasItsOwnStore() throws {
         let one = try XCTUnwrap(ServiceAddress("https://one.example"))
         XCTAssertEqual(one.storeIdentifier, ServiceAddress("https://ONE.example:443/")?.storeIdentifier)

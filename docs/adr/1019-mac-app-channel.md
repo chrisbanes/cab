@@ -7,7 +7,9 @@ status: accepted
 cab gets a Mac app: a window and a menu bar popover, so a question can be answered over
 whatever the operator is doing. It is written in Swift, shows the existing web app in
 `WKWebView`, and is a client of the `cab-assistant` service the operator already runs.
-Nothing here is implemented yet; delivery is
+The window, its menus, the popover, the menu bar item, the global shortcut and the app's own
+Settings are built in [`mac/`](../../mac/README.md). Notifications, the Dock badge, opening at
+login, signing and the cask are not. Delivery is
 [#2112](https://github.com/chrisbanes/cab/issues/2112). The app does not gate the npm
 release ([ADR-1011](1011-packaging-and-distribution.md)).
 
