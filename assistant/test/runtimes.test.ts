@@ -1704,14 +1704,15 @@ test("a Codex turn stopped while turn/start is never answered reports its stop u
 test("a stopped Codex turn whose turn/start times out within the grace period fails, its stop unconfirmed", async (t) => {
   const { runtime, input } = await codex(t, "", {
     interruptGraceMs: 2000,
-    requestTimeoutMs: 200,
+    // Also covers starting the fake Codex process, which is slow under load.
+    requestTimeoutMs: 1000,
   });
   const stop = new AbortController();
   const { hooks, recorded } = recordingHooks();
   const outcome = runtime.runTurn({ ...input, signal: stop.signal }, hooks);
   await until(() => recorded.dispatched === 1);
   stop.abort();
-  await assert.rejects(outcome, /timed out/);
+  await assert.rejects(outcome, /turn\/start timed out/);
   assert.deepEqual(recorded.halted, ["unconfirmed"]);
 });
 
