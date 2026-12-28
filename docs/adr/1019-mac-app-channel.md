@@ -7,9 +7,10 @@ status: accepted
 cab gets a Mac app: a window and a menu bar popover, so a question can be answered over
 whatever the operator is doing. It is written in Swift, shows the existing web app in
 `WKWebView`, and is a client of the `cab-assistant` service the operator already runs.
-The window, its menus, the popover, the menu bar item, the global shortcut and the app's own
-Settings are built in [`mac/`](../../mac/README.md). Notifications, the Dock badge, opening at
-login, signing and the cask are not. Delivery is
+The window, its menus, the popover, the menu bar item, the global shortcut, the app's own
+Settings, notifications, the Dock badge and opening at login are built in
+[`mac/`](../../mac/README.md). The workflow that signs, notarizes and publishes the cask is
+written and has never run, so no release exists. Delivery is
 [#2112](https://github.com/chrisbanes/cab/issues/2112). The app does not gate the npm
 release ([ADR-1011](1011-packaging-and-distribution.md)).
 
@@ -34,7 +35,9 @@ release ([ADR-1011](1011-packaging-and-distribution.md)).
   check-in window opens with questions waiting, then it lights. It shows no count.
 - **Alerts are Mac notifications, decided by the service.** Web Push is not expected to work
   in a third-party `WKWebView`. The service keeps the one rule for what may interrupt, and
-  the app only shows what it is told to. The app alerts only while it is running, so it can
+  the app only shows what it is told to. The app's page asks for alerts while it runs, and the
+  service counts it as somewhere to send one while it keeps asking, in memory only; the alerts
+  themselves are the records Web Push uses. The app alerts only while it is running, so it can
   open at login. Web Push stays for browsers and the iPhone.
 - **It ships like Portico.** A signed and notarized `darwin-arm64` app, installed and
   upgraded with a cask in the operator's Homebrew tap. It does not update itself.

@@ -19,12 +19,15 @@ export function docsOnly(paths) {
 
 /**
  * Whether the macOS job, which builds and tests the Mac app, runs: when a PR or a push to main
- * changed the app, and on every other event, whose last commit may not be all that changed.
+ * changed the app or its release workflow, and on every other event, whose last commit may not be all that changed.
  */
 export function macSelected(event, paths) {
   return (
     !["pull_request", "push"].includes(event) ||
-    paths.some((path) => path.startsWith("mac/"))
+    paths.some(
+      (path) =>
+        path.startsWith("mac/") || path === ".github/workflows/mac-release.yml",
+    )
   );
 }
 
@@ -47,5 +50,7 @@ if (
   const mac = macSelected(process.env.GITHUB_EVENT_NAME, paths);
   appendFileSync(process.env.GITHUB_OUTPUT, `run=${run}\nmac=${mac}\n`);
   console.log(run ? "Run CI checks" : "Documentation-only change; skip checks");
-  console.log(mac ? "Run the Mac job" : "No change under mac/; skip its job");
+  console.log(
+    mac ? "Run the Mac job" : "No change to the Mac app; skip its job",
+  );
 }

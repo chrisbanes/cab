@@ -2,6 +2,7 @@ import { apiErrorSchema } from "../../server/contracts.js";
 import type { z } from "zod";
 import {
   assistantApiPrefix,
+  assistantAppAlertsResponseSchema,
   assistantCheckInSettingsSchema,
   assistantCredentialIssueResponseSchema,
   assistantCredentialListResponseSchema,
@@ -261,11 +262,15 @@ export class AssistantClient {
   }
 
   /** The browsers alerts go to; `endpoint` is this one's, if it has a subscription. */
-  listPush(endpoint: string | undefined, csrfToken: string) {
+  listPush(
+    endpoint: string | undefined,
+    csrfToken: string,
+    signal?: AbortSignal,
+  ) {
     return this.request(
       assistantPushListResponseSchema,
       `${assistantApiPrefix}/push/subscriptions/list`,
-      post(endpoint === undefined ? {} : { endpoint }, csrfToken),
+      post(endpoint === undefined ? {} : { endpoint }, csrfToken, { signal }),
     );
   }
 
@@ -274,6 +279,19 @@ export class AssistantClient {
       assistantPushSubscriptionResponseSchema,
       `${assistantApiPrefix}/push/subscriptions/${encodeURIComponent(id)}/revoke`,
       post({}, csrfToken),
+    );
+  }
+
+  /** The Mac app's poll: what to alert since `after`, and that the app is there to show it. */
+  appAlerts(
+    after: number | undefined,
+    csrfToken: string,
+    signal?: AbortSignal,
+  ) {
+    return this.request(
+      assistantAppAlertsResponseSchema,
+      `${assistantApiPrefix}/alerts/app`,
+      post(after === undefined ? {} : { after }, csrfToken, { signal }),
     );
   }
 
@@ -707,7 +725,7 @@ export class AssistantClient {
  */
 export interface Sending {
   keepalive?: boolean;
-  signal?: AbortSignal;
+  signal?: AbortSignal | undefined;
 }
 
 function post(

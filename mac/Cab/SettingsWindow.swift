@@ -1,18 +1,25 @@
 import AppKit
+import ServiceManagement
 import SwiftUI
 
-/// The app's own settings, apart from cab's: the service's address and the popover's shortcut.
-/// Before there is an address, it asks for one.
+/// The app's own settings, apart from cab's: the service's address, the popover's
+/// shortcut, alerts and opening at login. Before there is an address, it asks for one.
 @MainActor
 final class SettingsWindow: NSObject, NSWindowDelegate {
     private let window = NSWindow(
         contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: false)
     private let hotKey: HotKey
+    private let notifications: Notifications
+    private let loginItem = LoginItem()
     private let connect: (ServiceAddress) async -> Bool
 
     /// `connect` answers whether the app now uses the address.
-    init(hotKey: HotKey, connect: @escaping (ServiceAddress) async -> Bool) {
+    init(
+        hotKey: HotKey, notifications: Notifications,
+        connect: @escaping (ServiceAddress) async -> Bool
+    ) {
         self.hotKey = hotKey
+        self.notifications = notifications
         self.connect = connect
         super.init()
         window.isReleasedWhenClosed = false
@@ -24,6 +31,8 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
             let connect = connect
             let view = SettingsView(
                 hotKey: address == nil ? nil : hotKey,
+                notifications: notifications,
+                loginItem: loginItem,
                 saved: address,
                 text: (address ?? .standard).origin,
                 connect: { [weak self] in
@@ -39,6 +48,12 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         window.makeKeyAndOrderFront(nil)
     }
 
+    /// Also on the way back from System Settings, which change both.
+    func windowDidBecomeKey(_ notification: Notification) {
+        notifications.refresh()
+        loginItem.refresh()
+    }
+
     func windowDidResignKey(_ notification: Notification) { hotKey.stopRecording() }
 
     func windowWillClose(_ notification: Notification) { hotKey.stopRecording() }
@@ -47,6 +62,8 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
 private struct SettingsView: View {
     /// Nil before there is an address, when only that is asked for.
     let hotKey: HotKey?
+    let notifications: Notifications
+    let loginItem: LoginItem
     @State var saved: ServiceAddress?
     @State var text: String
     let connect: (ServiceAddress) async -> Bool
@@ -106,11 +123,45 @@ private struct SettingsView: View {
                         .foregroundStyle(.red)
                     }
                 }
+                alerts
             }
         }
         .formStyle(.grouped)
         .frame(width: 460)
         .fixedSize(horizontal: false, vertical: true)
+    }
+
+    @ViewBuilder private var alerts: some View {
+        Section {
+            if let problem = notifications.permission.problem {
+                Text(problem).foregroundStyle(.red)
+                if notifications.permission == .undecided {
+                    Button("Allow Notifications…") { notifications.ask() }
+                } else {
+                    Button("Open Notifications Settings…") { notifications.openSystemSettings() }
+                }
+            }
+            if let doubled = Notifications.doubled(notifications.otherAlerts) {
+                Text(doubled)
+            }
+            Toggle(
+                "Open at login",
+                isOn: Binding(get: { loginItem.state != .off }, set: { loginItem.set($0) }))
+            if loginItem.state == .needsApproval {
+                Text("cab won’t open at login until you allow it in System Settings.")
+                    .foregroundStyle(.red)
+                Button("Open Login Items Settings…") {
+                    SMAppService.openSystemSettingsLoginItems()
+                }
+            } else if let problem = loginItem.problem {
+                Text("Couldn’t change opening at login. \(problem)").foregroundStyle(.red)
+            }
+        } header: {
+            Text("Alerts")
+        } footer: {
+            Text("cab alerts you to a question at risk only while it is open and signed in.")
+                .foregroundStyle(.secondary)
+        }
     }
 
     private func save() {

@@ -105,6 +105,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: brew install xcodegen
+      - run: python3 mac/Scripts/test-release.py
       - run: mac/Scripts/check.sh
   check:
     name: check

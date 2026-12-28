@@ -147,10 +147,12 @@ other developers, after a two-week own-use pilot
 - **Time-sensitive alerts.** Opt-in RFC 8291/8292 Web Push sends one content-free alert
   per newly at-risk decision, deep-linking straight to that decision, once
   `attention.vapidSubject` in `config.json` names a `mailto:` or `https:` contact for push
-  services; until then nothing alerts and Settings says what to set. Qualified on the
+  services; until then no browser alerts and Settings says what to set. Qualified on the
   host browser and, in a live check on 2026-12-22 of `638885b`, on an iPhone over a
   private Tailscale HTTPS route
-  ([#1150](https://github.com/chrisbanes/cab/issues/1150)).
+  ([#1150](https://github.com/chrisbanes/cab/issues/1150)). The
+  [Mac app](mac/README.md#alerts) shows the same alerts as Mac notifications while it runs
+  signed in, without that setting; not yet qualified on a real Mac.
 - **Delivery policy per credential.** Each credential is Time-Sensitive allowed (the
   default), Scheduled Summary (its asks wait in Today for the check-in and never alert) or
   Muted, changed in Settings without a new token. Settings counts each credential's
@@ -221,7 +223,7 @@ evidence of something only a cab-run agent can do.
   [#1328](https://github.com/chrisbanes/cab/issues/1328)).** A published
   `npm install -g`, qualified in a VM.
 - **Mac app ([#2112](https://github.com/chrisbanes/cab/issues/2112)).** A window and a
-  menu bar popover, in Swift around the web app
+  menu bar popover, with alerts as Mac notifications, in Swift around the web app
   ([ADR-1019](docs/adr/1019-mac-app-channel.md)). It [builds and
   runs](mac/README.md) from this repository; a signed release does not exist yet.
 - **After the pilot.** Removing the frozen execution with Today as home
@@ -270,7 +272,7 @@ npm run assistant -- serve             # http://127.0.0.1:8788
 The data directory defaults to `~/.cab-assistant`. Its `config.json` names the agent, for
 example `{"agent": {"runtime": "claude"}}`, optional `secrets` passed to it (redacted on
 every read), an optional `wiki` directory, optional `readOnlyDirectories` agents may
-read, and `attention.vapidSubject`, the `mailto:` or `https:` contact alerts need
+read, and `attention.vapidSubject`, the `mailto:` or `https:` contact browser alerts need
 ([deployment requirements](docs/development.md)). Issue a bearer credential for another
 client with:
 

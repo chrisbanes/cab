@@ -210,6 +210,50 @@ test("the Mac popover reports its height and light, and opens the app's own link
   assert.equal(await page.locator(".popover-page").count(), 1);
 });
 
+test("the hidden Mac popover hands the app one alert for an at-risk question, not again after a reload, and only counts at risk for the badge", async (t, browser) => {
+  const f = await createFixture(t);
+  const web = await f.startWeb();
+  const page = await openPopover(browser, web.origin);
+  await signInPopover(page, web.password);
+  await until(async () => (await sent(page, "otherAlerts")).length > 0);
+  assert.deepEqual((await sent(page, "otherAlerts"))[0], {
+    v: 1,
+    type: "otherAlerts",
+    count: 0,
+  });
+  await asked(f, choiceForm, "Who is the guide for?");
+  const id = await asked(f, choiceForm, "Ship tonight?", Date.now() + 60_000);
+  await until(async () => (await sent(page, "alert")).length > 0, 10_000);
+  const [alert] = await sent(page, "alert");
+  assert.equal(alert?.id, id);
+  assert.match(
+    String(alert?.path),
+    new RegExp(`^/threads/[0-9a-f-]{36}\\?decision=${id}&from=alert$`),
+  );
+  await until(async () => (await sent(page, "badge")).at(-1)?.count === 1);
+
+  await page.reload();
+  await until(async () => (await sent(page, "otherAlerts")).length > 0);
+  await tell(page, "shown");
+  await page.waitForTimeout(500);
+  assert.deepEqual(await sent(page, "alert"), []);
+});
+
+test("a request that never settles delays the Mac popover's next alert, and doesn't end them", async (t, browser) => {
+  const f = await createFixture(t);
+  const web = await f.startWeb();
+  const page = await openPopover(browser, web.origin);
+  let stalled = 0;
+  await page.route("**/push/subscriptions/list", () => {
+    stalled += 1;
+  });
+  await signInPopover(page, web.password);
+  await until(() => stalled > 0);
+  const id = await asked(f, choiceForm, "Ship tonight?", Date.now() + 60_000);
+  await until(async () => (await sent(page, "alert")).length > 0, 20_000);
+  assert.equal((await sent(page, "alert"))[0]?.id, id);
+});
+
 test("an ended session asks for sign-in in the Mac popover, shows no old question and puts out the light", async (t, browser) => {
   const f = await createFixture(t);
   const web = await f.startWeb();

@@ -6,9 +6,9 @@ stop one. `mac/` and `assistant/` share no code, only the messages in
 [`PageMessage.swift`](Cab/PageMessage.swift) and
 [`mac-app.ts`](../assistant/web/src/mac-app.ts).
 
-It has a window, a menu bar item with a popover, and its own Settings. It is not signed for
-distribution ([#2402](https://github.com/chrisbanes/cab/issues/2402)) and shows no
-notifications.
+It has a window, a menu bar item with a popover, alerts as Mac notifications, and its own
+Settings. No release is published yet
+([#2413](https://github.com/chrisbanes/cab/issues/2413)), so build it from this repository.
 
 ## Build and test
 
@@ -88,3 +88,46 @@ still waiting for Undo, and keeps words not yet sent.
 The menu bar item is an outline. It lights while a question is at risk, or once a check-in
 opens with questions waiting, until the popover is opened. It never lights while the popover is
 open.
+
+## Alerts
+
+A question at risk gives one Mac notification, by the rule Web Push follows: the service decides,
+and a credential whose delivery is not Time-Sensitive never alerts. Push need not be set up for it.
+A click opens the question in the window. The Dock badge counts only the questions at risk.
+
+The app alerts only while it runs, is signed in and reaches the service. It then asks the service
+for alerts every 5 seconds while the popover is open, every 30 seconds otherwise, and after each
+change. The service counts it as somewhere to send one for 2 minutes after it last asked. A service restart signs the app out, so **alerts stop until you sign
+in again**. An alert missed meanwhile comes after the sign-in if its question still waits. Neither a
+restart of the app nor of the service repeats an alert.
+
+macOS asks to allow notifications at the first sign-in. Mac App Settings say when alerts can't be
+shown and open the right page of System Settings, offer **Open at login**, and say when a browser
+or Dock app also has alerts on. The service can't tell which Mac those are on, so turn alerts off
+there if it is this one, or each alert comes twice.
+
+## Release
+
+`.github/workflows/mac-release.yml` publishes a version. It starts only by hand, on `main`, with a
+`0.x.y` version. **Don't run it before the checks in
+[#2413](https://github.com/chrisbanes/cab/issues/2413) are done.** It:
+
+1. builds the app, signs it with Developer ID under the Hardened Runtime, and notarizes and staples
+   `cab-<version>-arm64.dmg`;
+2. uploads the DMG to a draft GitHub release tagged `mac-v<version>`, downloads it and verifies it;
+3. audits the cask, publishes the release, and installs the cask with quarantine intact;
+4. pushes only `Casks/cab.rb` to `chrisbanes/homebrew-tap`.
+
+A failed run can be run again for the same commit: it keeps a DMG already uploaded. It uses the
+repository secrets `APPLE_CERTIFICATE` (a base64 `.p12`), `APPLE_CERTIFICATE_PASSWORD`, `APPLE_ID`,
+`APPLE_PASSWORD` (an app-specific password), `APPLE_TEAM_ID` and `HOMEBREW_TAP_TOKEN`.
+`python3 mac/Scripts/test-release.py` checks the workflow, the lanes and the cask without them.
+
+Once released, install and upgrade it with Homebrew; the app does not update itself:
+
+```sh
+brew install --cask chrisbanes/tap/cab
+brew upgrade --cask cab
+```
+
+Uninstalling the cask quits and removes the app. The `cab-assistant` service and its data stay.

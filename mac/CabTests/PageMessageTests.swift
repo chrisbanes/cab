@@ -15,6 +15,13 @@ final class PageMessageTests: XCTestCase {
             PageMessage(["v": 1, "type": "session", "signedIn": false]), .session(signedIn: false))
         XCTAssertEqual(PageMessage(["v": 1, "type": "signedOut"]), .signedOut)
         XCTAssertEqual(PageMessage(["v": 1, "type": "settled", "sent": true]), .settled(sent: true))
+        XCTAssertEqual(
+            PageMessage([
+                "v": 1, "type": "alert", "id": "a", "title": "Soon", "path": "/threads/b?decision=a",
+            ]), .alert(id: "a", title: "Soon", path: "/threads/b?decision=a"))
+        XCTAssertEqual(PageMessage(["v": 1, "type": "badge", "count": 0]), .badge(count: 0))
+        XCTAssertEqual(
+            PageMessage(["v": 1, "type": "otherAlerts", "count": 2]), .otherAlerts(count: 2))
     }
 
     func testDropsAnythingElse() {
@@ -26,6 +33,11 @@ final class PageMessageTests: XCTestCase {
             ["v": 1, "type": "size", "height": Double.infinity], ["v": 1, "type": "size"],
             ["v": 1, "type": "open", "path": "https://example.com"],
             ["v": 1, "type": "page", "path": "/today"], ["v": 1, "type": "session", "signedIn": 1],
+            ["v": 1, "type": "badge", "count": -1], ["v": 1, "type": "badge", "count": 1.5],
+            ["v": 1, "type": "badge", "count": true], ["v": 1, "type": "otherAlerts"],
+            ["v": 1, "type": "alert", "id": "", "title": "Soon", "path": "/today"],
+            ["v": 1, "type": "alert", "id": "a", "title": "Soon", "path": "https://example.com"],
+            ["v": 1, "type": "alert", "id": "a", "path": "/today"],
         ]
         for body in refused { XCTAssertNil(PageMessage(body), "\(body)") }
     }

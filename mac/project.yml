@@ -45,6 +45,8 @@ targets:
         Debug:
           PRODUCT_BUNDLE_IDENTIFIER: dev.chrisbanes.cab.Debug
           PRODUCT_NAME: cab Dev
+        Release:
+          ENABLE_HARDENED_RUNTIME: "YES"
 
   CabTests:
     type: bundle.unit-test

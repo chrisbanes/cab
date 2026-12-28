@@ -62,6 +62,7 @@ and `/api/logout`.
 | `POST /push/subscriptions/status` | `{endpoint}` | `200` with `{apiVersion: 1, subscription: {active}}` |
 | `POST /push/subscriptions/list` | `{endpoint?}`, the asking browser's own | `200` with `{apiVersion: 1, subscriptions: [{id, service, createdAt, thisBrowser}]}`: the active ones, newest first |
 | `POST /push/subscriptions/{id}/revoke` | `{}` | `200` with `{apiVersion: 1, subscription: {active: false}}`, whether or not `id` named an active one |
+| `POST /alerts/app` | `{after?}`, the cursor the Mac app's last poll answered with | `200` with `{apiVersion: 1, cursor, alerts: [{id, title, path}]}`: the alerts recorded after it whose question still waits, oldest first; none without `after` |
 | `POST /looks` | `{commandId, page, alert}` | `200` with `{apiVersion: 1, lookId}`, the same on a replay |
 | `GET /looks` | no query | `200` with `{apiVersion: 1, days: [{day, looks, alertLooks}]}` |
 | `GET /settings/check-ins` | no query; browser session only | `200` with `{apiVersion: 1, checkIns, systemTimeZone}` |
@@ -898,8 +899,9 @@ The service evaluates risk at start (after recovery), every 30 seconds and after
 to a deadline, snooze or subscription. Each newly at-risk decision is recorded as an alert
 keyed by decision, deadline and preparation time before anything is sent, then pushed once to
 every active subscription; an unchanged risk alerts at most once, including across restarts,
-and a moved deadline or preparation time is a new risk. With no active subscription nothing
-is recorded, so a later subscription still gets the alert. A send that fails is not retried;
+and a moved deadline or preparation time is a new risk. The Mac app counts as somewhere to send
+an alert too, for 2 minutes after each poll. With neither an active subscription nor a polling app nothing
+is recorded, so a later one still gets the alert. A send that fails is not retried;
 a `404` or `410` from the push service revokes that subscription, unless it was renewed with
 new keys since the send.
 
@@ -910,7 +912,8 @@ fragment, with no whitespace or control characters, on a host name that has a do
 `localhost`, `*.localhost`, `*.invalid` or an IP address. An invalid one stops the service
 starting, naming the field. It is read on every use, so adding or changing it applies without a
 restart. While it is unset push is unconfigured: the service runs as usual, but evaluating risk
-sends nothing and records no alert, so a risk still open once it is set alerts then;
+pushes nothing and records an alert only for a polling Mac app, so otherwise a risk still open once it
+is set alerts then;
 `GET /push/key` answers `publicKey: null` without creating a key; subscribing is refused
 `409 conflict`, storing nothing; revoke and status work as usual.
 The payload holds only a fixed title and the same-origin link
@@ -934,8 +937,27 @@ is the asking browser's, and an opaque `id`, its endpoint's SHA-256 in base64url
 does; an unknown or already revoked `id` changes nothing and answers the same, and a malformed
 one is `400 invalid-input`. No response carries an endpoint or keys. Push routes accept a browser session only.
 
+### The Mac app's alerts
+
+The Mac app's page polls `POST /alerts/app` after each read of Today: every 5 seconds while the
+popover is open, every 30 seconds otherwise, and on each change. It needs a browser session; a bearer credential is refused, so none can stand in for the
+app. The service keeps only the time of the last poll, in memory, so after a restart the app counts
+again from its next one. The rule and the records are those above, credential delivery included.
+
+An alert's `id` is its decision's, `title` the fixed title and `path` the link a push carries.
+Only an alert for the decision's present deadline and preparation time is given, and only while
+the decision is open, has not expired and its credential, if any, is still Time-Sensitive. The page keeps `cursor` and sends it as `after`, so no
+alert is given twice across restarts of either side. Without `after`, or with one higher than any
+the database holds, a poll reads the cursor alone.
+
 Known limits:
 
+- A risk recorded while the Mac app polls alerts no browser that subscribes later, even if the app
+  could not show it.
+- While a browser has alerts on and the VAPID key file can't be read, no alert is recorded, so the
+  Mac app gets none either; each evaluation tries again.
+- If a credential is muted after its alert is recorded and the Mac app next polls while it is muted,
+  setting it back to Time-Sensitive gives no Mac alert. The question stays in Today.
 - A page shows alerts as of its load or its last action there; another tab's change, or a
   push service's later refusal, shows after a reload.
 - Two tabs acting within one request's round trip may leave an endpoint the browser no longer

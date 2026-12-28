@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { afterRead, isLit, noCheckIn } from "../web/src/mac-presentation.js";
+import {
+  afterRead,
+  alertCursor,
+  alertPath,
+  badgeCount,
+  isLit,
+  noCheckIn,
+} from "../web/src/mac-presentation.js";
 
 const calm = [{ atRisk: false }];
 const read = { waiting: 1, nextCheckInAt: 100, now: 50, shown: false };
@@ -52,4 +59,23 @@ test("a check-in seen in the popover stays out when it closes before the next re
   assert.equal(isLit(calm, memory), false);
   memory = afterRead(memory, { ...read, now: 200, nextCheckInAt: 300 });
   assert.equal(isLit(calm, memory), true);
+});
+
+test("the Dock badge counts only the questions at risk", () => {
+  assert.equal(badgeCount([]), 0);
+  assert.equal(badgeCount([...calm, { atRisk: true }, ...calm]), 1);
+});
+
+test("a stored alert cursor is taken as it was, and anything else as none", () => {
+  assert.equal(alertCursor("0"), 0);
+  assert.equal(alertCursor("42"), 42);
+  for (const stored of [null, "", "-1", "1.5", "x", "9".repeat(20)])
+    assert.equal(alertCursor(stored), undefined);
+});
+
+test("an alert opens its question's page marked as opened from an alert", () => {
+  assert.equal(
+    alertPath("/threads/a?decision=b"),
+    "/threads/a?decision=b&from=alert",
+  );
 });

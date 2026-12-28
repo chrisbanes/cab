@@ -20,7 +20,13 @@ type PageMessage =
   /** The operator signed out here, rather than the session ending: the other page forgets too. */
   | { type: "signedOut" }
   /** After `settle`: whether every waiting answer, snooze and dismissal was confirmed. */
-  | { type: "settled"; sent: boolean };
+  | { type: "settled"; sent: boolean }
+  /** Show this alert as a Mac notification; a click opens `path`. A later one with its id replaces it. */
+  | { type: "alert"; id: string; title: string; path: string }
+  /** How many questions are at risk, for the Dock badge. */
+  | { type: "badge"; count: number }
+  /** How many browsers and Dock apps have alerts on, which the app's Settings mention. */
+  | { type: "otherAlerts"; count: number };
 
 const v = z.literal(version);
 /** What the Mac app tells the page, as a `cab-mac` event. */

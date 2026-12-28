@@ -52,7 +52,7 @@ test("CI passes with the Mac job skipped only when nothing under mac/ changed", 
   assert.equal(check("skipped", "").status, 1);
 });
 
-test("the Mac job runs for a change under mac/, and always in a run started by hand", async () => {
+test("the Mac job runs for a change under mac/ or to its release workflow, and always in a run started by hand", async () => {
   const { macSelected } = await import(
     new URL("check-changes.mjs", scripts).href
   );
@@ -60,6 +60,10 @@ test("the Mac job runs for a change under mac/, and always in a run started by h
   for (const event of ["pull_request", "push"]) {
     assert.equal(
       macSelected(event, [...others, "mac/Cab/Popover.swift"]),
+      true,
+    );
+    assert.equal(
+      macSelected(event, [...others, ".github/workflows/mac-release.yml"]),
       true,
     );
     assert.equal(macSelected(event, others), false);

@@ -81,8 +81,10 @@ publish job is implemented and its gating checked structurally, but its publish 
 never run, no version is published and the lifecycle is not
 qualified on a published package. The existing bundled-Node tarball is an optional channel. The Mac app is
 a client of the installed service ([ADR-1019](adr/1019-mac-app-channel.md)), built from
-[`mac/`](../mac/README.md) and not yet signed or distributed, and does
-not gate the npm release.
+[`mac/`](../mac/README.md) and not yet released, and does
+not gate the npm release. Its [release](../mac/README.md#release) is a separate workflow and tag.
+While it runs signed in, it shows as Mac notifications the alerts the service would push to a
+browser ([alerts](../mac/README.md#alerts)).
 
 ## Operator CLI
 

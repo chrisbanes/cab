@@ -230,8 +230,9 @@ before the operator would next see it: their next routine check, or the end of a
 passed deadline leaves it open.
 
 **Alert**:
-One content-free push to the browsers that turned alerts on in `cab-assistant`, sent once
-when a **Decision** becomes **At risk**: a fixed title and a link to the decision, which
+One content-free message from `cab-assistant`, sent once when a **Decision** becomes
+**At risk**: a push to the browsers that turned alerts on, and a Mac notification from the
+Mac app while it runs signed in. It holds a fixed title and a link to the decision, which
 opens it and answers nothing. A moved deadline is a new risk. Routine questions,
 approvals and updates stay in cab.
 _Avoid_: Notification feed

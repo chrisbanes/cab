@@ -20,6 +20,12 @@ enum PageMessage: Equatable {
     case signedOut
     /// After `settle`: whether everything waiting was confirmed.
     case settled(sent: Bool)
+    /// Show this alert, whose click opens `path`. A later one with its id replaces it.
+    case alert(id: String, title: String, path: String)
+    /// How many questions are at risk.
+    case badge(count: Int)
+    /// How many browsers and Dock apps have alerts on.
+    case otherAlerts(count: Int)
 
     init?(_ body: Any) {
         guard var fields = body as? [String: Any],
@@ -51,6 +57,18 @@ enum PageMessage: Equatable {
         case ("settled", 1):
             guard let sent = Self.bool(fields["sent"]) else { return nil }
             self = .settled(sent: sent)
+        case ("alert", 3):
+            guard let id = fields["id"] as? String, !id.isEmpty,
+                let title = fields["title"] as? String, !title.isEmpty,
+                let path = Self.path(fields["path"])
+            else { return nil }
+            self = .alert(id: id, title: title, path: path)
+        case ("badge", 1):
+            guard let count = Self.count(fields["count"]) else { return nil }
+            self = .badge(count: count)
+        case ("otherAlerts", 1):
+            guard let count = Self.count(fields["count"]) else { return nil }
+            self = .otherAlerts(count: count)
         default:
             return nil
         }
@@ -59,6 +77,10 @@ enum PageMessage: Equatable {
     private static func path(_ value: Any?) -> String? {
         guard let path = value as? String, path.hasPrefix("/") else { return nil }
         return path
+    }
+
+    private static func count(_ value: Any?) -> Int? {
+        number(value).flatMap(Int.init(exactly:)).flatMap { $0 >= 0 ? $0 : nil }
     }
 
     private static func isBool(_ value: NSNumber) -> Bool {
