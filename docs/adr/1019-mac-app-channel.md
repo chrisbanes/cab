@@ -19,9 +19,14 @@ release ([ADR-1011](1011-packaging-and-distribution.md)).
   components the browser and phone use. In the app it leaves out its own navigation.
 - **The app is a thin client.** It bundles no Node and does not install, start, stop or
   upgrade the service. Quitting it leaves the service running.
-- **The operator signs in once, through the web app.** The window and the popover share one
-  web data store, so they share one browser session. A bearer credential is not enough:
-  only a signed-in session may answer, dismiss or snooze
+- **The service can be on another Mac.** The app asks for its address on first run, Settings
+  change it, and it defaults to the service on the same Mac. Plain HTTP is for loopback only.
+  Any other address is HTTPS and one the service lists with `--origin`: the service listens
+  on loopback only, so a proxy such as `tailscale serve` makes it reachable. Sign-in is per
+  address, and after a change nothing from the old address is shown.
+- **The operator signs in once for each address, through the web app.** The window and the
+  popover share one web data store, so they share one browser session. A bearer credential is
+  not enough: only a signed-in session may answer, dismiss or snooze
   ([ADR-1044](1044-outside-decisions.md)).
 - **The menu bar item stays calm.** It is an outline until a question is at risk or a
   check-in window opens with questions waiting, then it lights. It shows no count.
