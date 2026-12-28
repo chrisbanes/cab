@@ -1,0 +1,55 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+// Compiled to dist/assistant/test, so the repository is three levels up.
+const scripts = new URL("../../../scripts/", import.meta.url);
+
+/** The exit code and errors of the required `check` job for these job results. */
+function check(mac: string, runMac: string, rest = "success") {
+  const { status, stderr } = spawnSync(
+    process.execPath,
+    [fileURLToPath(new URL("check-ci-results.mjs", scripts))],
+    {
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        GITHUB_EVENT_NAME: "pull_request",
+        RUN_CHECKS: String(rest === "success"),
+        RUN_MAC: runMac,
+        RESULTS: JSON.stringify({
+          changes: { result: "success" },
+          quality: { result: rest },
+          assistant: { result: rest },
+          mac: { result: mac },
+        }),
+      },
+    },
+  );
+  return { status, stderr };
+}
+
+test("CI passes with the Mac job skipped only when nothing under mac/ changed", () => {
+  assert.deepEqual(check("skipped", "false"), { status: 0, stderr: "" });
+  assert.equal(check("skipped", "false", "skipped").status, 0);
+  assert.deepEqual(check("success", "true"), { status: 0, stderr: "" });
+  for (const result of ["failure", "skipped", "cancelled"]) {
+    const { status, stderr } = check(result, "true");
+    assert.equal(status, 1, result);
+    assert.equal(stderr, `mac: expected success, observed ${result}\n`);
+  }
+  // What the `changes` job says is missing, so nothing says the skip was meant.
+  assert.equal(check("skipped", "").status, 1);
+});
+
+test("a change under mac/ selects the Mac job", async () => {
+  const { macChanged } = await import(
+    new URL("check-changes.mjs", scripts).href
+  );
+  assert.equal(macChanged(["README.md", "mac/Cab/Popover.swift"]), true);
+  assert.equal(
+    macChanged(["assistant/web/src/mac-app.ts", "docs/mac/x.md"]),
+    false,
+  );
+});

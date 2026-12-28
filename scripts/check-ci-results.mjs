@@ -1,11 +1,12 @@
 import { pathToFileURL } from "node:url";
 
-export function ciFailures(jobs, run = true) {
+export function ciFailures(jobs, run, mac) {
   const result = run ? "success" : "skipped";
   const expected = {
     changes: "success",
     quality: result,
     assistant: result,
+    mac: mac ? "success" : "skipped",
   };
   if (!jobs || typeof jobs !== "object" || Array.isArray(jobs))
     return ["CI needs must be an object"];
@@ -26,6 +27,8 @@ if (
 ) {
   if (!["true", "false"].includes(process.env.RUN_CHECKS))
     throw Error("RUN_CHECKS must be true or false");
+  if (!["true", "false"].includes(process.env.RUN_MAC))
+    throw Error("RUN_MAC must be true or false");
   if (
     process.env.RUN_CHECKS === "false" &&
     process.env.GITHUB_EVENT_NAME !== "pull_request"
@@ -34,6 +37,7 @@ if (
   const failures = ciFailures(
     JSON.parse(process.env.RESULTS ?? "null"),
     process.env.RUN_CHECKS === "true",
+    process.env.RUN_MAC === "true",
   );
   for (const failure of failures) console.error(failure);
   if (failures.length) process.exitCode = 1;
