@@ -96,8 +96,8 @@ and a credential whose delivery is not Time-Sensitive never alerts. Push need no
 A click opens the question in the window. The Dock badge counts only the questions at risk.
 
 The app alerts only while it runs, is signed in and reaches the service. It then asks the service
-for alerts every 30 seconds and after each change, and the service counts it as somewhere to send one for
-2 minutes after it last asked. A service restart signs the app out, so **alerts stop until you sign
+for alerts every 5 seconds while the popover is open, every 30 seconds otherwise, and after each
+change. The service counts it as somewhere to send one for 2 minutes after it last asked. A service restart signs the app out, so **alerts stop until you sign
 in again**. An alert missed meanwhile comes after the sign-in if its question still waits. Neither a
 restart of the app nor of the service repeats an alert.
 

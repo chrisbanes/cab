@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { access, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
@@ -1967,6 +1967,44 @@ test("a polling Mac app gets no alert for a credential that is not Time-Sensitiv
     [urgent],
   );
   assert.deepEqual(s.alerted(), [urgent]);
+
+  // Muted after its alert was recorded, it is not given to an app that comes back.
+  const muted = s.f.service.credentials
+    .list()
+    .find((credential) => credential.name === "Urgent");
+  assert.equal(
+    (
+      await s.client.post(`${api}/credentials/${muted?.id}/delivery`, {
+        delivery: "muted",
+      })
+    ).status,
+    200,
+  );
+  assert.deepEqual((await appPoll(s.client, cursor)).alerts, []);
+});
+
+test("push keys that can't be read record nothing while a browser has alerts on, so it and a polling Mac app are both alerted once they can", async (t) => {
+  const s = await setup(t);
+  const keyFile = join(s.f.dataDir, "push-vapid.json");
+  await mkdir(keyFile);
+  const { cursor } = await appPoll(s.client);
+  await s.subscribe();
+  const {
+    ids: [id = ""],
+  } = await s.asked([
+    { question: "Which train should I take?", deadline: iso(start + hour) },
+  ]);
+  await s.evaluate();
+  assert.equal(s.f.db.prepare("SELECT COUNT(*) AS n FROM alerts").get()!.n, 0);
+  assert.deepEqual((await appPoll(s.client, cursor)).alerts, []);
+
+  await rm(keyFile, { recursive: true });
+  await s.evaluate();
+  assert.deepEqual(s.alerted(), [id]);
+  assert.deepEqual(
+    (await appPoll(s.client, cursor)).alerts.map((a) => a.id),
+    [id],
+  );
 });
 
 test("only a signed-in page counts as the Mac app", async (t) => {

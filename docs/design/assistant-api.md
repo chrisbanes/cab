@@ -939,14 +939,14 @@ one is `400 invalid-input`. No response carries an endpoint or keys. Push routes
 
 ### The Mac app's alerts
 
-The Mac app's page polls `POST /alerts/app` after each read of Today: every 30 seconds, and on each
-change. It needs a browser session; a bearer credential is refused, so none can stand in for the
+The Mac app's page polls `POST /alerts/app` after each read of Today: every 5 seconds while the
+popover is open, every 30 seconds otherwise, and on each change. It needs a browser session; a bearer credential is refused, so none can stand in for the
 app. The service keeps only the time of the last poll, in memory, so after a restart the app counts
 again from its next one. The rule and the records are those above, credential delivery included.
 
 An alert's `id` is its decision's, `title` the fixed title and `path` the link a push carries.
 Only an alert for the decision's present deadline and preparation time is given, and only while
-the decision is open and has not expired. The page keeps `cursor` and sends it as `after`, so no
+the decision is open, has not expired and its credential, if any, is still Time-Sensitive. The page keeps `cursor` and sends it as `after`, so no
 alert is given twice across restarts of either side. Without `after`, or with one higher than any
 the database holds, a poll reads the cursor alone.
 
@@ -954,6 +954,8 @@ Known limits:
 
 - A risk recorded while the Mac app polls alerts no browser that subscribes later, even if the app
   could not show it.
+- While a browser has alerts on and the VAPID key file can't be read, no alert is recorded, so the
+  Mac app gets none either; each evaluation tries again.
 - A page shows alerts as of its load or its last action there; another tab's change, or a
   push service's later refusal, shows after a reload.
 - Two tabs acting within one request's round trip may leave an endpoint the browser no longer

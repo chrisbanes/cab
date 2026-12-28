@@ -123,6 +123,20 @@ export function atRisk(
 export const alertLink = (threadId: string, decisionId: string) =>
   `/threads/${threadId}?decision=${decisionId}`;
 
+/**
+ * The decisions that still wait and may alert, as `q` in its task `t`, thread `th` and any
+ * credential `c`: Time-Sensitive or cab's own, and never a Notice. Its one parameter is the time
+ * now. Recording an alert and giving it to the Mac app both read it, so neither allows more.
+ */
+const mayAlert = `questions q JOIN tasks t ON t.id = q.taskId JOIN threads th ON th.id = t.threadId
+  LEFT JOIN outside_tasks o ON o.taskId = q.taskId
+  LEFT JOIN credentials c ON c.id = o.credentialId
+WHERE (o.notice IS NULL OR o.notice = 0)
+  AND (c.delivery IS NULL OR c.delivery = 'time-sensitive')
+  AND q.deadline IS NOT NULL AND q.status = 'open' AND q.dismissedAt IS NULL
+  AND (q.expiresAt IS NULL OR q.expiresAt > ?)
+  AND t.state = 'open' AND q.kind != 'native'`;
+
 export interface AttentionOptions {
   db: Database;
   now: () => number;
@@ -179,7 +193,7 @@ export class Attention {
 
   /**
    * The Mac app's poll: it counts as somewhere to send an alert until it stops polling, and reads
-   * the alerts recorded after `after` whose question still waits with the same risk. Without
+   * the alerts recorded after `after` whose question may still alert, with the same risk. Without
    * `after`, or with one this database never gave, it reads only the cursor, never the history.
    */
   appAlerts(
@@ -197,14 +211,12 @@ export class Attention {
       .get() as { cursor: number };
     const rows = db
       .prepare(
-        `SELECT q.id, t.threadId FROM alerts a JOIN questions q ON q.id = a.decisionId
-          JOIN tasks t ON t.id = q.taskId
-        WHERE a.rowid > ? AND a.deadline = q.deadline AND a.preparationMs = q.preparationMs
-          AND q.status = 'open' AND q.dismissedAt IS NULL
-          AND (q.expiresAt IS NULL OR q.expiresAt > ?) AND t.state = 'open'
+        `SELECT q.id, t.threadId FROM alerts a JOIN ${mayAlert}
+          AND a.decisionId = q.id AND a.deadline = q.deadline
+          AND a.preparationMs = q.preparationMs AND a.rowid > ?
         ORDER BY a.rowid`,
       )
-      .all(after ?? cursor, now) as { id: string; threadId: string }[];
+      .all(now, after ?? cursor) as { id: string; threadId: string }[];
     // As for a new subscription: a risk found while there was no one to alert alerts now.
     if (!polled) void this.evaluate();
     return {
@@ -265,14 +277,10 @@ export class Attention {
         auth: string;
       }[];
     // Unconfigured, or with no one to push to, the key file is not touched. Keys that can't be
-    // read stop only the push, never the app's alert.
+    // read end this evaluation with nothing recorded, so the next one still alerts the browsers.
     const keys =
       this.options.vapidSubject() !== undefined && active().length
-        ? await this.vapid().catch((error: unknown) => {
-            if (!this.appPolls()) throw error;
-            console.warn("cab-assistant: push keys could not be read");
-            return undefined;
-          })
+        ? await this.vapid()
         : undefined;
     // Read once after the last await, so a subject removed while the keys loaded pushes
     // nothing, and every send of this evaluation signs with the same subject.
@@ -293,13 +301,7 @@ export class Attention {
         .prepare(
           `SELECT q.id, t.threadId, q.deadline, q.preparationMs, q.snoozedUntil,
             th.snoozedUntil AS threadSnoozedUntil
-          FROM questions q JOIN tasks t ON t.id = q.taskId JOIN threads th ON th.id = t.threadId
-            LEFT JOIN outside_tasks o ON o.taskId = q.taskId
-            LEFT JOIN credentials c ON c.id = o.credentialId
-          WHERE (o.notice IS NULL OR o.notice = 0)
-            AND (c.delivery IS NULL OR c.delivery = 'time-sensitive') AND q.deadline IS NOT NULL AND q.status = 'open' AND q.dismissedAt IS NULL
-            AND (q.expiresAt IS NULL OR q.expiresAt > ?)
-            AND t.state = 'open' AND q.kind != 'native'
+          FROM ${mayAlert}
             AND NOT EXISTS (SELECT 1 FROM alerts a WHERE a.decisionId = q.id
               AND a.deadline = q.deadline AND a.preparationMs = q.preparationMs)
           ORDER BY q.createdAt, q.rowid`,

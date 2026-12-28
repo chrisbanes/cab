@@ -35,7 +35,8 @@ import {
 import { Alert } from "./ui/alert.js";
 
 const shownPollMs = 5000;
-// Hidden, only the menu bar light needs it: changes arrive by themselves, time passing doesn't.
+// Hidden, the menu bar light, the badge and alerts need it: changes arrive by themselves, time
+// passing doesn't, and the service alerts the app only while it keeps asking.
 const hiddenPollMs = 30_000;
 /** The last alert the app was given. Local storage is the address's own, and outlives the app. */
 const alertCursorKey = "cab.assistant.mac.alerts.v1";

@@ -1,5 +1,6 @@
 import AppKit
 import Observation
+import OSLog
 import UserNotifications
 
 /// Shows the alerts the page passes on from the service as Mac notifications, and knows what
@@ -31,6 +32,7 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
     private(set) var permission = Permission.undecided
     /// The browsers and Dock apps with alerts on at this address, as the page last said.
     var otherAlerts = 0
+    private static let log = Logger(subsystem: "dev.chrisbanes.cab", category: "notifications")
     @ObservationIgnored private let center = UNUserNotificationCenter.current()
     /// Given the address a clicked alert opens.
     @ObservationIgnored private let onOpen: (String) -> Void
@@ -66,7 +68,11 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
         Task {
             // While the operator still decides, an alert waits: macOS would refuse it.
             await asking?.value
-            try? await center.add(Self.request(id: id, title: title, path: path))
+            do {
+                try await center.add(Self.request(id: id, title: title, path: path))
+            } catch {
+                Self.log.error("macOS refused to show an alert")
+            }
         }
     }
 
