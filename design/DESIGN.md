@@ -509,7 +509,8 @@ fixed application dimensions.
     sticky at the bottom of what scrolls. A question answered by a tap alone has none.
     From 720px it sits at the pane's bottom however short the question is. In a window at least
     600px high the options a tap answers with are fixed there too, two abreast where they fit, while
-    the question scrolls; past 60% of the window's height they scroll by themselves.
+    the question scrolls; past 60% of the window's height, or the room a short question leaves, they
+    scroll by themselves. A focused control scrolls clear of them.
     Snooze opens a menu from the toolbar without moving the other tools. On touch every
     control in Today is at least 44px high.
   - **Unsent answer:** an answer typed or chosen but not sent is kept in the tab

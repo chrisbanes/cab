@@ -1935,11 +1935,14 @@ html,
     z-index: 2;
     display: grid;
     gap: var(--space-8);
-    flex: none;
-    max-height: 60dvh;
+    /* 60% of the window, more where the question leaves room, never more than they need. */
+    flex: 1 0 60dvh;
+    max-height: max-content;
     margin: auto calc(-1 * var(--space-8)) 0;
     padding: var(--space-12) var(--space-8) var(--space-16);
     overflow-y: auto;
+    /* A focused option scrolls clear of the message bar. */
+    scroll-padding-bottom: 5rem;
     background: var(--bg);
   }
 
@@ -1960,9 +1963,14 @@ html,
   }
 }
 
-/* A focused control scrolls clear of the action row, even wrapped to two rows. */
+/* A focused control scrolls clear of the action row, even wrapped to two rows, and of pinned
+   answers, whose height the open question measures. */
 .today-detail {
-  scroll-padding-bottom: calc(7rem + env(safe-area-inset-bottom));
+  scroll-padding-bottom: max(
+    calc(7rem + env(safe-area-inset-bottom)),
+    var(--answers-height, 0px) +
+    var(--space-8)
+  );
 }
 
 .decision > [role="alert"] {

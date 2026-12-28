@@ -154,13 +154,20 @@ test("the sidebar's repositories count their waiting questions and keep Today or
   await beta.click();
   await shows("Paint the door");
   assert.equal(address(page), "/tasks?repository=octo%2Fbeta");
-  await page.getByRole("link", { name: "Show all repositories" }).click();
+  const headingFocused = () =>
+    page.locator("#today-heading:focus").waitFor({ timeout: 2000 });
+  // Following either way back removes it, so focus goes to the page's heading.
+  await page
+    .getByRole("link", { name: "Show all repositories" })
+    .press("Enter");
   await until(async () => (await titles()).length === 3);
+  await headingFocused();
   assert.equal(address(page), "/tasks");
   await beta.click();
   await shows("Paint the door");
-  await nav.getByRole("link", { name: "Show all" }).click();
+  await nav.getByRole("link", { name: "Show all" }).press("Enter");
   await until(async () => (await titles()).length === 3);
+  await headingFocused();
 
   // From any other page an entry opens Today.
   await nav.getByRole("link", { name: "Threads" }).click();

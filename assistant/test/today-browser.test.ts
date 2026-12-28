@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import type { Locator, Page, Request, Route } from "playwright";
+import type { TestContext } from "node:test";
+import type { Browser, Locator, Page, Request, Route } from "playwright";
+import type { Evidence } from "../server/questions.js";
 import {
   browserTest as test,
   createFixture,
@@ -1528,6 +1530,112 @@ test("a question's options stay at the bottom of its pane, in view, however far 
   await pane.evaluate((e) => e.scrollTo(0, 0));
   await page.keyboard.press("2");
   await undoBar(page).getByText("Answering “Hold off”").waitFor();
+});
+
+/** Opens a question answered by a tap on one of `count` long options, at a window's size. */
+async function openRoutes(
+  t: TestContext,
+  browser: Browser,
+  count: number,
+  evidence: Evidence,
+) {
+  const { f, page } = await signedInPage(t, browser);
+  const { credential } = f.service.credentials.issue({
+    name: "Build bot",
+    scope: "read-write",
+  });
+  const { decision } = (
+    await f.service.assistant.askFromOutside(
+      credential.id,
+      {
+        commandId: randomUUID(),
+        form: {
+          version: 1,
+          questions: [
+            {
+              id: "route",
+              kind: "single-choice",
+              label: "Which route?",
+              required: true,
+              customAllowed: true,
+              options: Array.from({ length: count }, (_, n) => ({
+                id: `r${n}`,
+                label: `Route ${n}`,
+                description:
+                  "The long way round, past the harbour and the station. ".repeat(
+                    3,
+                  ),
+              })),
+            },
+          ],
+        },
+        evidence,
+      },
+      f.service.access(),
+      () => {},
+    )
+  ).response;
+  return {
+    page,
+    card: page.locator(`#decision-${decision.id}`),
+    openAt: async (width: number, height: number) => {
+      await page.setViewportSize({ width, height });
+      await page.goto(new URL(`/today/${decision.id}`, page.url()).href);
+    },
+  };
+}
+
+test("a focused link in a question is never hidden behind its pinned answers", async (t, browser) => {
+  const { page, card, openAt } = await openRoutes(t, browser, 3, [
+    ...[1, 2, 3].map((n) => ({
+      kind: "fact" as const,
+      label: `Check ${n}`,
+      value: "It passed after a long wait. ".repeat(8),
+    })),
+    ...[1, 2, 3, 4, 5].map((n) => ({
+      kind: "source" as const,
+      label: `Report ${n}`,
+      url: `https://example.com/${n}`,
+    })),
+  ]);
+  for (const [width, height] of [
+    [1366, 900],
+    [1366, 640],
+    [800, 768],
+  ]) {
+    await openAt(width!, height!);
+    const more = card.getByText("5 more checks");
+    await more.press("Enter");
+    for (let n = 1; n <= 5; n++) {
+      await page.keyboard.press("Tab");
+      const link = card.getByRole("link", { name: `Report ${n}` });
+      assert.ok(await link.evaluate((e) => e === document.activeElement));
+      const [box, answers] = await Promise.all([
+        link.boundingBox(),
+        card.locator(".decision-answers").boundingBox(),
+      ]);
+      assert.ok(
+        box!.y + box!.height <= answers!.y,
+        `Report ${n} at ${width}x${height}`,
+      );
+    }
+  }
+});
+
+test("a question with room to spare shows every option before any scroll", async (t, browser) => {
+  const { card, openAt } = await openRoutes(t, browser, 5, []);
+  await openAt(800, 1000);
+  const answers = card.locator(".decision-answers");
+  await answers.waitFor();
+  const { height, scrolls, blank } = await answers.evaluate((e) => ({
+    height: e.clientHeight,
+    scrolls: e.scrollHeight > e.clientHeight,
+    blank:
+      e.getBoundingClientRect().top -
+      e.previousElementSibling!.getBoundingClientRect().bottom,
+  }));
+  assert.ok(height > 600, `${height}px`);
+  assert.ok(!scrolls || blank < 40, `${blank}px blank above`);
 });
 
 test("a digit never answers with an option that is not on screen", async (t, browser) => {

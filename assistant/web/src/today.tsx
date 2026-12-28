@@ -3,6 +3,7 @@ import {
   createContext,
   type MouseEvent,
   type ReactNode,
+  type RefObject,
   useCallback,
   useContext,
   useEffect,
@@ -1422,6 +1423,9 @@ export function DecisionCard({
       </BottomBar>
     ) : null;
   const { facts, rest } = collapsedFacts(decision.evidence);
+  // Unpinned, the answers have no box of their own, and measure 0.
+  const answersBox = useRef<HTMLDivElement>(null);
+  useMeasuredHeight(answersBox, "--answers-height", today && active);
   // The same question view in Today and on the thread page, under its page's heading level.
   const Heading = today ? "h2" : "h3";
   const questionView = (
@@ -1474,7 +1478,11 @@ export function DecisionCard({
       )}
       {lineage}
       {/* A tap's options stay at the pane's bottom, where there is room, while the rest scrolls. */}
-      <div className="decision-answers" data-tap={tap ? "" : undefined}>
+      <div
+        ref={answersBox}
+        className="decision-answers"
+        data-tap={tap ? "" : undefined}
+      >
         {formView}
         {notices}
         {bottom}
@@ -1549,6 +1557,27 @@ function CardFrame({
   );
 }
 
+/** Keeps `property` on the document at the element's height while `measured`. */
+function useMeasuredHeight(
+  box: RefObject<HTMLElement | null>,
+  property: string,
+  measured: boolean,
+) {
+  useLayoutEffect(() => {
+    const element = box.current;
+    if (!measured || !element) return;
+    const root = document.documentElement;
+    const observer = new ResizeObserver(() =>
+      root.style.setProperty(property, `${element.offsetHeight}px`),
+    );
+    observer.observe(element);
+    return () => {
+      observer.disconnect();
+      root.style.removeProperty(property);
+    };
+  }, [box, property, measured]);
+}
+
 /**
  * The question's bottom: its message bar or Answer button, kept in view at the bottom of the
  * pane, and above a phone's on-screen keyboard. `measured`: its height lifts the Undo bar clear.
@@ -1561,22 +1590,7 @@ function BottomBar({
   children: ReactNode;
 }) {
   const bar = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const element = bar.current;
-    if (!measured || !element) return;
-    const root = document.documentElement;
-    const observer = new ResizeObserver(() =>
-      root.style.setProperty(
-        "--message-bar-height",
-        `${element.offsetHeight}px`,
-      ),
-    );
-    observer.observe(element);
-    return () => {
-      observer.disconnect();
-      root.style.removeProperty("--message-bar-height");
-    };
-  }, [measured]);
+  useMeasuredHeight(bar, "--message-bar-height", measured);
   return (
     <div ref={bar} className="decision-bottom">
       {children}
@@ -2603,6 +2617,14 @@ export function Today({
       pane.focus();
     }
   });
+  // "Show all" goes as it is followed: the page's heading takes the focus that went with it.
+  const wasFilter = useRef(filter);
+  useLayoutEffect(() => {
+    const cleared = wasFilter.current !== null && filter === null;
+    wasFilter.current = filter;
+    if (cleared && document.activeElement === document.body)
+      heading.current?.focus({ preventScroll: true });
+  }, [filter]);
   // A row followed on a phone remembers where the list was; Back returns there.
   const cameFromList = useRef(false);
   const prior = useRef({ view, addressed });

@@ -3723,7 +3723,7 @@ agents then keep those repositories' tasks in cab. Today shows the open question
 no snooze hides in one Needs you section, in the order above, and the Tasks page shows every task:
 those under way, stopped, up next, held, then finished today. Each task's row says its
 stage, repository, pull request and time. The page also shows as a board, with a column for Up next,
-Building, In review, Ready and Finished today: a stopped task stays in the column it stopped in, held
+Building, In review, Ready and Finished today: a stopped task stays in the column it stopped in, and held
 tasks sit at the bottom of Up next. Cards cannot be moved
 by hand. With no choice made a desktop or tablet width opens on the board and a phone on the list,
 and the browser remembers a choice. The navigation lists the repositories, each

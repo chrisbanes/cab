@@ -122,7 +122,10 @@ export function Navigation({
                       }
                     >
                       <Folder aria-hidden="true" size={16} />
-                      <span className="nav-repository">
+                      <span
+                        className="nav-repository"
+                        title={repositoryLabel(one)}
+                      >
                         {repositoryLabel(one)}
                       </span>
                       {waiting > 0 && (
