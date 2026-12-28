@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Locator } from "playwright";
 import {
+  cleanup,
   browserTest as test,
   createFixture,
   fakeMcpClients,
@@ -16,8 +17,8 @@ import {
 test("Connect agent sets up an agent on this machine only after confirming, and shows another machine's token once", async (t, browser) => {
   const home = await mkdtemp(join(tmpdir(), "cab-host-home-"));
   const bin = await mkdtemp(join(tmpdir(), "cab-host-bin-"));
-  t.after(() => rm(home, { recursive: true, force: true }));
-  t.after(() => rm(bin, { recursive: true, force: true }));
+  cleanup(t, () => rm(home, { recursive: true, force: true }));
+  cleanup(t, () => rm(bin, { recursive: true, force: true }));
   await fakeMcpClients(bin);
   const f = await createFixture(t, undefined, undefined, undefined, {
     home,

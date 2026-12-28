@@ -29,7 +29,9 @@ bundles the web app into `dist/assistant/public`, which the compiled CLI serves.
 ## Tests
 
 `npm run test:built` runs the compiled test of every `assistant/test/**/*.test.ts`
-source and fails if one is not built, so stale output never runs. Two profiles:
+source and fails if one is not built, so stale output never runs. A test fails after 2
+minutes; a file still running after 10, such as one whose tests left a server open, is
+named and the run stops as failed. Two profiles:
 
 ```sh
 npm run test:built                       # chromium (default): every case

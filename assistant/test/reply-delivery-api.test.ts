@@ -21,7 +21,12 @@ import {
 } from "../server/contracts.js";
 import { Replies, replyText, replyWindowMs } from "../server/replies.js";
 import type { QuestionForm } from "../server/questions.js";
-import { createFixture, recordingPush, sessionClient } from "./fixtures.js";
+import {
+  cleanup,
+  createFixture,
+  recordingPush,
+  sessionClient,
+} from "./fixtures.js";
 
 const api = "/api/assistant/v1";
 const environmentId = "env-local";
@@ -33,7 +38,7 @@ const minute = 60_000;
  */
 async function fakeT3(t: TestContext) {
   const dir = await mkdtemp(join(tmpdir(), "cab-fake-t3-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  cleanup(t, () => rm(dir, { recursive: true, force: true }));
   const baseDir = join(dir, "base");
   await mkdir(join(baseDir, "userdata"), { recursive: true });
   await writeFile(

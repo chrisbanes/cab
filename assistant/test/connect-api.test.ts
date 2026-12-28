@@ -20,6 +20,7 @@ import {
 } from "../server/contracts.js";
 import { type McpClient, shellWord } from "../server/mcp-setup.js";
 import {
+  cleanup,
   createFixture,
   fakeMcpClients,
   sessionClient,
@@ -57,7 +58,7 @@ async function setup(
 ) {
   const temp = async (prefix: string) => {
     const dir = await mkdtemp(join(tmpdir(), prefix));
-    t.after(() => rm(dir, { recursive: true, force: true }));
+    cleanup(t, () => rm(dir, { recursive: true, force: true }));
     return dir;
   };
   const home = await temp("cab-host-home-");
