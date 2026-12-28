@@ -411,7 +411,7 @@ fixed application dimensions.
     each scrolling on its own.
   - **720–1099px:** a compact header with the alerts bell and a Menu that holds the
     navigation and Sign out, then the list (260–320px) and the question pane.
-  - **Below 720px, on a phone, and in a menu-bar window:** the same header, then the
+  - **Below 720px and on a phone:** the same header, then the
     list over the tab bar, or one question, never both. An open question's Back, Snooze and "⋯"
     take the header in place of the sign, the bell and Menu, and it has no tab bar. The question starts with a 44px "‹ Today" Back link
     that returns to the list where it was left, and its action row is fixed at the
