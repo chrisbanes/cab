@@ -62,7 +62,7 @@ export async function until(
   }
 }
 
-const cleanups = new WeakMap<object, (() => Promise<unknown>)[]>();
+const cleanups = new WeakMap<object, (() => unknown)[]>();
 
 /**
  * Runs `undo` after the test: the last registered first, and each one even when another fails. Plain
@@ -71,7 +71,7 @@ const cleanups = new WeakMap<object, (() => Promise<unknown>)[]>();
  */
 export function cleanup(
   t: Pick<TestContext, "after">,
-  undo: () => Promise<unknown>,
+  undo: () => unknown,
 ): void {
   const registered = cleanups.get(t);
   if (registered) {
@@ -83,7 +83,11 @@ export function cleanup(
   t.after(async () => {
     const failures: unknown[] = [];
     for (const run of undos.reverse())
-      await run().catch((error) => failures.push(error));
+      try {
+        await run();
+      } catch (error) {
+        failures.push(error);
+      }
     if (failures.length) throw new AggregateError(failures, "Cleanup failed");
   });
 }
@@ -423,7 +427,8 @@ export function browserTest(
         : false,
     timeout: 60_000,
   }, async (t) => {
-    const browser = await chromium.launch();
+    // Playwright's own handler closes the browser but keeps the process, so the runner couldn't stop it.
+    const browser = await chromium.launch({ handleSIGTERM: false });
     t.after(() => browser.close());
     await run(t, browser);
   });

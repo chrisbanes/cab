@@ -29,7 +29,7 @@ export function parseProfile(args) {
 }
 
 /**
- * Runs `files` and reports whether they all passed. Node's test timeout can't end a file whose tests
+ * Runs `files`, and exits with 1 unless they all passed. Node's test timeout can't end a file whose tests
  * are done but which something left open, such as a server, keeps alive, or whose event loop is blocked;
  * a file still running after `fileTimeoutMs` is named and the run stopped. The slowest file takes about
  * 5 minutes in CI.
@@ -61,7 +61,8 @@ export async function runTests(files, fileTimeoutMs = 10 * 60_000) {
     passed = false;
   });
   for await (const text of events.compose(spec)) process.stdout.write(text);
-  return passed;
+  // Exits rather than waiting: a stopped file can ignore SIGTERM, or leave a child holding its output.
+  if (!passed) process.stdout.write("", () => process.exit(1));
 }
 
 if (
@@ -72,5 +73,5 @@ if (
   const files = testFiles();
   console.log(`Test selection: profile=${profile} files=${files.length}`);
   process.env.CAB_TEST_PROFILE = profile;
-  if (!(await runTests(files))) process.exitCode = 1;
+  await runTests(files);
 }
