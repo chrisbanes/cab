@@ -3320,7 +3320,7 @@ kbd {
 }
 
 /* The Mac app's popover (mac-popover.tsx): the page is as tall as its content, on the system's
-   glass, which the app draws. It is a phone's width with a pointer and a keyboard. */
+   glass, which the app draws. It is a phone's width, so its controls are a phone's 44px. */
 :is(html, body):has(.mac-popover) {
   background: none;
   scrollbar-width: none;
@@ -3372,10 +3372,10 @@ kbd {
   display: flex;
 }
 
-/* A pointer's sizes, not a phone's. */
-.mac-popover .decision-tools .tool {
-  min-width: 28px;
-  min-height: 28px;
+.mac-popover [data-slot="button"],
+.mac-popover .control {
+  min-width: 44px;
+  min-height: 44px;
 }
 
 .mac-popover .decision[data-today] .decision-title {
@@ -3383,7 +3383,7 @@ kbd {
 }
 
 .mac-popover .decision .decision-option {
-  min-height: 0;
+  min-height: 44px;
   padding: 10px var(--space-12);
   border-radius: 12px;
 }
@@ -3406,15 +3406,9 @@ kbd {
 }
 
 .mac-popover .message-bar > textarea {
-  min-height: 32px;
-  padding: 6px 0;
+  padding: 12px 0;
   font-size: 14px;
   line-height: 20px;
-}
-
-.mac-popover .message-send {
-  width: 32px;
-  height: 32px;
 }
 
 .popover-others {
@@ -3433,7 +3427,7 @@ kbd {
 }
 
 .mac-popover .menu-item {
-  min-height: 36px;
+  min-height: 44px;
   font-size: 14px;
 }
 

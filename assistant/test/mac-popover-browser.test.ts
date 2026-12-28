@@ -233,6 +233,49 @@ test("an ended session asks for sign-in in the Mac popover, shows no old questio
   await until(async () => (await sent(page, "lit")).at(-1)?.lit === false);
 });
 
+test("every control in the Mac popover is at least 44px high", async (t, browser) => {
+  const f = await createFixture(t);
+  const web = await f.startWeb();
+  const first = await asked(f, choiceForm, "Who is the guide for?");
+  const words = await asked(f, wordsForm, "Name the mode");
+  const page = await openPopover(browser, web.origin);
+  const tall = async (where: string) => {
+    const boxes = await page
+      .locator("button, summary, a, textarea, select, input")
+      .evaluateAll((controls) =>
+        controls
+          // A drawn radio button's row is what is pressed.
+          .map((c) => c.closest("label.decision-option") ?? c)
+          .filter((c) => c.checkVisibility())
+          .map(
+            (c) =>
+              [
+                c.getAttribute("aria-label") ?? c.textContent ?? c.id,
+                c.getBoundingClientRect().height,
+              ] as const,
+          ),
+      );
+    assert.ok(boxes.length > 0, where);
+    assert.deepEqual(
+      boxes.filter(([, height]) => height < 44),
+      [],
+      where,
+    );
+  };
+  await tall("sign-in");
+  await signInPopover(page, web.password);
+  await page.locator(`#decision-${first}`).waitFor();
+  await tall("a choice");
+  await page.keyboard.press("s");
+  await page.getByRole("menuitem").first().waitFor();
+  await tall("the Snooze menu");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("1");
+  await page.locator(`#decision-${words} textarea`).waitFor();
+  await page.locator(".undo-bar[data-shown]").waitFor();
+  await tall("words and the Undo bar");
+});
+
 /** Both pages of the Mac app, which share one session, signed in through the window. */
 async function openApp(
   browser: Browser,
