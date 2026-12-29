@@ -116,6 +116,7 @@ test("Escape in an open disclosure on Today closes it, and only the next Escape 
   const { f, web, page } = await signedInPage(t, browser);
   const [id] = await asked(f, ["Ship it?"]);
   assert.ok(id);
+  const sent = posted(page);
   await page.goto(`${web.origin}/today/${id}`);
   await page
     .locator(`#decision-${id}`)
@@ -135,6 +136,9 @@ test("Escape in an open disclosure on Today closes it, and only the next Escape 
   assert.equal(await bar.count(), 1);
   await page.keyboard.press("Escape");
   await bar.waitFor({ state: "detached" });
+  // Past the window: a bar that had only run out would have sent the answer.
+  await page.waitForTimeout(5500);
+  assert.deepEqual(sent, []);
   assert.equal(stored(f, id).status, "open");
 });
 
@@ -149,6 +153,10 @@ test("Escape in an open next-step prompt closes it, and only the next Escape tak
   f.runtime.reply(1, "Done.");
   const { id } = f.db.prepare("SELECT id FROM tasks").get() as { id: string };
   await untilTaskWorkSettles(f, id);
+  const sent: string[] = [];
+  page.on("request", (r) => {
+    if (r.url().endsWith("/choose")) sent.push(r.url());
+  });
   await page.goto(`${web.origin}/today`);
   await page.locator('[id^="today-row-"]').click();
   const group = page.getByRole("group", { name: "Next steps" });
@@ -167,6 +175,8 @@ test("Escape in an open next-step prompt closes it, and only the next Escape tak
   assert.equal(await sending.count(), 1);
   await page.keyboard.press("Escape");
   await sending.waitFor({ state: "detached" });
+  await page.waitForTimeout(5500);
+  assert.deepEqual(sent, []);
 });
 
 test("an Undo window runs on across pages, where Undo and Escape take back the latest action first", async (t, browser) => {

@@ -605,7 +605,9 @@ function KeyList({ view }: { view: TodayView }) {
       <dt>
         <kbd>Esc</kbd>
       </dt>
-      <dd>Close a menu, leave the message bar, then Undo</dd>
+      <dd>
+        Close a menu, leave the message bar, close an open section, then Undo
+      </dd>
     </dl>
   );
 }
