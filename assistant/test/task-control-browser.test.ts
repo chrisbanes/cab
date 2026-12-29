@@ -117,6 +117,63 @@ test("each button works from the list at phone width, which never scrolls sidewa
   );
 });
 
+test("a refused Resume keeps its reason when the list was out of date at the press", async (t, browser) => {
+  const { page, f } = await oneRepository(t, browser);
+  const { repositories } = f.service;
+  const { credential } = f.service.credentials.issue({
+    name: "Other lead",
+    scope: "read-write",
+  });
+  await button(page, "Stop", "Fix the sign").click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Stop task" })
+    .click();
+  await button(page, "Resume", "Fix the sign").waitFor();
+  // Hold every reread, so the list on screen never hears of the clashing task.
+  const reads = "**/today";
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(reads, async (route) => {
+    await held;
+    // A read the page gave up on can't go on.
+    await route.continue().catch(() => {});
+  });
+  const clashing = (
+    await repositories.addTask(
+      credential.id,
+      {
+        commandId: randomUUID(),
+        repository: "octo/alpha",
+        title: "Repaint the sign",
+        stage: "working",
+        files: ["sign.ts"],
+      },
+      f.service.access(),
+      () => {},
+    )
+  ).response.task;
+  const answered = page.waitForResponse((r) => r.url().endsWith("/resume"));
+  await button(page, "Resume", "Fix the sign").click();
+  await answered;
+  release();
+  const reason = page.getByText(/^Not resumed: .*“Repaint the sign”/);
+  await page.getByText("Repaint the sign", { exact: true }).first().waitFor();
+  await reason.waitFor();
+  assert.equal(await reason.count(), 1);
+  // Once the clashing task moves on, the reason is out of date.
+  await repositories.updateTask(
+    clashing.id,
+    credential.id,
+    { stage: "reviewing" },
+    f.service.access(),
+    () => {},
+  );
+  await reason.waitFor({ state: "detached" });
+});
+
 test("on touch every button, dropdown and text field is at least 44px high on each page", async (t, browser) => {
   const { f, web } = await oneRepository(t, browser);
   const { thread } = (
