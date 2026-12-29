@@ -7,6 +7,7 @@ import type {
 import type { AssistantClient } from "./assistant-api.js";
 import { Button, InlineText } from "./components.js";
 import { plainText } from "./inline-markdown.js";
+import { closeDisclosure } from "./pending-actions.js";
 import { useCommand } from "./today.js";
 import { UndoNotice, useUndoWindow } from "./undo-window.js";
 import "./assistant.css";
@@ -102,7 +103,7 @@ export function NextSteps({
         // Handled here, so the app's Escape doesn't also undo a decision's action.
         if (event.key === "Escape" && undo.pending) {
           event.preventDefault();
-          cancel();
+          if (!closeDisclosure(event.target)) cancel();
         }
       }}
     >
