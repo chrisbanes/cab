@@ -7,6 +7,7 @@ import {
   signedInPage,
   signIn,
   until,
+  untilTaskWorkSettles,
 } from "./fixtures.js";
 
 /** Asks one yes-or-no question for each label from an outside agent; returns their ids. */
@@ -110,6 +111,73 @@ function posted(page: Page) {
   });
   return paths;
 }
+
+test("Escape in an open disclosure on Today closes it, and only the next Escape undoes", async (t, browser) => {
+  const { f, web, page } = await signedInPage(t, browser);
+  const [id] = await asked(f, ["Ship it?"]);
+  assert.ok(id);
+  const sent = posted(page);
+  await page.goto(`${web.origin}/today/${id}`);
+  await page
+    .locator(`#decision-${id}`)
+    .getByRole("button", { name: "Yes" })
+    .click();
+  const bar = undoBar(page);
+  await bar.waitFor();
+  const help = page.locator("details.key-help");
+  const summary = help.locator("summary");
+  await summary.click();
+  await page.keyboard.press("Escape");
+  assert.equal(await help.getAttribute("open"), null);
+  assert.equal(
+    await summary.evaluate((el) => el === document.activeElement),
+    true,
+  );
+  assert.equal(await bar.count(), 1);
+  await page.keyboard.press("Escape");
+  await bar.waitFor({ state: "detached" });
+  // Past the window: a bar that had only run out would have sent the answer.
+  await page.waitForTimeout(5500);
+  assert.deepEqual(sent, []);
+  assert.equal(stored(f, id).status, "open");
+});
+
+test("Escape in an open next-step prompt closes it, and only the next Escape takes the step back", async (t, browser) => {
+  const { f, web, page } = await signedInPage(t, browser);
+  await page.getByRole("link", { name: "New thread" }).click();
+  await page.getByLabel("Message").fill("Add the export");
+  await page.getByRole("button", { name: "Send" }).click();
+  await until(() => f.runtime.turns === 1);
+  const steps = [{ label: "Write the tests", prompt: "Write tests." }];
+  assert.equal(f.runtime.offerNextSteps(1, { steps }).success, true);
+  f.runtime.reply(1, "Done.");
+  const { id } = f.db.prepare("SELECT id FROM tasks").get() as { id: string };
+  await untilTaskWorkSettles(f, id);
+  const sent: string[] = [];
+  page.on("request", (r) => {
+    if (r.url().endsWith("/choose")) sent.push(r.url());
+  });
+  await page.goto(`${web.origin}/today`);
+  await page.locator('[id^="today-row-"]').click();
+  const group = page.getByRole("group", { name: "Next steps" });
+  await group.getByRole("button", { name: "Write the tests" }).click();
+  const sending = group.getByText("Sending “Write the tests”…");
+  await sending.waitFor();
+  const prompt = group.locator("details.next-step-prompt");
+  const summary = prompt.locator("summary");
+  await summary.click();
+  await page.keyboard.press("Escape");
+  assert.equal(await prompt.getAttribute("open"), null);
+  assert.equal(
+    await summary.evaluate((el) => el === document.activeElement),
+    true,
+  );
+  assert.equal(await sending.count(), 1);
+  await page.keyboard.press("Escape");
+  await sending.waitFor({ state: "detached" });
+  await page.waitForTimeout(5500);
+  assert.deepEqual(sent, []);
+});
 
 test("an Undo window runs on across pages, where Undo and Escape take back the latest action first", async (t, browser) => {
   const { f, web, page } = await signedInPage(t, browser);

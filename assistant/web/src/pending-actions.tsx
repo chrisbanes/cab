@@ -181,6 +181,17 @@ export function storedActions(): ActionRecord[] {
 const editable =
   "input:not([type=radio]):not([type=checkbox]), textarea, select, [contenteditable], dialog, [role=dialog]";
 
+/** Closes the open disclosure around `target`, if any, and puts focus back on its summary. */
+export function closeDisclosure(target: EventTarget | null) {
+  const open = (target as Element | null)?.closest?.<HTMLDetailsElement>(
+    "details[open]",
+  );
+  if (!open) return false;
+  open.open = false;
+  open.querySelector("summary")?.focus();
+  return true;
+}
+
 /**
  * Answers, dismissals and snoozes started anywhere in the app (design/DESIGN.md "Today"). Each
  * is recorded in this tab's storage, then waits five seconds for Undo while the operator carries
@@ -543,12 +554,13 @@ export function PendingActionsProvider({
     }
   }, [today, api]);
 
-  // Escape undoes once nothing nearer handled it: an open menu, then a text field, come first.
+  // Escape undoes once nothing nearer handled it: an open menu, then a text field, then an open
+  // disclosure, come first.
   useEffect(() => {
     const pressed = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
       if ((event.target as Element | null)?.closest?.(editable)) return;
-      if (api.undo()) event.preventDefault();
+      if (closeDisclosure(event.target) || api.undo()) event.preventDefault();
     };
     document.addEventListener("keydown", pressed);
     return () => document.removeEventListener("keydown", pressed);

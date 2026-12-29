@@ -376,7 +376,8 @@ fixed application dimensions.
   question from anywhere on the page outside a field. J, K and the digits do nothing with
   Ctrl, Alt or Meta held, in a text field (text input, textarea, select, contenteditable) or
   in an open menu, and J and K do nothing in dialogs. Escape closes an open menu first, then
-  leaves a text field, then undoes the latest action. A "?" button beside the Today heading
+  leaves a text field, then closes the open disclosure holding focus (focus returns to its
+  summary), then undoes the latest action. A "?" button beside the Today heading
   lists the keys from 761px; phones have no keys. In the Mac app, in its window's Today and its
   popover, S opens Snooze (or ends one) and D dismisses the open question, where the digits
   would work. In the popover Escape closes an open menu, then the popover, from a text field
