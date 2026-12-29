@@ -254,6 +254,24 @@ test("a request that never settles delays the Mac popover's next alert, and does
   assert.equal((await sent(page, "alert"))[0]?.id, id);
 });
 
+test("a read of Today that never settles is abandoned, and a later poll still alerts the Mac app", async (t, browser) => {
+  const f = await createFixture(t);
+  const web = await f.startWeb();
+  const id = await asked(f, choiceForm, "Ship tonight?", Date.now() + 60_000);
+  const page = await openPopover(browser, web.origin);
+  let reads = 0;
+  await page.route("**/api/**/today", (route) => {
+    reads += 1;
+    if (reads > 1) return route.continue();
+  });
+  await signInPopover(page, web.password);
+  await until(() => reads > 0);
+  // Polls every 5s rather than 30s while open.
+  await tell(page, "shown");
+  await until(async () => (await sent(page, "alert")).length > 0, 20_000);
+  assert.equal((await sent(page, "alert"))[0]?.id, id);
+});
+
 test("an ended session asks for sign-in in the Mac popover, shows no old question and puts out the light", async (t, browser) => {
   const f = await createFixture(t);
   const web = await f.startWeb();

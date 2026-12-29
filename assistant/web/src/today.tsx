@@ -137,6 +137,8 @@ import "./assistant.css";
 import { macMode } from "./mac-app.js";
 
 const pollMs = 5000;
+/** One poll runs at a time, so a read that never settles would end polling and the Mac alerts. */
+const readTimeoutMs = 10_000;
 
 /**
  * Answers that start as the form preselects: chosen options, prefilled text. A form with a
@@ -2268,7 +2270,10 @@ export function TodayReadProvider({
   children: ReactNode;
 }) {
   const loader = useCallback(
-    (signal: AbortSignal) => client.readToday(signal),
+    (signal: AbortSignal) =>
+      client.readToday(
+        AbortSignal.any([signal, AbortSignal.timeout(readTimeoutMs)]),
+      ),
     [client],
   );
   const resource = useResource<AssistantTodayResponse>(scope, loader);
