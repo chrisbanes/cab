@@ -157,8 +157,12 @@ export function TaskControls({
   const [refusal, setRefusal] = useState<{
     button: TaskButton;
     reasons: readonly MayReason[];
-    standing: string;
+    /** The list at the answer; `standing` is taken from the first one after it. */
+    seen: readonly AssistantRepositoryTask[];
+    standing: string | null;
   } | null>(null);
+  const latest = useRef(tasks);
+  latest.current = tasks;
   /** What a refusal by `reasons` rests on: the blockers, and where the tasks named are. */
   const standing = (
     blockers: AssistantRepositoryTask["blockers"],
@@ -198,7 +202,8 @@ export function TaskControls({
         setRefusal({
           button,
           reasons: done.refusal,
-          standing: standing(done.task.blockers, done.refusal),
+          seen: latest.current,
+          standing: null,
         });
     } catch (error) {
       setFailure(failureNote(error));
@@ -209,8 +214,16 @@ export function TaskControls({
   };
   const buttons = taskButtons(task);
   const note = controlNote(task);
+  // The list at the press may be out of date, so it can't say what the refusal rests on.
+  if (refusal && refusal.standing === null && refusal.seen !== tasks)
+    setRefusal({
+      ...refusal,
+      standing: standing(task.blockers, refusal.reasons),
+    });
   const refused =
-    refusal && refusal.standing === standing(task.blockers, refusal.reasons)
+    refusal &&
+    (refusal.standing === null ||
+      refusal.standing === standing(task.blockers, refusal.reasons))
       ? refusedNote(refusal.button, refusal.reasons)
       : refusalNote(task);
   const links = task.wake?.links ?? task.threadLinks;
