@@ -23,14 +23,16 @@ function PromptDisclosure({
   prompt: string;
 }) {
   return (
-    <details className="next-step-prompt">
+    <details className="fold next-step-prompt">
       <summary aria-label={`${summary}: ${plainText(label)}`}>
         {summary}
       </summary>
-      <p className="metadata muted">The agent wrote this prompt.</p>
-      <p className="body next-step-prompt-text">
-        <InlineText text={prompt} />
-      </p>
+      <div>
+        <p className="metadata muted">The agent wrote this prompt.</p>
+        <p className="body next-step-prompt-text">
+          <InlineText text={prompt} />
+        </p>
+      </div>
     </details>
   );
 }
@@ -167,11 +169,13 @@ export function ChosenStep({
           Withheld: cab can't show this prompt safely.
         </p>
       ) : (
-        <details className="next-step-prompt">
+        <details className="fold next-step-prompt">
           <summary>The agent wrote this prompt</summary>
-          <p className="body next-step-prompt-text">
-            <InlineText text={chosen.prompt} />
-          </p>
+          <div>
+            <p className="body next-step-prompt-text">
+              <InlineText text={chosen.prompt} />
+            </p>
+          </div>
         </details>
       )}
     </>

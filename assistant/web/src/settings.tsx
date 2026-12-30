@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronUp, CircleDashed, Plus, X } from "lucide-react";
+import { ChevronDown, CircleDashed, Plus, X } from "lucide-react";
 import {
   type FormEvent,
   type ReactNode,
@@ -968,11 +968,7 @@ function CredentialRow({
           aria-controls={`${more}-details`}
           onClick={() => setOpen(!open)}
         >
-          {open ? (
-            <ChevronUp aria-hidden="true" />
-          ) : (
-            <ChevronDown aria-hidden="true" />
-          )}
+          <ChevronDown aria-hidden="true" className="fold-chevron" />
         </IconButton>
       </div>
       {refused && (
@@ -981,72 +977,83 @@ function CredentialRow({
         </Alert>
       )}
       {/* Kept while folded, so sources checked but not saved stay. */}
-      <div id={`${more}-details`} className="settings-more" hidden={!open}>
-        <p className="metadata">{credentialDates(credential)}</p>
-        <p className="metadata">
-          {credentialInterruptions(credential.interruptions)}
-        </p>
-        {active && (
-          <CredentialSources
-            // A saved change re-keys it, so its boxes start from what was saved.
-            key={credential.apps.join()}
-            client={client}
-            session={session}
-            credential={credential}
-            onSaved={onSaved}
-          />
-        )}
-        {(active || connection) && (
-          <div className="decision-actions">
-            {connection && (
-              <Button
-                type="button"
-                variant="secondary"
-                disabled={busy}
-                aria-label={
-                  connection.where === "host"
-                    ? `Disconnect ${credential.name} on this machine`
-                    : `Disconnect ${credential.name}`
-                }
-                onClick={(event) =>
-                  onAsk(
-                    connection.where === "host"
-                      ? {
-                          kind: "host",
-                          action: "disconnect",
-                          client: connection.client,
-                          credentialId: credential.id,
-                        }
-                      : {
-                          kind: "remote",
-                          credential,
-                          client: connection.client,
-                        },
-                    event.currentTarget,
-                  )
-                }
-              >
-                Disconnect
-              </Button>
+      <div
+        id={`${more}-details`}
+        className="fold"
+        data-open={open || undefined}
+      >
+        <div>
+          <div className="settings-more">
+            <p className="metadata">{credentialDates(credential)}</p>
+            <p className="metadata">
+              {credentialInterruptions(credential.interruptions)}
+            </p>
+            {active && (
+              <CredentialSources
+                // A saved change re-keys it, so its boxes start from what was saved.
+                key={credential.apps.join()}
+                client={client}
+                session={session}
+                credential={credential}
+                onSaved={onSaved}
+              />
             )}
-            {active &&
-              // Disconnecting a remote one revokes it; a host one can be revoked even
-              // when cab can't run its agent to disconnect it.
-              connection?.where !== "remote" && (
-                <Button
-                  type="button"
-                  variant="destructive"
-                  disabled={busy}
-                  aria-label={`Revoke ${credential.name}`}
-                  onClick={(event) =>
-                    onAsk({ kind: "revoke", credential }, event.currentTarget)
-                  }
-                >
-                  Revoke
-                </Button>
-              )}
+            {(active || connection) && (
+              <div className="decision-actions">
+                {connection && (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    disabled={busy}
+                    aria-label={
+                      connection.where === "host"
+                        ? `Disconnect ${credential.name} on this machine`
+                        : `Disconnect ${credential.name}`
+                    }
+                    onClick={(event) =>
+                      onAsk(
+                        connection.where === "host"
+                          ? {
+                              kind: "host",
+                              action: "disconnect",
+                              client: connection.client,
+                              credentialId: credential.id,
+                            }
+                          : {
+                              kind: "remote",
+                              credential,
+                              client: connection.client,
+                            },
+                        event.currentTarget,
+                      )
+                    }
+                  >
+                    Disconnect
+                  </Button>
+                )}
+                {active &&
+                  // Disconnecting a remote one revokes it; a host one can be revoked even
+                  // when cab can't run its agent to disconnect it.
+                  connection?.where !== "remote" && (
+                    <Button
+                      type="button"
+                      variant="destructive"
+                      disabled={busy}
+                      aria-label={`Revoke ${credential.name}`}
+                      onClick={(event) =>
+                        onAsk(
+                          { kind: "revoke", credential },
+                          event.currentTarget,
+                        )
+                      }
+                    >
+                      Revoke
+                    </Button>
+                  )}
+              </div>
+            )}
           </div>
-        )}
+        </div>
       </div>
     </li>
   );

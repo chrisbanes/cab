@@ -1633,6 +1633,14 @@ test("a focused link in a question is never hidden behind its pinned answers", a
     await openAt(width!, height!);
     const more = card.getByText("5 more checks");
     await more.press("Enter");
+    // Open in full, so there is room to scroll to each link.
+    await page.waitForFunction(
+      () =>
+        getComputedStyle(
+          document.querySelector(".decision-more[open]") as Element,
+          "::details-content",
+        ).overflow === "visible",
+    );
     for (const name of [
       ...[1, 2, 3, 4, 5].map((n) => `Report ${n}`),
       "About: Pick a route",
@@ -3569,7 +3577,7 @@ test("a section folds by pointer and keyboard, J and K skip it, and this browser
 
   await holding.click();
   await expanded("Holding up work", false);
-  assert.equal(await row(held).isVisible(), false);
+  await row(held).waitFor({ state: "hidden" });
   await holding.press("Enter");
   await expanded("Holding up work", true);
   await row(held).waitFor();
@@ -3610,6 +3618,102 @@ test("a section folds by pointer and keyboard, J and K skip it, and this browser
   await page.getByText("The other decisions are in folded sections.").waitFor();
   assert.equal(new URL(page.url()).pathname, "/today");
   assert.equal(await openDecisions(page).filter({ visible: true }).count(), 0);
+});
+
+test("folds move open and shut, hold no focus while shut, and change at once under reduced motion", async (t, browser) => {
+  const { f, web, page } = await signedInPage(t, browser);
+  const { credential } = f.service.credentials.issue({
+    name: "Build bot",
+    scope: "read-write",
+  });
+  const { response } = await f.service.assistant.askFromOutside(
+    credential.id,
+    {
+      commandId: randomUUID(),
+      question: "Rename the branch?",
+      evidence: [
+        ...[1, 2, 3, 4].map((n) => ({
+          kind: "fact" as const,
+          label: `Check ${n}`,
+          value: "Passed",
+        })),
+        { kind: "source", label: "Report", url: "https://example.com/report" },
+      ],
+    },
+    f.service.access(),
+    () => {},
+  );
+  await page.goto(`${web.origin}/today`);
+  const row = page.locator(`#today-row-${response.decision.id}`);
+  const link = page.getByRole("link", { name: "Report", includeHidden: true });
+  await row.waitFor();
+  await link.waitFor({ state: "attached" });
+
+  /** How much of the fold shows on each frame after its toggle is clicked, until it settles. */
+  const heights = (toggle: string, fold: string) =>
+    page.evaluate(
+      async ([toggle, fold]) => {
+        const box = document.querySelector<HTMLElement>(fold!)!;
+        const content = box.querySelector<HTMLElement>(":scope > div")!;
+        const summary = box.querySelector<HTMLElement>(":scope > summary");
+        const full = content.offsetHeight;
+        const shown = () => {
+          // The fold clips its content, which never shrinks ahead of it.
+          if (content.offsetHeight !== full) throw Error("content resized");
+          return box.offsetHeight - (summary?.offsetHeight ?? 0);
+        };
+        const seen = [shown()];
+        document.querySelector<HTMLElement>(toggle!)!.click();
+        // Longer than the motion, or than a few frames where there should be none.
+        const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+        const end = performance.now() + (still ? 100 : 500);
+        while (performance.now() < end) {
+          await new Promise(requestAnimationFrame);
+          seen.push(shown());
+        }
+        return seen;
+      },
+      [toggle, fold],
+    );
+  const focusable = (target: typeof link) =>
+    target.evaluate((e: HTMLElement) => {
+      e.focus();
+      return e === document.activeElement;
+    });
+  const folds = [
+    {
+      toggle: '[data-section="waiting"] .today-fold',
+      fold: '[data-section="waiting"] .fold',
+      inside: row,
+      startsOpen: true,
+    },
+    {
+      toggle: ".decision-more > summary",
+      fold: ".decision-more",
+      inside: link,
+      startsOpen: false,
+    },
+  ];
+  for (const reducedMotion of ["no-preference", "reduce"] as const) {
+    await page.emulateMedia({ reducedMotion });
+    for (const { toggle, fold, inside, startsOpen } of folds) {
+      let open = startsOpen;
+      for (let turn = 0; turn < 2; turn++) {
+        const seen = await heights(toggle, fold);
+        open = !open;
+        const from = seen[0]!;
+        const to = seen.at(-1)!;
+        const which = `${toggle}, ${open ? "opening" : "closing"}, ${reducedMotion}`;
+        assert.ok(open ? from === 0 && to > 0 : from > 0 && to === 0, which);
+        assert.equal(
+          seen.some((h) => h > 0 && h < Math.max(from, to)),
+          reducedMotion === "no-preference",
+          `${which}: ${seen}`,
+        );
+        assert.equal(await focusable(inside), open, which);
+      }
+    }
+  }
 });
 
 test("plain Today never goes back to a question whose section was folded while another was open", async (t, browser) => {
