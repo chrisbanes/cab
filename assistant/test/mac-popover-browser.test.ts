@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import type { Browser, BrowserContext, Page, Route } from "playwright";
+import type {
+  Browser,
+  BrowserContext,
+  CDPSession,
+  Page,
+  Route,
+} from "playwright";
 import type { Evidence, QuestionForm } from "../server/questions.js";
 import {
   choiceForm,
@@ -32,7 +38,14 @@ async function asked(
     credential.id,
     {
       commandId: randomUUID(),
-      form: { ...form, questions: [{ ...form.questions[0]!, label }] },
+      form: {
+        ...form,
+        // The label is the first question's, and the card's title.
+        questions: [
+          { ...form.questions[0]!, label },
+          ...form.questions.slice(1),
+        ],
+      },
       evidence,
       ...(deadline ? { deadline: new Date(deadline).toISOString() } : {}),
     },
@@ -737,4 +750,214 @@ test("an unconfirmed End snooze keeps its Retry in the Mac popover while another
   await page.getByRole("button", { name: "End snooze" }).waitFor({
     state: "detached",
   });
+});
+
+/**
+ * The controls under `root` that the keyboard never reached. A control is one by its element or
+ * role, or because a React handler hears it clicked, so a clickable `div` counts.
+ */
+const unreached = (root: Element) =>
+  [root, ...root.querySelectorAll<HTMLElement>("*")]
+    .filter((element) => {
+      const props = Object.entries(element).find(([key]) =>
+        key.startsWith("__reactProps$"),
+      )?.[1] as Record<string, unknown> | undefined;
+      return (
+        !(element as HTMLElement).dataset.reached &&
+        element.checkVisibility() &&
+        // These three only hear the clicks of what they hold, or close a menu that Escape closes.
+        !element.matches(".mac-popover, [role=menu], .menu-scrim") &&
+        (element.matches(
+          'a[href], button, input, select, textarea, summary, [contenteditable], [tabindex]:not([tabindex="-1"]), [role=button], [role=link], [role=menuitem], [role=checkbox], [role=radio], [role=switch], [role=tab]',
+        ) ||
+          !!(props?.onClick ?? props?.onPointerDown ?? props?.onMouseDown))
+      );
+    })
+    .map((element) => element.outerHTML.slice(0, 200));
+
+/** What Chromium tells assistive technology of the focused control, or null once all were visited. */
+async function focusedControl(cdp: CDPSession) {
+  const { result } = await cdp.send("Runtime.evaluate", {
+    expression: `(() => {
+      const focused = document.activeElement;
+      if (focused === document.body || focused.dataset.reached) return null;
+      focused.dataset.reached = "yes";
+      return focused;
+    })()`,
+  });
+  if (!result.objectId) return null;
+  const node = (
+    await cdp.send("Accessibility.getPartialAXTree", {
+      objectId: result.objectId,
+      fetchRelatives: false,
+    })
+  ).nodes[0];
+  assert.ok(node && !node.ignored, "a focused control is hidden from AT");
+  const source = node.name?.sources?.find((s) => s.value && !s.superseded);
+  // A placeholder or tooltip is only what Chromium falls back to when a name is missing.
+  const named =
+    source?.type !== "placeholder" && source?.attribute !== "title"
+      ? String(node.name?.value ?? "")
+      : "";
+  const description = node.description?.value;
+  return `${node.role?.value} "${named}"${description ? `: ${description}` : ""}`;
+}
+
+/**
+ * The controls a keyboard visits, in order, each as assistive technology hears it. Fails when a
+ * control under `root` is not among them.
+ */
+async function walk(
+  page: Page,
+  cdp: CDPSession,
+  key: "Tab" | "ArrowDown",
+  root = "body",
+) {
+  const visited: string[] = [];
+  const visit = async () => {
+    const control = await focusedControl(cdp);
+    if (control) visited.push(control);
+    return control;
+  };
+  // A menu opens on its first item; Tab starts from the page.
+  if (key === "Tab") {
+    await page.locator(".popover-page").focus();
+    await page.keyboard.press(key);
+  }
+  while (await visit()) {
+    // Tab enters a group of radio buttons once; the arrow keys reach the rest of it.
+    if (
+      await page.evaluate(() => document.activeElement?.matches("[type=radio]"))
+    ) {
+      do await page.keyboard.press("ArrowDown");
+      while (await visit());
+    }
+    await page.keyboard.press(key);
+  }
+  const missed = await page.locator(root).evaluate(unreached);
+  assert.deepEqual(missed, [], "controls the keyboard never reaches");
+  await page.evaluate(() => {
+    for (const c of document.querySelectorAll<HTMLElement>("[data-reached]"))
+      delete c.dataset.reached;
+  });
+  return visited;
+}
+
+const matches = (visited: string[], expected: (string | RegExp)[]) => {
+  const shown = `keyboard order:\n${visited.join("\n")}`;
+  assert.equal(visited.length, expected.length, shown);
+  for (const [at, want] of expected.entries())
+    if (typeof want === "string") assert.equal(visited[at], want, shown);
+    else assert.match(visited[at]!, want, shown);
+};
+
+const tools = [
+  'link "Open in thread"',
+  'DisclosureTriangle "Snooze decision"',
+  'button "Dismiss"',
+];
+
+test("every control of a question in the Mac popover has a role and name and is reached by keyboard in order, with the question and its choices exposed", async (t, browser) => {
+  const f = await createFixture(t);
+  const web = await f.startWeb();
+  const facts: Evidence = [
+    ...Array.from({ length: 5 }, (_, n) => ({
+      kind: "fact" as const,
+      label: `Fact ${n + 1}`,
+      value: "Yes",
+    })),
+    { kind: "source", label: "Notes", url: "https://example.com/notes" },
+  ];
+  const audience = choiceForm.questions[0]!;
+  assert.ok(audience.kind === "single-choice");
+  await asked(f, choiceForm, "Who is the guide for?", undefined, facts);
+  await asked(f, wordsForm, "Name the mode");
+  await asked(
+    f,
+    {
+      version: 1,
+      questions: [
+        { ...audience, customAllowed: true },
+        { ...audience, id: "also", kind: "multiple-choice" },
+      ],
+    },
+    "Who gets it first?",
+  );
+  const page = await openPopover(browser, web.origin);
+  await signInPopover(page, web.password);
+  const cdp = await page.context().newCDPSession(page);
+  const exposed = async (question: string, group?: string) => {
+    await page.getByRole("article", { name: question }).waitFor();
+    await page.getByRole("heading", { name: question }).waitFor();
+    if (group) await page.getByRole("group", { name: group }).waitFor();
+  };
+  const header = 'link "Open cab"';
+  const choices = [
+    'button "Every new member Recommended": Separate owner setup.',
+    'button "Team owners": Keep the setup guide.',
+  ];
+
+  // A choice, with others waiting.
+  await exposed("Who is the guide for?", "Who is the guide for?");
+  await page.locator(".decision-more > summary").press("Enter");
+  matches(await walk(page, cdp, "Tab"), [
+    header,
+    ...tools,
+    /^DisclosureTriangle ".*more/,
+    /^link "Notes/,
+    ...choices,
+    /^link ".*Name the mode/,
+    /^link ".*Who gets it first\?/,
+  ]);
+
+  // The menu it opens.
+  await page.locator("[data-snooze] summary").press("Enter");
+  await page.getByRole("menu", { name: "Snooze until" }).waitFor();
+  await page.locator("[role=menuitem]:focus").waitFor();
+  const items = await walk(
+    page,
+    cdp,
+    "ArrowDown",
+    ".action-menu[open] .menu-panel",
+  );
+  assert.ok(items.length > 1);
+  for (const item of items) assert.match(item, /^menuitem ".+"/);
+  await page.keyboard.press("Escape");
+
+  // Answered, with the Undo bar, on a question that asks for words. Time stops, so the bar stays.
+  await page.clock.install();
+  await page.clock.pauseAt(Date.now() + 1000);
+  await page.locator(".popover-page").focus();
+  await page.keyboard.press("1");
+  await exposed("Name the mode");
+  await page.getByRole("textbox", { name: "Name the mode" }).fill("Dusk");
+  matches(await walk(page, cdp, "Tab"), [
+    header,
+    ...tools,
+    'textbox "Name the mode"',
+    'button "Send"',
+    /^link ".*Who gets it first\?/,
+    'button "Undo"',
+  ]);
+
+  // A form of radio buttons and checkboxes.
+  await page.getByRole("link", { name: /Who gets it first/ }).press("Enter");
+  await exposed("Who gets it first?", "Who gets it first?");
+  await page
+    .getByRole("group", { name: "Choose the guide's audience" })
+    .waitFor();
+  const option = (role: string) =>
+    ["Every new member", "Team owners"].map(
+      (name) => new RegExp(`^${role} "${name}( Recommended)?": .+`),
+    );
+  matches(await walk(page, cdp, "Tab"), [
+    header,
+    ...tools,
+    ...option("radio"),
+    'textbox "Your own words"',
+    ...option("checkbox"),
+    'button "Answer"',
+    /^link ".*Name the mode/,
+    'button "Undo"',
+  ]);
 });
