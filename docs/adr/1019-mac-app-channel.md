@@ -7,8 +7,7 @@ status: accepted
 cab gets a Mac app: a window and a menu bar popover, so a question can be answered over
 whatever the operator is doing. It is written in Swift, shows the existing web app in
 `WKWebView`, and is a client of the `cab-assistant` service the operator already runs.
-The window, its menus, the popover, the menu bar item, the global shortcut, the app's own
-Settings, notifications, the Dock badge and opening at login are built in
+The window, its menus, the popover, the menu bar item, the global shortcut, notifications, the Dock badge and opening at login are built in
 [`mac/`](../../mac/README.md). The workflow that signs, notarizes and publishes the cask is
 written and has never run, so no release exists. Delivery is
 [#2112](https://github.com/chrisbanes/cab/issues/2112). The app does not gate the npm
@@ -16,14 +15,19 @@ release ([ADR-1011](1011-packaging-and-distribution.md)).
 
 ## Decision
 
-- **Swift draws the Mac parts; React draws cab.** Swift owns the window, sidebar, toolbar,
-  menus, menu bar item, global shortcut, Dock badge and notifications. The web app draws the
-  question list, the open question, the task board and the popover's content, from the same
-  components the browser and phone use. In the app it leaves out its own navigation.
+- **Swift owns the Mac parts; React draws cab.** Swift owns the window, menus, menu bar item,
+  global shortcut, Dock badge and notifications. The web app fills the window, navigation
+  included, and draws the popover's content, from the same components the browser and phone use.
+  The window has no title bar or toolbar: its buttons sit in the page's top row, and the page
+  tells Swift when that row is pressed, to move or zoom the window.
+- **One Settings page.** ⌘, opens cab's Settings, whose "This Mac" section shows the app's own
+  settings: the shortcut, alerts, opening at login and the service's address. Swift keeps and
+  changes them; the page shows what Swift last said. Only the address has a native window,
+  because it is needed when there is no page.
 - **The app is a thin client.** It bundles no Node and does not install, start, stop or
   upgrade the service. Quitting it leaves the service running.
 - **The service can be on another Mac.** The app asks for its address on first run, Settings
-  change it, and it defaults to the service on the same Mac. Plain HTTP is for loopback only.
+  and the cab menu change it, and it defaults to the service on the same Mac. Plain HTTP is for loopback only.
   Any other address is HTTPS and one the service lists with `--origin`: the service listens
   on loopback only, so a proxy such as `tailscale serve` makes it reachable. Sign-in is per
   address, and after a change nothing from the old address is shown.
@@ -49,7 +53,8 @@ release ([ADR-1011](1011-packaging-and-distribution.md)).
   its own checks of the screens it shows.
 - The app and the service upgrade separately, so an app can meet an older or newer service.
   The web app comes from the service, which keeps the difference to the messages between the
-  page and Swift.
+  page and Swift. With a service from before the page drew the app's navigation, only the menus
+  move between pages.
 
 ## Unproved
 
@@ -66,6 +71,8 @@ keeps the web app.
 
 ## Considered options
 
+- **A native sidebar, toolbar and Settings window.** Rejected after building them: the sidebar
+  repeated the web app's without its sign, counts and repositories, and there were two Settings.
 - **Electron.** Rejected: it keeps everything in TypeScript and in the engine the tests use,
   but ships a browser of several hundred megabytes, and its documentation offers the older
   blur effects and not the system's current glass. Portico already has a Swift menu bar app,

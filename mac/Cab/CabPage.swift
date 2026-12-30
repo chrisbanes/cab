@@ -82,13 +82,12 @@ final class CabPage: NSObject {
             part.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(part)
         }
-        // Below the window's toolbar; the popover has none.
         let area = view.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
-            web.leadingAnchor.constraint(equalTo: area.leadingAnchor),
-            web.trailingAnchor.constraint(equalTo: area.trailingAnchor),
-            web.topAnchor.constraint(equalTo: area.topAnchor),
-            web.bottomAnchor.constraint(equalTo: area.bottomAnchor),
+            web.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            web.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            web.topAnchor.constraint(equalTo: view.topAnchor),
+            web.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             overlay.centerXAnchor.constraint(equalTo: area.centerXAnchor),
             overlay.centerYAnchor.constraint(equalTo: area.centerYAnchor),
             overlay.widthAnchor.constraint(lessThanOrEqualTo: area.widthAnchor, constant: -48),

@@ -694,7 +694,7 @@ export function App() {
               title={title}
             />
           )}
-          {!gate && !macMode && (
+          {!gate && (
             <nav
               ref={menu}
               className="shell-nav"
@@ -715,8 +715,8 @@ export function App() {
               }}
             >
               <WaitingSign />
-              {/* Settings shows its own alerts controls: one per page. */}
-              {page !== "settings" && (
+              {/* Settings shows its own alerts controls: one per page. The Mac app alerts by itself. */}
+              {page !== "settings" && !macMode && (
                 <Notifications client={client} session={active} bell />
               )}
               {/* A phone's open Today question puts Back, Snooze and "⋯" here in place of the menu. */}
@@ -742,7 +742,7 @@ export function App() {
                   view={todayView}
                   repository={repository}
                 >
-                  {signOutControl}
+                  {!macMode && signOutControl}
                 </Navigation>
               </div>
             </nav>
@@ -811,7 +811,7 @@ export function App() {
               )}
             </main>
           )}
-          {!gate && !macMode && (
+          {!gate && (
             <TabBar
               pathname={pathname}
               view={todayView}

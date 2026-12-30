@@ -7,7 +7,7 @@ import UserNotifications
 /// keeps them from being seen. The service alone decides what may alert.
 @MainActor @Observable
 final class Notifications: NSObject, UNUserNotificationCenterDelegate {
-    enum Permission {
+    enum Permission: String {
         case allowed, denied, undecided
 
         init(_ status: UNAuthorizationStatus, style: UNAlertStyle) {
@@ -17,21 +17,9 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
             default: self = style == .none ? .denied : .allowed
             }
         }
-
-        /// What Settings say, unless alerts can be shown.
-        var problem: String? {
-            switch self {
-            case .allowed: nil
-            case .denied:
-                "Alerts can’t be shown: notifications for cab are off, or show no alerts, in System Settings."
-            case .undecided: "Alerts can’t be shown until you allow notifications."
-            }
-        }
     }
 
     private(set) var permission = Permission.undecided
-    /// The browsers and Dock apps with alerts on at this address, as the page last said.
-    var otherAlerts = 0
     private static let log = Logger(subsystem: "dev.chrisbanes.cab", category: "notifications")
     @ObservationIgnored private let center = UNUserNotificationCenter.current()
     /// Given the address a clicked alert opens.
@@ -96,13 +84,6 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
     }
 
     static func badge(_ count: Int) -> String? { count > 0 ? "\(count)" : nil }
-
-    /// Nil unless another place alerts too. The service can't tell which Mac a browser is on.
-    static func doubled(_ count: Int) -> String? {
-        guard count > 0 else { return nil }
-        return
-            "Alerts are also on in \(count == 1 ? "1 browser or Dock app" : "\(count) browsers or Dock apps"). If one is on this Mac, turn it off there, or each alert comes twice."
-    }
 
     func openSystemSettings() {
         let id = Bundle.main.bundleIdentifier ?? ""

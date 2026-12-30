@@ -4,7 +4,7 @@ import ServiceManagement
 /// Whether macOS opens the app at login. macOS keeps the choice, which System Settings change too.
 @MainActor @Observable
 final class LoginItem {
-    enum State {
+    enum State: String {
         case off, on
         /// Chosen here, and turned off in System Settings.
         case needsApproval
@@ -36,7 +36,7 @@ final class LoginItem {
             problem = error.localizedDescription
         }
         refresh()
-        // macOS refuses to register an app that waits for approval, which Settings then say.
+        // macOS refuses to register an app that waits for approval, which the page then says.
         if state == .needsApproval { problem = nil }
     }
 }

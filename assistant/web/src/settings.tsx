@@ -58,6 +58,8 @@ import {
   weekendMode,
 } from "./settings-presentation.js";
 import { fullDate } from "./date-presentation.js";
+import { macMode } from "./mac-app.js";
+import { ThisMac } from "./mac-settings.js";
 import { onIos } from "./platform.js";
 import { cardFrame, sourceAppLabels } from "./decision-presentation.js";
 
@@ -99,6 +101,7 @@ export function Settings({
       <p className="introduction muted">
         Edits apply at once; config.json and the CLI see the same values.
       </p>
+      {macMode && <ThisMac />}
       <CheckInSettings client={client} session={session} />
       <NotificationSettings client={client} session={session} />
       <RepositorySettings client={client} session={session} />
@@ -164,12 +167,13 @@ function NotificationSettings({
           Notifications
         </h2>
         <p className="metadata muted">
-          Alerts for time-sensitive decisions, on this browser and every other
-          with alerts on.
+          {macMode
+            ? "Browsers and Dock apps that alert you too. Turn off one on this Mac, or each alert comes twice."
+            : "Alerts for time-sensitive decisions, on this browser and every other with alerts on."}
         </p>
       </header>
       <div className="settings-content">
-        {!pushSupported() && (
+        {!macMode && !pushSupported() && (
           <p className="body" role="status">
             {alertsUnavailableMessage({
               secureContext: window.isSecureContext,
@@ -190,7 +194,7 @@ function NotificationSettings({
           </p>
         )}
         <div className="settings-card">
-          {pushSupported() && (
+          {!macMode && pushSupported() && (
             <Notifications
               client={client}
               session={session}

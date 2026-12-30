@@ -14,7 +14,7 @@ final class MenuTests: XCTestCase {
         let up = "\u{F700}"
         let expected: [(String, String, NSEvent.ModifierFlags)] = [
             ("Today", "1", .command), ("Tasks", "2", .command), ("Threads", "3", .command),
-            ("Automations", "4", .command), ("Settings", "5", .command),
+            ("Automations", "4", .command),
             ("Back", "[", .command), ("Forward", "]", .command),
             ("New Thread", "n", .command), ("Reload", "r", .command),
             ("Show Questions", "", .command),
@@ -23,7 +23,8 @@ final class MenuTests: XCTestCase {
             ("Undo Last Action", "z", [.command, .option]),
             ("Next Question", down, [.command, .option]),
             ("Previous Question", up, [.command, .option]),
-            ("cab", "0", .command), ("Mac App Settings…", ",", .command),
+            ("cab", "0", .command), ("Settings…", ",", .command),
+            ("Service Address…", "", .command),
             ("Sign Out", "", .command), ("Quit cab", "q", .command),
         ]
         for (title, key, modifiers) in expected {

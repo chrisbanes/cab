@@ -24,8 +24,12 @@ enum PageMessage: Equatable {
     case alert(id: String, title: String, path: String)
     /// How many questions are at risk.
     case badge(count: Int)
-    /// How many browsers and Dock apps have alerts on.
-    case otherAlerts(count: Int)
+    /// The top row, which stands in for the title bar, was pressed.
+    case drag
+    /// It was pressed twice.
+    case zoom
+    /// The operator changed something under "This Mac" in Settings.
+    case setting(MacSettings.Change)
 
     init?(_ body: Any) {
         guard var fields = body as? [String: Any],
@@ -66,9 +70,14 @@ enum PageMessage: Equatable {
         case ("badge", 1):
             guard let count = Self.count(fields["count"]) else { return nil }
             self = .badge(count: count)
-        case ("otherAlerts", 1):
-            guard let count = Self.count(fields["count"]) else { return nil }
-            self = .otherAlerts(count: count)
+        case ("drag", 0):
+            self = .drag
+        case ("zoom", 0):
+            self = .zoom
+        case ("setting", 1):
+            guard let change = (fields["change"] as? String).flatMap(MacSettings.Change.init)
+            else { return nil }
+            self = .setting(change)
         default:
             return nil
         }
@@ -115,6 +124,8 @@ enum AppMessage {
     case signedOut
     /// The page is about to go: send what waits for Undo now.
     case settle
+    /// What "This Mac" in Settings shows.
+    case settings(MacSettings)
 
     /// The event's `detail`.
     var detail: [String: Any] {
@@ -128,6 +139,8 @@ enum AppMessage {
             case .session: ["type": "session"]
             case .signedOut: ["type": "signedOut"]
             case .settle: ["type": "settle"]
+            case .settings(let settings):
+                settings.detail.merging(["type": "settings"]) { $1 }
             }
         detail["v"] = PageMessage.version
         return detail

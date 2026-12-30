@@ -25,15 +25,49 @@ type PageMessage =
   | { type: "alert"; id: string; title: string; path: string }
   /** How many questions are at risk, for the Dock badge. */
   | { type: "badge"; count: number }
-  /** How many browsers and Dock apps have alerts on, which the app's Settings mention. */
-  | { type: "otherAlerts"; count: number };
+  /** The top row, which stands in for the window's title bar, was pressed: move the window. */
+  | { type: "drag" }
+  /** It was pressed twice: zoom the window. */
+  | { type: "zoom" }
+  /** Do this to the app's own settings; it answers with `settings` when they change. */
+  | {
+      type: "setting";
+      change:
+        | "read"
+        | "recordShortcut"
+        | "stopRecording"
+        | "useStandardShortcut"
+        | "allowNotifications"
+        | "openNotificationSettings"
+        | "openAtLogin"
+        | "dontOpenAtLogin"
+        | "openLoginSettings"
+        | "changeAddress";
+    };
 
 const v = z.literal(version);
+/** The app's own settings, which "This Mac" in Settings shows. */
+const macSettingsSchema = z.strictObject({
+  v,
+  type: z.literal("settings"),
+  shortcut: z.string(),
+  standardShortcut: z.string(),
+  /** The next key pressed becomes the shortcut. */
+  recording: z.boolean(),
+  /** False when macOS refused the shortcut. */
+  available: z.boolean(),
+  notifications: z.enum(["allowed", "denied", "undecided"]),
+  login: z.enum(["off", "on", "needsApproval"]),
+  /** Why the last change to opening at login failed. */
+  loginProblem: z.string().optional(),
+});
+export type MacSettings = z.infer<typeof macSettingsSchema>;
+
 /** What the Mac app tells the page, as a `cab-mac` event. */
 const appMessageSchema = z.discriminatedUnion("type", [
   /** The popover was shown or hidden. */
   z.strictObject({ v, type: z.enum(["shown", "hidden"]) }),
-  /** The sidebar or a menu chose this address of the app. */
+  /** A menu or an alert chose this address of the app. */
   z.strictObject({
     v,
     type: z.literal("go"),
@@ -52,6 +86,7 @@ const appMessageSchema = z.discriminatedUnion("type", [
   z.strictObject({ v, type: z.literal("signedOut") }),
   /** The page is about to go: send what waits for Undo now. */
   z.strictObject({ v, type: z.literal("settle") }),
+  macSettingsSchema,
 ]);
 type AppMessage = z.infer<typeof appMessageSchema>;
 

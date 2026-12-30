@@ -1846,7 +1846,7 @@ for its next turn. Active and unsettled recovery records appear first; known ter
 effect-free records with no recorded holds are collapsed under a settled count. The
 evidence caveat stays visible, and every record remains available in the disclosure. These
 use the same receipted JSON commands as the CLI. Settings is one page at
-`/settings` with four sections, Check-ins, Notifications, Repositories and Connected agents, each
+`/settings` with four sections, Check-ins, Notifications, Repositories and Connected agents (the Mac app adds This Mac), each
 a heading and description beside compact summaries. Check-ins, alerts, a repository's slots and
 Merge without asking, and a credential's delivery and sources are edited in place. Adding a
 repository, changing its lead, connecting an agent and issuing a credential open a dialog, a

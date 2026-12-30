@@ -263,6 +263,11 @@ fixed application dimensions.
   question or task, or a thread shown without its list (through 676px), hides the tabs, so its
   answers or reply have the bottom of the window. The header's Menu still holds every
   destination, and alone holds Automations, New thread, Repositories and Sign out.
+
+  In the Mac app's window the same navigation runs under the window's buttons, which sit in its top
+  row from 19px to 79px: in the sidebar the sign, 62px wide, goes to that row's right end, and the
+  header starts at 92px. It has no alerts bell and no Sign out, which is in the app's menu. That row, a
+  page's heading and the bare ground round the sheet move the window.
 - **Alerts bell:** an icon button named "Alerts" that turns this browser's alerts on and
   off: `Bell` and pressed while they are on, `BellOff` otherwise, its tooltip saying which
   ("Alerts on", "Alerts off", "Alerts stopped for this browser", "Couldn't check alerts"). A failure, alerts found
@@ -282,7 +287,8 @@ fixed application dimensions.
   `viewport-fit=cover`, and the phone header's top, the shell's sides, the page's end and
   the tab bar's bottom honour `env(safe-area-inset-*)`.
 - **Settings:** one page, at most 1000px wide, of hairline-separated sections: Check-ins,
-  Notifications, Repositories and Connected agents. Each has its heading and description in
+  Notifications, Repositories and Connected agents, after This Mac in the Mac app: its shortcut,
+  alerts, opening at login and service address. Each has its heading and description in
   a 240px column on the left and one card of summary rows on the right; through 760px they
   stack, and a row's fields move to a line of their own under its name.
   - A row holds what it can edit in place. Check-ins open below their summary (`--raised`

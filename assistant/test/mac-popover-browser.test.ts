@@ -214,13 +214,9 @@ test("the hidden Mac popover hands the app one alert for an at-risk question, no
   const f = await createFixture(t);
   const web = await f.startWeb();
   const page = await openPopover(browser, web.origin);
+  const polled = page.waitForResponse("**/alerts/app");
   await signInPopover(page, web.password);
-  await until(async () => (await sent(page, "otherAlerts")).length > 0);
-  assert.deepEqual((await sent(page, "otherAlerts"))[0], {
-    v: 1,
-    type: "otherAlerts",
-    count: 0,
-  });
+  await polled;
   await asked(f, choiceForm, "Who is the guide for?");
   const id = await asked(f, choiceForm, "Ship tonight?", Date.now() + 60_000);
   await until(async () => (await sent(page, "alert")).length > 0, 10_000);
@@ -232,8 +228,9 @@ test("the hidden Mac popover hands the app one alert for an at-risk question, no
   );
   await until(async () => (await sent(page, "badge")).at(-1)?.count === 1);
 
+  const polledAgain = page.waitForResponse("**/alerts/app");
   await page.reload();
-  await until(async () => (await sent(page, "otherAlerts")).length > 0);
+  await polledAgain;
   await tell(page, "shown");
   await page.waitForTimeout(500);
   assert.deepEqual(await sent(page, "alert"), []);
@@ -243,12 +240,17 @@ test("a request that never settles delays the Mac popover's next alert, and does
   const f = await createFixture(t);
   const web = await f.startWeb();
   const page = await openPopover(browser, web.origin);
-  let stalled = 0;
-  await page.route("**/push/subscriptions/list", () => {
-    stalled += 1;
+  let polls = 0;
+  // The first gives the page its place among the alerts; the second never settles.
+  await page.route("**/alerts/app", (route) => {
+    polls += 1;
+    if (polls !== 2) return route.continue();
   });
+  const polled = page.waitForResponse("**/alerts/app");
   await signInPopover(page, web.password);
-  await until(() => stalled > 0);
+  await polled;
+  await asked(f, choiceForm, "Who is the guide for?");
+  await until(() => polls === 2);
   const id = await asked(f, choiceForm, "Ship tonight?", Date.now() + 60_000);
   await until(async () => (await sent(page, "alert")).length > 0, 20_000);
   assert.equal((await sent(page, "alert"))[0]?.id, id);
@@ -374,12 +376,18 @@ async function openApp(
   return { context, window, popover };
 }
 
-test("the Mac window leaves navigation to the app, follows its sidebar and says what it shows", async (t, browser) => {
+test("the Mac window has the web app's navigation without Sign out, follows the app's menus and says what it shows", async (t, browser) => {
   const f = await createFixture(t);
   const web = await f.startWeb();
   const { context, window: page } = await openApp(browser, web);
-  assert.equal(await page.locator(".shell-nav, .tab-bar").count(), 0);
+  // Below 1100px the header's menu holds it; from there it is the sidebar.
+  await page.getByRole("button", { name: "Menu" }).click();
+  await page.getByRole("link", { name: "Threads", exact: true }).waitFor();
+  await page.keyboard.press("Escape");
+  await page.setViewportSize({ width: 1180, height: 780 });
+  await page.getByRole("link", { name: "Threads", exact: true }).waitFor();
   assert.equal(await page.getByRole("button", { name: "Sign out" }).count(), 0);
+  assert.equal(await page.getByRole("button", { name: "Alerts" }).count(), 0);
   assert.deepEqual((await sent(page, "page")).at(-1)?.title, "Today");
 
   await tell(page, "go", { path: "/tasks" });
@@ -399,8 +407,108 @@ test("the Mac window leaves navigation to the app, follows its sidebar and says 
   await until(
     async () => (await sent(page, "page")).at(-1)?.path === "/settings",
   );
-  assert.equal(await page.locator(".shell-nav, .tab-bar").count(), 0);
+  assert.equal(await page.getByRole("button", { name: "Sign out" }).count(), 0);
   await context.close();
+});
+
+test("the Mac window's top row and headings move or zoom the window, and its controls don't", async (t, browser) => {
+  const f = await createFixture(t);
+  const web = await f.startWeb();
+  const page = await openPage(browser, web.origin, "/settings?app=mac");
+  const moves = async () =>
+    (await sent(page, "drag")).length + (await sent(page, "zoom")).length;
+  await page.getByLabel("Password").click();
+  assert.equal(await moves(), 0);
+  await page.mouse.click(5, 5);
+  assert.equal((await sent(page, "drag")).length, 1, "the sign-in form");
+  await page.getByLabel("Password").fill(web.password);
+  await page.keyboard.press("Enter");
+  await page.setViewportSize({ width: 1180, height: 780 });
+  await page.locator(".shell-sign").click();
+  await page.locator("h1.page-heading").click();
+  assert.equal((await sent(page, "drag")).length, 3);
+  await page.locator("h1.page-heading").dblclick();
+  assert.equal((await sent(page, "zoom")).length, 1);
+  const before = await moves();
+  await page.getByRole("heading", { name: "Check-ins" }).click();
+  await page.getByRole("link", { name: "Tasks", exact: true }).click();
+  await until(() => new URL(page.url()).pathname === "/tasks");
+  assert.equal(await moves(), before);
+});
+
+test("the Mac window's Settings show and change the app's own settings", async (t, browser) => {
+  const f = await createFixture(t);
+  const web = await f.startWeb();
+  const page = await openPage(browser, web.origin, "/settings?app=mac");
+  await page.setViewportSize({ width: 1180, height: 780 });
+  await page.getByLabel("Password").fill(web.password);
+  await page.keyboard.press("Enter");
+  await page.getByRole("heading", { name: "Check-ins" }).waitFor();
+  const mac = page.getByRole("region", { name: "This Mac" });
+  // An app that says nothing of its settings has no section.
+  assert.equal(await mac.count(), 0);
+  const changes = async () =>
+    (await sent(page, "setting")).map(({ change }) => change);
+  assert.deepEqual((await changes()).at(-1), "read");
+  const settings = {
+    shortcut: "⌥Space",
+    standardShortcut: "⌥Space",
+    recording: false,
+    available: true,
+    notifications: "allowed",
+    login: "off",
+  };
+  const show = (more: object) =>
+    page.evaluate(
+      (detail) => window.dispatchEvent(new CustomEvent("cab-mac", { detail })),
+      { v: 1, type: "settings", ...settings, ...more },
+    );
+
+  await show({});
+  await mac.getByText("On", { exact: true }).waitFor();
+  assert.equal(
+    await mac.getByRole("button", { name: "Use ⌥Space" }).count(),
+    0,
+  );
+  await mac.getByRole("button", { name: "Change ⌥Space" }).click();
+  const login = mac.getByRole("switch", { name: "Open at login" });
+  assert.equal(await login.isChecked(), false);
+  await login.click();
+  await mac.getByRole("button", { name: "Change service address" }).click();
+  assert.deepEqual((await changes()).slice(-3), [
+    "recordShortcut",
+    "openAtLogin",
+    "changeAddress",
+  ]);
+  // The switch shows what macOS did, not what was pressed.
+  assert.equal(await login.isChecked(), false);
+
+  await show({ recording: true });
+  await mac.getByRole("button", { name: "Type a shortcut" }).click();
+  await show({
+    shortcut: "F5",
+    available: false,
+    notifications: "undecided",
+    login: "needsApproval",
+  });
+  await mac.getByText("F5 isn't available").waitFor();
+  assert.equal(await login.isChecked(), true);
+  await mac.getByRole("button", { name: "Use ⌥Space" }).click();
+  await mac.getByRole("button", { name: "Allow notifications" }).click();
+  await mac.getByRole("button", { name: /login items/ }).click();
+  await show({ notifications: "denied" });
+  await mac.getByRole("button", { name: /for notifications/ }).click();
+  assert.deepEqual((await changes()).slice(-5), [
+    "stopRecording",
+    "useStandardShortcut",
+    "allowNotifications",
+    "openLoginSettings",
+    "openNotificationSettings",
+  ]);
+
+  // Leaving gives the keys back.
+  await page.getByRole("link", { name: "Tasks", exact: true }).click();
+  await until(async () => (await changes()).at(-1) === "stopRecording");
 });
 
 test("the Mac app's menus act on the open question, and it sends what waits for Undo before it quits", async (t, browser) => {
