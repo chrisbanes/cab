@@ -759,6 +759,8 @@ test("an unconfirmed End snooze keeps its Retry in the Mac popover while another
 const unreached = (root: Element) =>
   [root, ...root.querySelectorAll<HTMLElement>("*")]
     .filter((element) => {
+      // shortcut: reads React's private key. If React renames it, a clickable element with no
+      // control element or role goes unnoticed; check this when upgrading React.
       const props = Object.entries(element).find(([key]) =>
         key.startsWith("__reactProps$"),
       )?.[1] as Record<string, unknown> | undefined;
@@ -891,6 +893,10 @@ test("every control of a question in the Mac popover has a role and name and is 
     "Who gets it first?",
   );
   const page = await openPopover(browser, web.origin);
+  // Time stops before Today is first read, so the Undo bar stays and no read times out.
+  const now = Date.now();
+  await page.clock.install({ time: now - 60_000 });
+  await page.clock.pauseAt(now);
   await signInPopover(page, web.password);
   const cdp = await page.context().newCDPSession(page);
   const exposed = async (question: string, group?: string) => {
@@ -936,10 +942,7 @@ test("every control of a question in the Mac popover has a role and name and is 
   for (const item of items) assert.match(item, /^menuitem ".+"/);
   await page.keyboard.press("Escape");
 
-  // Answered, with the Undo bar, on a question that asks for words. Time stops, so the bar stays.
-  await page.clock.install();
-  // Far enough ahead that the page's clock can't pass it before the pause applies.
-  await page.clock.pauseAt(Date.now() + 20_000);
+  // Answered, with the Undo bar, on a question that asks for words.
   // A key answers only while the bar is empty.
   await ownWords.fill("");
   await page.locator(".popover-page").focus();
