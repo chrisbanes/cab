@@ -3521,8 +3521,11 @@ test("away from Today the waiting count is never read on a timer", async (t, bro
   await page.route("**/api/assistant/v1/events", (route) =>
     route.fulfill({ status: 204 }),
   );
-  await page.goto(`${web.origin}/settings`);
+  await page.goto(`${web.origin}/today`);
   await page.locator(".shell-sign").filter({ hasText: "0 waiting" }).waitFor();
+  // Left by a link, so Today's own poll must stop. Its reads so far were asked before it closed.
+  await page.getByRole("link", { name: "Settings" }).click();
+  await page.getByRole("heading", { name: "Settings", level: 1 }).waitFor();
   const reads: string[] = [];
   page.on("request", (request) => {
     if (/\/api\/assistant\/v1\/today$/.test(new URL(request.url()).pathname))

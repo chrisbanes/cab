@@ -176,7 +176,7 @@ function SignIn({
       return true;
     } catch {
       // The refusal may mean another tab changed the session: re-read it, and stay pending until
-      // then so a quick retry cannot send the stale CSRF token. Only now is the sign-in failed.
+      // then so a quick retry cannot send the stale CSRF token.
       // A sign-in that timed out is refused too; the re-read finds it if the server accepted it.
       const next = await onRefused();
       // Another page replaced the session, and the service refused the old token before it read the
