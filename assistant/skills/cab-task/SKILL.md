@@ -6,8 +6,8 @@ description: Do one repository task whose record is kept in cab, from its brief 
 # Doing a task with cab
 
 You do one task in one GitHub repository, from a T3 Code thread. cab holds its record, which your
-lead and the operator read. The operator follows the work from Today without reading your thread,
-so keep the record true enough to act on.
+lead and the operator read; the operator follows it on cab's Tasks page without reading your
+thread. Keep it true and current: they act on it.
 
 cab is the only record: write no ledger or task state file, in the repository or outside it.
 

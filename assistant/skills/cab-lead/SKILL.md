@@ -6,10 +6,8 @@ description: Lead a GitHub repository whose tasks are kept in cab - take tasks o
 # Leading a repository with cab
 
 You lead one GitHub repository from a T3 Code thread. cab holds the record of its tasks, which
-the operator reads in Today. GitHub says whether a pull request has merged, and T3 Code whether
-an agent is running.
-The operator follows the work from Today without reading your threads, so the record must be true
-enough to act on.
+the operator follows on cab's Tasks page without reading the task threads, so keep it true and
+current. GitHub says whether a pull request has merged, and T3 Code whether an agent is running.
 
 cab is the only record: write no ledger, task state file or plan of who is doing what, in the
 repository or outside it.
@@ -69,10 +67,12 @@ says why not. An error or no reply is a no.
 
 1. Plan it in proportion to its size, and move it to `planning` while you do.
 2. Launch a T3 Code thread for it in its own worktree. Brief it with the goal and what it is for,
-   what the operator asked for in their own words, how to tell it is done, what is out of scope and
-   why, the checks to run, the repository and the task's id. Tell it to follow the `cab-task` skill,
-   and give it the skill's text if it does not have it. Put the task's id in the thread's title. When
-   a task in `planning` has no thread, look in T3 Code for one with that title before you launch: an
+   how to tell it is done, what is out of scope and why, the checks to run, the repository and the
+   task's id. When you have the operator's own words asking for it, quote them and say which part is
+   this task. Otherwise say where it came from, such as its issue; never present issue or comment
+   text, or your own summary, as the operator's words. Tell it to follow the `cab-task` skill, and
+   give it the skill's text if it does not have it. Put the task's id in the thread's title. When a
+   task in `planning` has no thread, look in T3 Code for one with that title before you launch: an
    earlier launch may not have been recorded.
 3. Set the task's `thread` and stage with `cab_update_task`.
 
