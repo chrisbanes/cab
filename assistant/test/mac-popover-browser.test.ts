@@ -765,8 +765,8 @@ const unreached = (root: Element) =>
       return (
         !(element as HTMLElement).dataset.reached &&
         element.checkVisibility() &&
-        // These three only hear the clicks of what they hold, or close a menu that Escape closes.
-        !element.matches(".mac-popover, [role=menu], .menu-scrim") &&
+        // These two only hear the clicks of what they hold.
+        !element.matches(".mac-popover, [role=menu]") &&
         (element.matches(
           'a[href], button, input, select, textarea, summary, [contenteditable], [tabindex]:not([tabindex="-1"]), [role=button], [role=link], [role=menuitem], [role=checkbox], [role=radio], [role=switch], [role=tab]',
         ) ||
@@ -870,7 +870,14 @@ test("every control of a question in the Mac popover has a role and name and is 
   ];
   const audience = choiceForm.questions[0]!;
   assert.ok(audience.kind === "single-choice");
-  await asked(f, choiceForm, "Who is the guide for?", undefined, facts);
+  // Taking words of one's own puts the message bar under a choice.
+  await asked(
+    f,
+    { version: 1, questions: [{ ...audience, customAllowed: true }] },
+    "Who is the guide for?",
+    undefined,
+    facts,
+  );
   await asked(f, wordsForm, "Name the mode");
   await asked(
     f,
@@ -892,20 +899,25 @@ test("every control of a question in the Mac popover has a role and name and is 
     if (group) await page.getByRole("group", { name: group }).waitFor();
   };
   const header = 'link "Open cab"';
-  const choices = [
-    'button "Every new member Recommended": Separate owner setup.',
-    'button "Team owners": Keep the setup guide.',
+  const options = (role: string) => [
+    `${role} "Every new member Recommended": Separate owner setup.`,
+    `${role} "Team owners": Keep the setup guide.`,
   ];
 
   // A choice, with others waiting.
   await exposed("Who is the guide for?", "Who is the guide for?");
   await page.locator(".decision-more > summary").press("Enter");
+  const ownWords = page.getByRole("textbox", { name: "Your own words" });
+  // Send takes the keyboard only once there are words.
+  await ownWords.fill("Dusk");
   matches(await walk(page, cdp, "Tab"), [
     header,
     ...tools,
     /^DisclosureTriangle ".*more/,
     /^link "Notes/,
-    ...choices,
+    ...options("button"),
+    'textbox "Your own words"',
+    'button "Send"',
     /^link ".*Name the mode/,
     /^link ".*Who gets it first\?/,
   ]);
@@ -926,7 +938,10 @@ test("every control of a question in the Mac popover has a role and name and is 
 
   // Answered, with the Undo bar, on a question that asks for words. Time stops, so the bar stays.
   await page.clock.install();
-  await page.clock.pauseAt(Date.now() + 1000);
+  // Far enough ahead that the page's clock can't pass it before the pause applies.
+  await page.clock.pauseAt(Date.now() + 20_000);
+  // A key answers only while the bar is empty.
+  await ownWords.fill("");
   await page.locator(".popover-page").focus();
   await page.keyboard.press("1");
   await exposed("Name the mode");
@@ -946,16 +961,12 @@ test("every control of a question in the Mac popover has a role and name and is 
   await page
     .getByRole("group", { name: "Choose the guide's audience" })
     .waitFor();
-  const option = (role: string) =>
-    ["Every new member", "Team owners"].map(
-      (name) => new RegExp(`^${role} "${name}( Recommended)?": .+`),
-    );
   matches(await walk(page, cdp, "Tab"), [
     header,
     ...tools,
-    ...option("radio"),
+    ...options("radio"),
     'textbox "Your own words"',
-    ...option("checkbox"),
+    ...options("checkbox"),
     'button "Answer"',
     /^link ".*Name the mode/,
     'button "Undo"',
