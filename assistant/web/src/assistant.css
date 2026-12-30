@@ -338,6 +338,11 @@ html,
   gap: var(--space-8);
 }
 
+/* The closed prompt still sets the disclosure's width, which its button shouldn't take. */
+.next-step > .next-step-prompt > summary {
+  width: fit-content;
+}
+
 .next-step-prompt p {
   margin: 0;
 }

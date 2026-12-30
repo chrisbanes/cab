@@ -3716,6 +3716,34 @@ test("folds move open and shut, hold no focus while shut, and change at once und
   }
 });
 
+test("a page loaded at an item in a folded section shows the section open, with nothing moving", async (t, browser) => {
+  const { f, web, page } = await signedInPage(t, browser);
+  const { ids } = await askedIn(f, "Plan the trip", [
+    { question: "Which train?" },
+  ]);
+  const fold = page.locator('[data-section="waiting"] .today-fold');
+  await fold.click();
+  await page.locator('.today-fold[aria-expanded="false"]').waitFor();
+  await page.addInitScript(() => {
+    const moved: string[] = [];
+    Object.assign(window, { moved });
+    document.addEventListener("transitionrun", (event) => {
+      if ((event.target as Element).closest(".fold, .today-fold"))
+        moved.push(event.propertyName);
+    });
+  });
+  await page.goto(`${web.origin}/today/${ids[0]}`);
+  await page.locator(`#today-row-${ids[0]}`).waitFor();
+  await page.waitForTimeout(300);
+  const moved = () =>
+    page.evaluate(() => (window as unknown as { moved: string[] }).moved);
+  assert.deepEqual(await moved(), []);
+  // The same listener hears a fold the operator moves.
+  await fold.click();
+  await page.waitForTimeout(100);
+  assert.ok((await moved()).includes("grid-template-rows"));
+});
+
 test("plain Today never goes back to a question whose section was folded while another was open", async (t, browser) => {
   const { f, web, page } = await signedInPage(t, browser);
   const { credential } = f.service.credentials.issue({

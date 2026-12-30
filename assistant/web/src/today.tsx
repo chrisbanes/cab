@@ -2592,14 +2592,14 @@ export function Today({
     [sections, folded],
   );
   // An address unfolds its item's section once, so the operator can fold it again around the item.
-  const revealed = useRef<string | null>(null);
-  useLayoutEffect(() => {
-    const home = sections.find((s) => s.items.some((i) => i.id === addressed));
-    const found = home ? addressed : null;
-    if (revealed.current === found) return;
-    revealed.current = found;
+  // While rendering, so a page loaded at the address draws it open rather than opening it.
+  const [revealed, setRevealed] = useState<string | null>(null);
+  const home = sections.find((s) => s.items.some((i) => i.id === addressed));
+  const found = home ? addressed : null;
+  if (revealed !== found) {
+    setRevealed(found);
     if (home && folded.has(home.key)) fold([home.key], false);
-  });
+  }
   const kept = mounted.flatMap((s) => s.items);
   const decisions = kept.flatMap((i) =>
     i.kind === "decision" ? [i.decision] : [],
