@@ -694,7 +694,7 @@ export function App() {
               title={title}
             />
           )}
-          {!gate && !macMode && (
+          {!gate && (
             <nav
               ref={menu}
               className="shell-nav"
@@ -742,7 +742,7 @@ export function App() {
                   view={todayView}
                   repository={repository}
                 >
-                  {signOutControl}
+                  {!macMode && signOutControl}
                 </Navigation>
               </div>
             </nav>
@@ -811,7 +811,7 @@ export function App() {
               )}
             </main>
           )}
-          {!gate && !macMode && (
+          {!gate && (
             <TabBar
               pathname={pathname}
               view={todayView}

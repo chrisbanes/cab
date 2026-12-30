@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import type { AssistantClient } from "./assistant-api.js";
-import { onMac, tellMac } from "./mac-app.js";
+import { macMode, onMac, tellMac } from "./mac-app.js";
 import { usePendingActions } from "./pending-actions.js";
 
 /** The question's own keys, which a menu's actions press for the operator. */
@@ -12,7 +12,29 @@ const keys = {
   previous: "k",
 } as const;
 
-/** Does what the Mac app's menus and sidebar ask, and tells it which page its window shows. */
+/** What stands in for the window's title bar: the top row, a page's heading and bare ground. */
+const titleBar = ".shell-nav, .page-heading, .today-bar";
+const ground = ".shell, .login, .signed-out";
+const notTitleBar = ".shell-menu, a, button, input, summary";
+
+/** Has the app move its window, or zoom it, when the page's title bar is pressed. */
+function pressed(event: MouseEvent) {
+  const target = event.target as Element;
+  if (
+    event.button !== 0 ||
+    event.ctrlKey ||
+    !(target.matches(ground) || target.closest(titleBar)) ||
+    target.closest(notTitleBar)
+  )
+    return;
+  // Moving the window must not also select text.
+  event.preventDefault();
+  tellMac({ type: event.detail === 2 ? "zoom" : "drag" });
+}
+// From the page's start: the sign-in form's window moves too.
+if (macMode === "window") window.addEventListener("mousedown", pressed);
+
+/** Does what the Mac app's menus ask, and tells it which page its window shows. */
 export function MacCommands({
   client,
   navigate,

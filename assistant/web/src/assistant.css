@@ -879,6 +879,10 @@ html,
   width: 190px;
 }
 
+.settings-problem {
+  color: var(--risk);
+}
+
 .settings-check {
   display: inline-flex;
   align-items: center;
@@ -3446,25 +3450,22 @@ kbd {
   font-size: 13px;
 }
 
-/* The Mac app's window draws the navigation, so the page is the whole sheet, edge to edge. */
-html:has(.shell[data-mac]) {
-  --phone-header-height: 0px;
+/* The Mac app's window has no title bar: its buttons sit in the navigation's top row, before the
+   sign, 19px to 79px from the left. */
+@media (min-width: 1100px) {
+  .shell[data-mac] .shell-sign {
+    margin: -3px var(--space-8) var(--space-4) auto;
+  }
+
+  .shell[data-mac] .shell-sign .brand-sign {
+    width: 62px;
+  }
 }
 
-.shell[data-mac] {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  background: var(--bg);
-}
-
-.shell[data-mac] > .page {
-  margin: 0;
-  border-radius: 0;
-  box-shadow: none;
-}
-
-.shell[data-mac] ~ .undo-bar {
-  left: var(--space-12);
+@media (max-width: 1099px) {
+  .shell[data-mac] > .shell-nav {
+    padding-inline-start: 92px;
+  }
 }
 
 /* Why Sign Out, which is in the app's menu, didn't finish. */

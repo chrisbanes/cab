@@ -14,21 +14,12 @@ final class AlertTests: XCTestCase {
         XCTAssertNil(request.trigger)
     }
 
-    func testSettingsSayWhenAlertsCannotBeShown() {
+    func testKnowsWhenAlertsCannotBeShown() {
         typealias Permission = Notifications.Permission
         XCTAssertEqual(Permission(.authorized, style: .banner), .allowed)
         XCTAssertEqual(Permission(.authorized, style: .none), .denied)
         XCTAssertEqual(Permission(.denied, style: .banner), .denied)
         XCTAssertEqual(Permission(.notDetermined, style: .none), .undecided)
-        XCTAssertNil(Permission.allowed.problem)
-        XCTAssertNotNil(Permission.denied.problem)
-        XCTAssertNotNil(Permission.undecided.problem)
-    }
-
-    func testSettingsMentionOtherPlacesThatAlert() {
-        XCTAssertNil(Notifications.doubled(0))
-        XCTAssertTrue(Notifications.doubled(1)?.contains("1 browser or Dock app.") == true)
-        XCTAssertTrue(Notifications.doubled(3)?.contains("3 browsers or Dock apps.") == true)
     }
 
     func testTheBadgeIsGoneWithNothingAtRisk() {

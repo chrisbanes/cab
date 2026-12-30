@@ -1,4 +1,5 @@
 import AppKit
+import ServiceManagement
 
 @MainActor
 public final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -7,8 +8,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     private var popover: Popover?
     private var window: MainWindow?
     private var hotKey: HotKey?
-    private var settings: SettingsWindow?
+    private var connection: ConnectionWindow?
     private var notifications: Notifications?
+    private let loginItem = LoginItem()
 
     public override init() {}
 
@@ -26,8 +28,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         self.hotKey = hotKey
         let notifications = Notifications { [weak self] in self?.show($0) }
         self.notifications = notifications
-        settings = SettingsWindow(hotKey: hotKey, notifications: notifications) {
-            [weak self] address in
+        connection = ConnectionWindow { [weak self] address in
             guard let self, await settle(orAsk: "Change the address anyway?", "Change Anyway")
             else { return false }
             address.save()
@@ -38,8 +39,17 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         if let address = ServiceAddress.saved() {
             connect(to: address)
         } else {
-            showSettings()
+            showConnection()
         }
+        Task { [weak self] in
+            for await settings in Observations({ self?.macSettings }) { self?.tell(settings) }
+        }
+    }
+
+    /// Also on the way back from System Settings, which change both.
+    public func applicationDidBecomeActive(_ notification: Notification) {
+        notifications?.refresh()
+        loginItem.refresh()
     }
 
     public func applicationShouldHandleReopen(
@@ -68,7 +78,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         window?.stop()
         light(false)
         NSApp.dockTile.badgeLabel = nil
-        notifications?.otherAlerts = 0
         self.address = address
         guard let button = item?.button else { return }
 
@@ -78,8 +87,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         self.window = window
         popover.onShown = { [weak button] in button?.highlight($0) }
         for page in [popover.page, window.page] {
-            page.onChangeAddress = { [weak self] in self?.showSettings() }
+            page.onChangeAddress = { [weak self] in self?.showConnection() }
         }
+        // Otherwise the next key pressed elsewhere would be taken for the shortcut.
+        window.onAway = { [weak self] in self?.hotKey?.stopRecording() }
         popover.page.onMessage = { [weak self, weak popover, weak window] message in
             guard let self, let popover, let window else { return }
             switch message {
@@ -91,7 +102,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 notifications?.show(id: id, title: title, path: path)
             case .badge(let count):
                 NSApp.dockTile.badgeLabel = Notifications.badge(count)
-            case .otherAlerts(let count): notifications?.otherAlerts = count
             default: share(message, of: popover.page, with: window.page)
             }
         }
@@ -99,7 +109,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self, let popover, let window else { return }
             switch message {
             case .page: window.update()
+            case .drag: window.drag()
+            case .zoom: window.zoom()
+            case .setting(let change): apply(change)
             case .session:
+                // A reload ends the page that was recording, maybe for the sign-in form.
+                hotKey?.stopRecording()
                 window.update()
                 fallthrough
             default: share(message, of: window.page, with: popover.page)
@@ -113,6 +128,34 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         popover?.close()
         window?.page.go(path)
         showWindow()
+    }
+
+    private var macSettings: MacSettings? {
+        guard let hotKey, let notifications else { return nil }
+        return MacSettings(hotKey: hotKey, notifications: notifications, loginItem: loginItem)
+    }
+
+    private func tell(_ settings: MacSettings?) {
+        if let settings { window?.page.tell(.settings(settings)) }
+    }
+
+    /// Does what the operator chose under "This Mac" in Settings, which then hears of the change.
+    private func apply(_ change: MacSettings.Change) {
+        guard let hotKey, let notifications else { return }
+        switch change {
+        case .read: tell(macSettings)
+        case .recordShortcut: hotKey.record()
+        case .stopRecording: hotKey.stopRecording()
+        case .useStandardShortcut:
+            hotKey.stopRecording()
+            hotKey.change(to: .standard)
+        case .allowNotifications: notifications.ask()
+        case .openNotificationSettings: notifications.openSystemSettings()
+        case .openAtLogin: loginItem.set(true)
+        case .dontOpenAtLogin: loginItem.set(false)
+        case .openLoginSettings: SMAppService.openSystemSettingsLoginItems()
+        case .changeAddress: showConnection()
+        }
     }
 
     /// The pages share one session, so each hears when the other's starts or ends.
@@ -132,7 +175,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         // Both, whatever the first says: going ahead anyway must not leave the other unsent.
         async let popoverSent = popover.settle()
         async let windowSent = window.settle()
-        if await (popoverSent, windowSent) == (true, true) { return true }
+        let sent = await (popoverSent, windowSent) == (true, true)
+        // The operator cancelled what this was for meanwhile.
+        if Task.isCancelled { return false }
+        if sent { return true }
         let alert = NSAlert()
         alert.messageText = question
         alert.informativeText =
@@ -146,7 +192,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: The menu bar item
 
     private func togglePopover() {
-        if let popover { popover.toggle() } else { showSettings() }
+        if let popover { popover.toggle() } else { showConnection() }
     }
 
     @objc private func clicked() {
@@ -172,7 +218,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         menu.add("Open cab", #selector(showWindow), to: self)
         menu.addItem(.separator())
-        menu.add("Mac App Settings…", #selector(showSettings), ",", to: self)
+        menu.add("Settings…", #selector(showSettings), ",", to: self)
         menu.addItem(.separator())
         menu.add("Quit cab", #selector(NSApplication.terminate), "q")
         return menu
@@ -208,16 +254,19 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: Menu actions
 
     @objc private func showQuestions() {
-        if let popover { popover.open() } else { showSettings() }
+        if let popover { popover.open() } else { showConnection() }
     }
 
     @objc private func showWindow() {
-        if let window { window.show() } else { showSettings() }
+        if let window { window.show() } else { showConnection() }
     }
 
-    @objc private func showSettings() {
+    /// cab's own Settings page, which holds this app's too.
+    @objc private func showSettings() { show("/settings") }
+
+    @objc private func showConnection() {
         popover?.close()
-        settings?.show(address: address)
+        connection?.show(address: address)
     }
 
     @objc private func go(_ sender: NSMenuItem) {
@@ -270,7 +319,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         let app = NSMenu(title: "cab")
         app.add("About cab", #selector(NSApplication.orderFrontStandardAboutPanel(_:)))
         app.addItem(.separator())
-        app.add("Mac App Settings…", #selector(showSettings), ",", to: self)
+        app.add("Settings…", #selector(showSettings), ",", to: self)
+        app.add("Service Address…", #selector(showConnection), to: self)
         app.addItem(.separator())
         app.add("Sign Out", #selector(signOut), to: self)
         app.addItem(.separator())
@@ -298,9 +348,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         let view = NSMenu(title: "View")
         view.add("Reload", #selector(reload), "r", to: self)
         view.addItem(.separator())
-        view.add(
-            "Show Sidebar", #selector(NSSplitViewController.toggleSidebar), "s",
-            [.command, .control])
         view.add(
             "Enter Full Screen", #selector(NSWindow.toggleFullScreen), "f", [.command, .control])
 

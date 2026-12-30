@@ -6,8 +6,7 @@ stop one. `mac/` and `assistant/` share no code, only the messages in
 [`PageMessage.swift`](Cab/PageMessage.swift) and
 [`mac-app.ts`](../assistant/web/src/mac-app.ts).
 
-It has a window, a menu bar item with a popover, alerts as Mac notifications, and its own
-Settings. No release is published yet
+It has a window, a menu bar item with a popover, and alerts as Mac notifications. No release is published yet
 ([#2413](https://github.com/chrisbanes/cab/issues/2413)), so build it from this repository.
 
 ## Build and test
@@ -29,7 +28,7 @@ open "mac/.build/Build/Products/Debug/cab Dev.app" --args -serviceAddress http:/
 ```
 
 Without `-serviceAddress` the app asks for the address the first time and remembers it. Change
-it in **Mac App Settings** (⌘,). Plain HTTP works on loopback only; anywhere else needs HTTPS and
+it in **Settings** (⌘,) or with **Service Address…** in the cab menu. Plain HTTP works on loopback only; anywhere else needs HTTPS and
 an address the service lists with `--origin`. Each address has its own sign-in, and changing it
 removes everything the old one showed.
 
@@ -39,17 +38,17 @@ the service can't be reached at launch, or sends the app to another address, bot
 again. If it stops later, the page
 says that what it shows is out of date.
 
-A service from before the app shows its normal browser layout, navigation included.
+A service from before the app shows its normal browser layout.
 
 ## The window
 
-The sidebar has cab's main pages; the web app draws the rest. The repository filter, the count of
-waiting questions and the alerts list, which the browser's sidebar has, are not in the window.
-Closing the window keeps the app running; the Dock icon or **Open cab** brings it back.
+The web app fills it, with the navigation it has in a browser: the sidebar, or below 1100 points
+wide the header and its Menu. Drag the window by the row with its buttons or by a page's heading;
+a double-click there zooms it. Closing the window keeps the app running; the Dock icon or **Open cab** brings it back.
 
 | Keys | Do |
 | --- | --- |
-| ⌘1 to ⌘5 | Today, Tasks, Threads, Automations, Settings |
+| ⌘1 to ⌘4 | Today, Tasks, Threads, Automations |
 | ⌘[ and ⌘] | Back, forward |
 | ⌘N | New thread |
 | ⌘R | Reload |
@@ -57,9 +56,8 @@ Closing the window keeps the app running; the Dock icon or **Open cab** brings i
 | ⇧⌘S, ⇧⌘D | Snooze, dismiss |
 | ⌥⌘Z | Undoes the last action, within five seconds |
 | ⌥⌘↓, ⌥⌘↑ | Next, previous question |
-| ⌃⌘S | Shows or hides the sidebar |
 | ⌘0 | Shows the window |
-| ⌘, | Mac App Settings |
+| ⌘, | Settings |
 
 The question actions go to the popover while it is open, otherwise to the window's Today, where
 the popover's own keys work too. **Sign Out** is in the cab menu. Quitting first sends what still
@@ -67,7 +65,7 @@ waits for Undo, and asks if that can't be confirmed.
 
 ## The popover
 
-⌥Space or a click on the menu bar item opens and closes it. Mac App Settings change the
+⌥Space or a click on the menu bar item opens and closes it. **This Mac** in Settings changes the
 shortcut. If macOS refuses it, Settings and the item's menu (right-click) say so. That happens
 only when another app holds it exclusively: two apps that share a shortcut the usual way get no
 warning.
@@ -101,10 +99,10 @@ change. The service counts it as somewhere to send one for 2 minutes after it la
 in again**. An alert missed meanwhile comes after the sign-in if its question still waits. Neither a
 restart of the app nor of the service repeats an alert.
 
-macOS asks to allow notifications at the first sign-in. Mac App Settings say when alerts can't be
-shown and open the right page of System Settings, offer **Open at login**, and say when a browser
-or Dock app also has alerts on. The service can't tell which Mac those are on, so turn alerts off
-there if it is this one, or each alert comes twice.
+macOS asks to allow notifications at the first sign-in. **This Mac** in Settings says when alerts can't
+be shown, opens the right page of System Settings and offers **Open at login**. Notifications, below
+it, lists the browsers and Dock apps that also have alerts on. The service can't tell which Mac
+those are on, so turn off one that is on this Mac, or each alert comes twice.
 
 ## Release
 

@@ -109,7 +109,7 @@ export function Navigation({
   view: TodayView | null;
   /** The repository the address keeps the view to. */
   repository: string | null;
-  /** Sign out, the last row. */
+  /** Sign out, the last row; the Mac app has it in its menu. */
   children: ReactNode;
 }) {
   const { questions, repositories } = useWaiting();
@@ -213,7 +213,7 @@ export function Navigation({
             current={pathname === "/settings"}
           />
         </li>
-        <li>{children}</li>
+        {children && <li>{children}</li>}
       </ul>
     </>
   );

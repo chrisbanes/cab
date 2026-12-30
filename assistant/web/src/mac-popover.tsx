@@ -85,13 +85,6 @@ function useMacAlerts(
           store(() => localStorage, alertCursorKey, String(found.cursor));
           for (const { id, title, path } of found.alerts)
             tellMac({ type: "alert", id, title, path: alertPath(path) });
-          const { subscriptions } = await client.listPush(
-            undefined,
-            csrfToken,
-            AbortSignal.timeout(alertRequestMs),
-          );
-          if (!here.current) return;
-          tellMac({ type: "otherAlerts", count: subscriptions.length });
         } catch {
           // The next read of Today asks again; an ended session has signed the page out.
         }

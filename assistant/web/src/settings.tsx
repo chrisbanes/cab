@@ -31,7 +31,11 @@ import {
   StatusBadge,
   When,
 } from "./components.js";
-import { browserSubscription, Notifications } from "./notifications.js";
+import {
+  browserSubscription,
+  Notifications,
+  pushSupported,
+} from "./notifications.js";
 import { RepositorySettings } from "./repository-settings.js";
 import { useResource } from "./resource.js";
 import {
@@ -58,6 +62,8 @@ import {
   weekendMode,
 } from "./settings-presentation.js";
 import { fullDate } from "./date-presentation.js";
+import { macMode } from "./mac-app.js";
+import { ThisMac } from "./mac-settings.js";
 import { onIos } from "./platform.js";
 import { cardFrame, sourceAppLabels } from "./decision-presentation.js";
 
@@ -66,13 +72,6 @@ import { Button as IconButton } from "./ui/button.js";
 
 const outsideApps = outsideAppSchema.options;
 const credentialDeliveryOptions = credentialDeliverySchema.options;
-
-/** Whether this browser can take alerts: the same check Notifications makes. */
-const pushSupported = () =>
-  window.isSecureContext &&
-  "serviceWorker" in navigator &&
-  "PushManager" in window &&
-  "Notification" in window;
 
 /** The page was opened from the Home Screen rather than in a browser tab. */
 const standalone = () =>
@@ -99,6 +98,7 @@ export function Settings({
       <p className="introduction muted">
         Edits apply at once; config.json and the CLI see the same values.
       </p>
+      {macMode && <ThisMac />}
       <CheckInSettings client={client} session={session} />
       <NotificationSettings client={client} session={session} />
       <RepositorySettings client={client} session={session} />
@@ -164,12 +164,13 @@ function NotificationSettings({
           Notifications
         </h2>
         <p className="metadata muted">
-          Alerts for time-sensitive decisions, on this browser and every other
-          with alerts on.
+          {macMode
+            ? "Browsers and Dock apps that alert you too. Turn off one on this Mac, or each alert comes twice."
+            : "Alerts for time-sensitive decisions, on this browser and every other with alerts on."}
         </p>
       </header>
       <div className="settings-content">
-        {!pushSupported() && (
+        {!macMode && !pushSupported() && (
           <p className="body" role="status">
             {alertsUnavailableMessage({
               secureContext: window.isSecureContext,

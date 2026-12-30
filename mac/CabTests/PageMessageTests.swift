@@ -20,8 +20,28 @@ final class PageMessageTests: XCTestCase {
                 "v": 1, "type": "alert", "id": "a", "title": "Soon", "path": "/threads/b?decision=a",
             ]), .alert(id: "a", title: "Soon", path: "/threads/b?decision=a"))
         XCTAssertEqual(PageMessage(["v": 1, "type": "badge", "count": 0]), .badge(count: 0))
+        XCTAssertEqual(PageMessage(["v": 1, "type": "drag"]), .drag)
+        XCTAssertEqual(PageMessage(["v": 1, "type": "zoom"]), .zoom)
+        for change in MacSettings.Change.allCases {
+            XCTAssertEqual(
+                PageMessage(["v": 1, "type": "setting", "change": change.rawValue]),
+                .setting(change))
+        }
+    }
+
+    func testTellsThePageThisMacsSettings() {
+        let detail = AppMessage.settings(
+            MacSettings(
+                shortcut: "⌥Space", isRecording: false, isShortcutAvailable: true,
+                notifications: .undecided, login: .needsApproval, loginProblem: nil)
+        ).detail
         XCTAssertEqual(
-            PageMessage(["v": 1, "type": "otherAlerts", "count": 2]), .otherAlerts(count: 2))
+            detail as NSDictionary,
+            [
+                "v": 1, "type": "settings", "shortcut": "⌥Space", "standardShortcut": "⌥Space",
+                "recording": false, "available": true, "notifications": "undecided",
+                "login": "needsApproval",
+            ])
     }
 
     func testDropsAnythingElse() {
@@ -34,7 +54,8 @@ final class PageMessageTests: XCTestCase {
             ["v": 1, "type": "open", "path": "https://example.com"],
             ["v": 1, "type": "page", "path": "/today"], ["v": 1, "type": "session", "signedIn": 1],
             ["v": 1, "type": "badge", "count": -1], ["v": 1, "type": "badge", "count": 1.5],
-            ["v": 1, "type": "badge", "count": true], ["v": 1, "type": "otherAlerts"],
+            ["v": 1, "type": "badge", "count": true], ["v": 1, "type": "setting"],
+            ["v": 1, "type": "setting", "change": "quit"], ["v": 1, "type": "drag", "x": 1],
             ["v": 1, "type": "alert", "id": "", "title": "Soon", "path": "/today"],
             ["v": 1, "type": "alert", "id": "a", "title": "Soon", "path": "https://example.com"],
             ["v": 1, "type": "alert", "id": "a", "path": "/today"],

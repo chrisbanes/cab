@@ -4,11 +4,14 @@ import type { Session } from "../../server/contracts.js";
 import { ClientError } from "./api.js";
 import type { AssistantClient } from "./assistant-api.js";
 import { Button, StatusBadge } from "./components.js";
+import { macMode } from "./mac-app.js";
 import { Button as IconButton } from "./ui/button.js";
 
 const WORKER_URL = "/service-worker.js";
 
-const supported = () =>
+/** Whether this browser can take alerts. The Mac app shows its own instead. */
+export const pushSupported = () =>
+  !macMode &&
   window.isSecureContext &&
   "serviceWorker" in navigator &&
   "PushManager" in window &&
@@ -214,7 +217,7 @@ export function Notifications({
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: on load and each recheck, with the session it started with
   useEffect(() => {
-    if (!supported()) {
+    if (!pushSupported()) {
       setState("unsupported");
       return;
     }
