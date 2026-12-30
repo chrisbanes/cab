@@ -622,7 +622,7 @@ test("a refused sign-in whose re-read fails shows the generic error, the passwor
   await page.getByLabel("Password").waitFor();
 });
 
-test("a refused sign-in whose re-read finds a new anonymous session lets the next submit sign in", async (t, browser) => {
+test("a wrong password sent with a replaced session is sent once more, then refused, and the next submit signs in", async (t, browser) => {
   const f = await createFixture(t);
   const web = await f.startWeb();
   const context = await browser.newContext();
@@ -646,10 +646,12 @@ test("a refused sign-in whose re-read finds a new anonymous session lets the nex
     .getByRole("alert")
     .getByText("Sign-in failed. Check the password and try again.")
     .waitFor();
+  // Refused for its session, then for the password, which is never sent again by itself.
+  assert.equal(logins, 2);
   await a.getByLabel("Password").fill(web.password);
   await a.getByRole("button", { name: "Sign in", exact: true }).click();
   await a.locator("main.page h1").waitFor();
-  assert.equal(logins, 2);
+  assert.equal(logins, 3);
 });
 
 /** Shows the sign-in form at /threads, then moves to /login within the page, so Back returns. */

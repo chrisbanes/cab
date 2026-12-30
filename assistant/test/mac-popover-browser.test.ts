@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import type { Browser, BrowserContext, Page } from "playwright";
+import type { Browser, BrowserContext, Page, Route } from "playwright";
 import type { Evidence, QuestionForm } from "../server/questions.js";
 import {
   choiceForm,
@@ -463,6 +463,67 @@ test("signing out in the Mac window signs its popover out, and both ask for sign
   await tell(popover, "session");
   await popover.getByLabel("Password").waitFor();
   assert.equal((await sent(popover, "session")).at(-1)?.signedIn, false);
+  await context.close();
+});
+
+test("a password typed in the Mac window signs in at once though the popover replaced its session after a sign-out", async (t, browser) => {
+  const f = await createFixture(t);
+  const web = await f.startWeb();
+  const { context, window: page, popover } = await openApp(browser, web);
+  const [ended] = await context.cookies();
+  assert.ok(ended);
+  // Both pages re-read the session with the ended cookie, and the popover's reply lands last.
+  let popoverAsked = () => {};
+  const hasAsked = new Promise<void>((resolve) => {
+    popoverAsked = resolve;
+  });
+  let windowRead = () => {};
+  const hasRead = new Promise<void>((resolve) => {
+    windowRead = resolve;
+  });
+  const reread = async (route: Route) => {
+    const response = await route.fetch({
+      headers: {
+        ...route.request().headers(),
+        cookie: `${ended.name}=${ended.value}`,
+      },
+    });
+    await route.fulfill({ response });
+  };
+  await page.route(
+    "**/api/session",
+    async (route) => {
+      await hasAsked;
+      await reread(route);
+      windowRead();
+    },
+    { times: 1 },
+  );
+  await popover.route(
+    "**/api/session",
+    async (route) => {
+      popoverAsked();
+      await hasRead;
+      await reread(route);
+    },
+    { times: 1 },
+  );
+  const logins: number[] = [];
+  page.on("response", (response) => {
+    if (response.url().endsWith("/api/login")) logins.push(response.status());
+  });
+  await tell(page, "signOut");
+  await until(async () => (await sent(page, "signedOut")).length === 1);
+  await tell(popover, "signedOut");
+  await popover.getByLabel("Password").waitFor();
+
+  await page.getByLabel("Password").fill(web.password);
+  await page.keyboard.press("Enter");
+  await until(
+    async () => (await sent(page, "session")).at(-1)?.signedIn === true,
+  );
+  // The first was refused for its session alone.
+  assert.deepEqual(logins, [403, 200]);
   await context.close();
 });
 
