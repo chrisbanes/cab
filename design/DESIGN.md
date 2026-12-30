@@ -435,7 +435,7 @@ fixed application dimensions.
 
   Every section folds to its heading. The heading is a button with
   `aria-expanded` that looks like plain heading text: title, count, then a trailing 16px Lucide
-  `ChevronDown` when open or `ChevronRight` when folded, in `--fg-2`, with the 2px `--focus`
+  `ChevronDown` that turns to point right when folded, in `--fg-2`, with the 2px `--focus`
   outline on keyboard focus and at least 44px high with a touch pointer or on a phone. The count
   stays while folded. Answered starts folded and the rest open; the browser remembers each
   choice. J and K, the question plain `/today` opens, and the one that opens when another leaves
@@ -624,6 +624,10 @@ fixed application dimensions.
 
 Rules:
 
+- Content that opens and closes in place (Today's sections, a decision's further evidence, a
+  settled decision, an agent's prompt, a credential's details) uses the `.fold` class: its height
+  and its chevron take 0.3s to open and 0.25s to close, with Material 3's standard easing,
+  `cubic-bezier(0.2, 0, 0, 1)`. Nothing moves as a page loads, nor under reduced motion. Closed content takes no focus and is not read out.
 - Project and permitted-assignee fields are selects. Task lists are tables;
   assignments are table rows that disclose their facts. Grouped multi-select
   questions use checkboxes, single-choice questions radios. Labels, descriptions,

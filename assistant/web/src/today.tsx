@@ -1503,12 +1503,14 @@ export function DecisionCard({
       )}
       <FactsTable facts={facts} />
       {rest.length > 0 && (
-        <details className="decision-more">
+        <details className="fold decision-more">
           <summary>
             <ChevronRight aria-hidden="true" size={16} />
             {moreEvidenceLabel(rest.length)}
           </summary>
-          <OtherEvidence rest={rest} />
+          <div>
+            <OtherEvidence rest={rest} />
+          </div>
         </details>
       )}
       {lineage}
@@ -1552,7 +1554,10 @@ export function DecisionCard({
         questionView
       ) : (
         // Settled, it is one line until opened; a link to it opens it.
-        <details className="decision-settled" open={highlighted || undefined}>
+        <details
+          className="fold decision-settled"
+          open={highlighted || undefined}
+        >
           <summary className="metadata">
             <InlineText
               text={settledNote(decision)}
@@ -1560,7 +1565,7 @@ export function DecisionCard({
             />{" "}
             {decision.disposedAt !== null && <When at={decision.disposedAt} />}
           </summary>
-          {questionView}
+          <div>{questionView}</div>
         </details>
       )}
     </article>
@@ -2587,14 +2592,14 @@ export function Today({
     [sections, folded],
   );
   // An address unfolds its item's section once, so the operator can fold it again around the item.
-  const revealed = useRef<string | null>(null);
-  useLayoutEffect(() => {
-    const home = sections.find((s) => s.items.some((i) => i.id === addressed));
-    const found = home ? addressed : null;
-    if (revealed.current === found) return;
-    revealed.current = found;
+  // While rendering, so a page loaded at the address draws it open rather than opening it.
+  const [revealed, setRevealed] = useState<string | null>(null);
+  const home = sections.find((s) => s.items.some((i) => i.id === addressed));
+  const found = home ? addressed : null;
+  if (revealed !== found) {
+    setRevealed(found);
     if (home && folded.has(home.key)) fold([home.key], false);
-  });
+  }
   const kept = mounted.flatMap((s) => s.items);
   const decisions = kept.flatMap((i) =>
     i.kind === "decision" ? [i.decision] : [],
@@ -2771,7 +2776,15 @@ export function Today({
         ),
       );
     const first = items.find((i) => ids.has(i.id));
-    if (first) document.getElementById(`today-row-${first.id}`)?.focus();
+    const row = first && document.getElementById(`today-row-${first.id}`);
+    row?.focus();
+    // A section still unfolding may be too short to scroll to its row: go again once it is open.
+    void Promise.allSettled(
+      row
+        ?.closest(".fold")
+        ?.getAnimations()
+        .map((a) => a.finished) ?? [],
+    ).then(() => row?.scrollIntoView({ block: "nearest" }));
   };
   useEffect(() => {
     const pressed = (event: globalThis.KeyboardEvent) => {
@@ -3151,47 +3164,43 @@ export function Today({
                   <span>
                     {title} <span className="muted">{rows.length}</span>
                   </span>
-                  {folded.has(key) ? (
-                    <ChevronRight aria-hidden="true" size={16} />
-                  ) : (
-                    <ChevronDown aria-hidden="true" size={16} />
-                  )}
+                  <ChevronDown aria-hidden="true" size={16} />
                 </button>
               </h2>
             )}
-            {columns ? (
-              <div
-                id={`today-rows-${key}`}
-                className="today-board"
-                hidden={folded.has(key)}
-              >
-                {columns.map((column) => (
-                  <div
-                    key={column.key}
-                    className="today-column"
-                    data-column={column.key}
-                  >
-                    <h3 className="today-column-heading">
-                      {column.title}{" "}
-                      <span className="muted">{column.items.length}</span>
-                    </h3>
-                    {column.items.length > 0 ? (
-                      <ul className="today-rows">{column.items.map(row)}</ul>
-                    ) : (
-                      <p className="metadata muted">{column.empty}</p>
-                    )}
+            <div
+              id={`today-rows-${key}`}
+              className="fold"
+              data-open={!folded.has(key) || undefined}
+            >
+              <div>
+                {columns ? (
+                  <div className="today-board">
+                    {columns.map((column) => (
+                      <div
+                        key={column.key}
+                        className="today-column"
+                        data-column={column.key}
+                      >
+                        <h3 className="today-column-heading">
+                          {column.title}{" "}
+                          <span className="muted">{column.items.length}</span>
+                        </h3>
+                        {column.items.length > 0 ? (
+                          <ul className="today-rows">
+                            {column.items.map(row)}
+                          </ul>
+                        ) : (
+                          <p className="metadata muted">{column.empty}</p>
+                        )}
+                      </div>
+                    ))}
                   </div>
-                ))}
+                ) : (
+                  <ul className="today-rows">{rows.map(row)}</ul>
+                )}
               </div>
-            ) : (
-              <ul
-                id={`today-rows-${key}`}
-                className="today-rows"
-                hidden={folded.has(key)}
-              >
-                {rows.map(row)}
-              </ul>
-            )}
+            </div>
           </section>
         ))}
       </div>

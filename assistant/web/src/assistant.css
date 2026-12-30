@@ -286,13 +286,10 @@ html,
   cursor: pointer;
 }
 
-.decision-settled[open] {
-  display: grid;
-  gap: var(--space-8);
-}
-
-.decision-settled[open] > summary {
-  margin-bottom: var(--space-8);
+.decision-settled > div::before {
+  content: "";
+  display: block;
+  height: var(--space-16);
 }
 
 /* The answer's undo window: its notice and Undo; outside the window the live region stays in the tree, hidden visually only. */
@@ -339,6 +336,11 @@ html,
   display: grid;
   justify-items: start;
   gap: var(--space-8);
+}
+
+/* The closed prompt still sets the disclosure's width, which its button shouldn't take. */
+.next-step > .next-step-prompt > summary {
+  width: fit-content;
 }
 
 .next-step-prompt p {
@@ -938,8 +940,86 @@ html,
   }
 }
 
+/* Content that opens and closes in place (design/DESIGN.md "Shared components"): `.fold` on a
+   <details>, or on a <div> that takes `data-open`, around one plain <div>, which needs no margin or
+   padding of its own. `interpolate-size` would need neither the grid nor the <div>, but WebKit,
+   which the Mac app and iPhones run, doesn't have it. Closed content stays laid out and
+   `visibility` hides it: WebKit drops a <details>'s own hiding at once, so it would snap shut. */
+/* Material 3's standard easing and medium durations; closing is the shorter, as it asks less attention. */
+:root {
+  --fold-open: 0.3s;
+  --fold-close: 0.25s;
+  --fold-ease: cubic-bezier(0.2, 0, 0, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --fold-open: 0s;
+    --fold-close: 0s;
+  }
+}
+
+.fold:not(details) {
+  display: grid;
+  grid-template: 0fr / minmax(0, 1fr);
+  overflow: clip;
+  visibility: hidden;
+  transition:
+    grid-template-rows var(--fold-close) var(--fold-ease),
+    visibility 0s var(--fold-close);
+}
+
+/* Visible from the first frame, so it can take focus; inherited, so a fold inside a closed one hides.
+   Clipped only while it moves: open, focus rings and shadows reach past its edge. */
+.fold[data-open] {
+  grid-template-rows: 1fr;
+  overflow: visible;
+  visibility: inherit;
+  transition:
+    grid-template-rows var(--fold-open) var(--fold-ease),
+    overflow 0s var(--fold-open) allow-discrete;
+}
+
+/* Apart from the <div>'s rules: a browser without ::details-content drops a rule that names it, and
+   opens and closes at once. */
+details.fold::details-content {
+  content-visibility: visible;
+  display: grid;
+  grid-template: 0fr / minmax(0, 1fr);
+  overflow: clip;
+  visibility: hidden;
+  transition:
+    grid-template-rows var(--fold-close) var(--fold-ease),
+    visibility 0s var(--fold-close);
+}
+
+details.fold[open]::details-content {
+  grid-template-rows: 1fr;
+  overflow: visible;
+  visibility: inherit;
+  transition:
+    grid-template-rows var(--fold-open) var(--fold-ease),
+    overflow 0s var(--fold-open) allow-discrete;
+}
+
+/* Full height throughout, for the fold to clip: stretched, it would take the row's fraction of a fold
+   that is already that fraction, and move ahead of it. */
+.fold > div {
+  align-self: start;
+  min-height: 0;
+}
+
+.fold-chevron {
+  transition: rotate var(--fold-close) var(--fold-ease);
+}
+
+[aria-expanded="true"] > .fold-chevron {
+  rotate: 180deg;
+  transition-duration: var(--fold-open);
+}
+
 /* What a row holds once it opens in place. */
-.settings-more:not([hidden]) {
+.settings-more {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-12);
@@ -1440,7 +1520,11 @@ html,
 
 .today-section {
   display: grid;
-  gap: var(--space-4);
+}
+
+/* The gap under the heading, inside the fold so it closes with it. */
+.today-section-heading + .fold > div > * {
+  margin-top: var(--space-4);
 }
 
 /* The count, and the button for held arrivals: the row keeps the button's height, so no row below
@@ -1513,6 +1597,12 @@ html,
 .today-fold > svg {
   flex: none;
   color: var(--fg-2);
+  transition: rotate var(--fold-open) var(--fold-ease);
+}
+
+.today-fold[aria-expanded="false"] > svg {
+  rotate: -90deg;
+  transition-duration: var(--fold-close);
 }
 
 .today-rows {
@@ -1521,10 +1611,6 @@ html,
   margin: 0;
   padding: 0;
   list-style: none;
-}
-
-.today-rows[hidden] {
-  display: none;
 }
 
 /* A row: who asked, the chip and when on one line, then the title. */
@@ -1811,10 +1897,6 @@ html,
   overflow-x: auto;
   /* A card scrolled into view keeps its ring clear of the edge. */
   scroll-padding-inline: var(--space-4);
-}
-
-.today-board[hidden] {
-  display: none;
 }
 
 .today-column {
@@ -2343,11 +2425,16 @@ input:checked + .decision-check {
   display: none;
 }
 
-.decision-more[open] > summary > svg {
-  transform: rotate(90deg);
+.decision-more > summary > svg {
+  transition: rotate var(--fold-close) var(--fold-ease);
 }
 
-.decision-more > .decision-checks {
+.decision-more[open] > summary > svg {
+  rotate: 90deg;
+  transition-duration: var(--fold-open);
+}
+
+.decision-more .decision-checks {
   margin-top: var(--space-8);
 }
 
@@ -3100,6 +3187,11 @@ kbd {
   .today-detail {
     view-transition-name: today-detail;
   }
+}
+
+/* A folded row isn't drawn, so nothing of it moves. */
+.fold:not([data-open]) .today-row {
+  view-transition-name: none;
 }
 
 ::view-transition-group(*) {
