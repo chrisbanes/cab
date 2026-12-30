@@ -38,7 +38,7 @@ the service can't be reached at launch, or sends the app to another address, bot
 again. If it stops later, the page
 says that what it shows is out of date.
 
-A service from before the app shows its normal browser layout, navigation included.
+A service from before the app shows its normal browser layout.
 
 ## The window
 

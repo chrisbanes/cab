@@ -41,12 +41,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         } else {
             showConnection()
         }
-        let loginItem = loginItem
         Task { [weak self] in
-            let changes = Observations {
-                MacSettings(hotKey: hotKey, notifications: notifications, loginItem: loginItem)
-            }
-            for await settings in changes { self?.window?.page.tell(.settings(settings)) }
+            for await settings in Observations({ self?.macSettings }) { self?.tell(settings) }
         }
     }
 
@@ -132,15 +128,20 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         showWindow()
     }
 
+    private var macSettings: MacSettings? {
+        guard let hotKey, let notifications else { return nil }
+        return MacSettings(hotKey: hotKey, notifications: notifications, loginItem: loginItem)
+    }
+
+    private func tell(_ settings: MacSettings?) {
+        if let settings { window?.page.tell(.settings(settings)) }
+    }
+
     /// Does what the operator chose under "This Mac" in Settings, which then hears of the change.
     private func apply(_ change: MacSettings.Change) {
         guard let hotKey, let notifications else { return }
         switch change {
-        case .read:
-            window?.page.tell(
-                .settings(
-                    MacSettings(
-                        hotKey: hotKey, notifications: notifications, loginItem: loginItem)))
+        case .read: tell(macSettings)
         case .recordShortcut: hotKey.record()
         case .stopRecording: hotKey.stopRecording()
         case .useStandardShortcut:

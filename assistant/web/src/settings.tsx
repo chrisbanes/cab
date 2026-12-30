@@ -31,7 +31,11 @@ import {
   StatusBadge,
   When,
 } from "./components.js";
-import { browserSubscription, Notifications } from "./notifications.js";
+import {
+  browserSubscription,
+  Notifications,
+  pushSupported,
+} from "./notifications.js";
 import { RepositorySettings } from "./repository-settings.js";
 import { useResource } from "./resource.js";
 import {
@@ -68,13 +72,6 @@ import { Button as IconButton } from "./ui/button.js";
 
 const outsideApps = outsideAppSchema.options;
 const credentialDeliveryOptions = credentialDeliverySchema.options;
-
-/** Whether this browser can take alerts: the same check Notifications makes. */
-const pushSupported = () =>
-  window.isSecureContext &&
-  "serviceWorker" in navigator &&
-  "PushManager" in window &&
-  "Notification" in window;
 
 /** The page was opened from the Home Screen rather than in a browser tab. */
 const standalone = () =>
@@ -194,7 +191,7 @@ function NotificationSettings({
           </p>
         )}
         <div className="settings-card">
-          {!macMode && pushSupported() && (
+          {pushSupported() && (
             <Notifications
               client={client}
               session={session}

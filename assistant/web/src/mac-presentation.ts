@@ -70,13 +70,3 @@ export const popoverOrder = (
   }).flatMap(({ items }) =>
     items.flatMap((i) => (i.kind === "decision" ? [i.decision] : [])),
   );
-
-/** Why the Mac app can't show alerts; null when it can. */
-export const macAlertsNote = (
-  notifications: "allowed" | "denied" | "undecided",
-): string | null =>
-  notifications === "allowed"
-    ? null
-    : notifications === "denied"
-      ? "Notifications for cab are off, or show no alerts, in System Settings."
-      : "Alerts can't be shown until you allow notifications.";

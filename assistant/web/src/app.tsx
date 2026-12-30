@@ -715,8 +715,8 @@ export function App() {
               }}
             >
               <WaitingSign />
-              {/* Settings shows its own alerts controls: one per page. The Mac app alerts by itself. */}
-              {page !== "settings" && !macMode && (
+              {/* Settings shows its own alerts controls: one per page. */}
+              {page !== "settings" && (
                 <Notifications client={client} session={active} bell />
               )}
               {/* A phone's open Today question puts Back, Snooze and "⋯" here in place of the menu. */}

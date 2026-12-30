@@ -262,15 +262,11 @@ export class AssistantClient {
   }
 
   /** The browsers alerts go to; `endpoint` is this one's, if it has a subscription. */
-  listPush(
-    endpoint: string | undefined,
-    csrfToken: string,
-    signal?: AbortSignal,
-  ) {
+  listPush(endpoint: string | undefined, csrfToken: string) {
     return this.request(
       assistantPushListResponseSchema,
       `${assistantApiPrefix}/push/subscriptions/list`,
-      post(endpoint === undefined ? {} : { endpoint }, csrfToken, { signal }),
+      post(endpoint === undefined ? {} : { endpoint }, csrfToken),
     );
   }
 

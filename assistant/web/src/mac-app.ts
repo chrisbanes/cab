@@ -4,6 +4,19 @@ import { store, stored } from "./safe-storage.js";
 /** The version of the messages between the page and the Mac app; mac/Cab/PageMessage.swift matches. */
 const version = 1;
 
+/** What "This Mac" in Settings asks of the app; `read` only asks for the present settings. */
+export type MacSettingChange =
+  | "read"
+  | "recordShortcut"
+  | "stopRecording"
+  | "useStandardShortcut"
+  | "allowNotifications"
+  | "openNotificationSettings"
+  | "openAtLogin"
+  | "dontOpenAtLogin"
+  | "openLoginSettings"
+  | "changeAddress";
+
 /** What the page tells the Mac app. */
 type PageMessage =
   /** The popover's content height, in CSS pixels. */
@@ -30,20 +43,7 @@ type PageMessage =
   /** It was pressed twice: zoom the window. */
   | { type: "zoom" }
   /** Do this to the app's own settings; it answers with `settings` when they change. */
-  | {
-      type: "setting";
-      change:
-        | "read"
-        | "recordShortcut"
-        | "stopRecording"
-        | "useStandardShortcut"
-        | "allowNotifications"
-        | "openNotificationSettings"
-        | "openAtLogin"
-        | "dontOpenAtLogin"
-        | "openLoginSettings"
-        | "changeAddress";
-    };
+  | { type: "setting"; change: MacSettingChange };
 
 const v = z.literal(version);
 /** The app's own settings, which "This Mac" in Settings shows. */

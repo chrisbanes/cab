@@ -57,7 +57,7 @@ const sent = (page: Page, type: string) =>
       ),
     type,
   );
-const tell = (page: Page, type: string, more: Record<string, string> = {}) =>
+const tell = (page: Page, type: string, more: object = {}) =>
   page.evaluate(
     (detail) => window.dispatchEvent(new CustomEvent("cab-mac", { detail })),
     { v: 1, type, ...more },
@@ -459,10 +459,7 @@ test("the Mac window's Settings show and change the app's own settings", async (
     login: "off",
   };
   const show = (more: object) =>
-    page.evaluate(
-      (detail) => window.dispatchEvent(new CustomEvent("cab-mac", { detail })),
-      { v: 1, type: "settings", ...settings, ...more },
-    );
+    tell(page, "settings", { ...settings, ...more });
 
   await show({});
   await mac.getByText("On", { exact: true }).waitFor();

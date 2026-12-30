@@ -1,11 +1,21 @@
 import { useEffect, useState } from "react";
 import { Button, StatusBadge } from "./components.js";
-import { type MacSettings, onMac, tellMac } from "./mac-app.js";
-import { macAlertsNote } from "./mac-presentation.js";
+import {
+  type MacSettingChange,
+  type MacSettings,
+  onMac,
+  tellMac,
+} from "./mac-app.js";
 
-const change = (
-  change: Extract<Parameters<typeof tellMac>[0], { type: "setting" }>["change"],
-) => tellMac({ type: "setting", change });
+const send = (change: MacSettingChange) => tellMac({ type: "setting", change });
+
+/** Why the app can't show alerts; null when it can. */
+const alertsNotes: Record<MacSettings["notifications"], string | null> = {
+  allowed: null,
+  denied:
+    "Notifications for cab are off, or show no alerts, in System Settings.",
+  undecided: "Alerts can't be shown until you allow notifications.",
+};
 
 /** The Mac app's own settings, which it keeps and changes; left out until the app says them. */
 export function ThisMac() {
@@ -14,15 +24,15 @@ export function ThisMac() {
     const stop = onMac((message) => {
       if (message.type === "settings") setSettings(message);
     });
-    change("read");
+    send("read");
     return () => {
       stop();
-      change("stopRecording");
+      send("stopRecording");
     };
   }, []);
   if (!settings) return null;
   const { shortcut, standardShortcut, recording, login } = settings;
-  const alertsNote = macAlertsNote(settings.notifications);
+  const alertsNote = alertsNotes[settings.notifications];
   return (
     <section className="settings-section" aria-labelledby="this-mac-heading">
       <header>
@@ -59,7 +69,7 @@ export function ThisMac() {
                   <Button
                     type="button"
                     variant="ghost"
-                    onClick={() => change("useStandardShortcut")}
+                    onClick={() => send("useStandardShortcut")}
                   >
                     Use {standardShortcut}
                   </Button>
@@ -71,7 +81,7 @@ export function ThisMac() {
                     recording ? "Type a shortcut" : `Change ${shortcut}`
                   }
                   onClick={() =>
-                    change(recording ? "stopRecording" : "recordShortcut")
+                    send(recording ? "stopRecording" : "recordShortcut")
                   }
                 >
                   {recording ? "Type a shortcut…" : shortcut}
@@ -99,7 +109,7 @@ export function ThisMac() {
                 <Button
                   type="button"
                   variant="secondary"
-                  onClick={() => change("allowNotifications")}
+                  onClick={() => send("allowNotifications")}
                 >
                   Allow notifications
                 </Button>
@@ -108,7 +118,7 @@ export function ThisMac() {
                   type="button"
                   variant="secondary"
                   aria-label="Open System Settings for notifications"
-                  onClick={() => change("openNotificationSettings")}
+                  onClick={() => send("openNotificationSettings")}
                 >
                   Open System Settings
                 </Button>
@@ -138,7 +148,7 @@ export function ThisMac() {
                     type="button"
                     variant="secondary"
                     aria-label="Open System Settings for login items"
-                    onClick={() => change("openLoginSettings")}
+                    onClick={() => send("openLoginSettings")}
                   >
                     Open System Settings
                   </Button>
@@ -150,7 +160,7 @@ export function ThisMac() {
                   aria-labelledby="open-at-login"
                   checked={login !== "off"}
                   onChange={(event) =>
-                    change(
+                    send(
                       event.target.checked ? "openAtLogin" : "dontOpenAtLogin",
                     )
                   }
@@ -168,7 +178,7 @@ export function ThisMac() {
                 type="button"
                 variant="secondary"
                 aria-label="Change service address"
-                onClick={() => change("changeAddress")}
+                onClick={() => send("changeAddress")}
               >
                 Change
               </Button>
