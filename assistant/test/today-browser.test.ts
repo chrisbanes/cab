@@ -3515,9 +3515,17 @@ test("a reply not delivered is a row that opens with its recorded answer, the fa
 });
 
 test("away from Today the waiting count is never read on a timer", async (t, browser) => {
-  const { page } = await signedInPage(t, browser);
-  await page.getByRole("link", { name: "Settings" }).click();
+  const { web, page } = await signedInPage(t, browser);
+  // Without the change stream, whose opening and whose report of the look at Today each cause a read.
+  // A 204 tells the browser not to reconnect.
+  await page.route("**/api/assistant/v1/events", (route) =>
+    route.fulfill({ status: 204 }),
+  );
+  await page.goto(`${web.origin}/today`);
   await page.locator(".shell-sign").filter({ hasText: "0 waiting" }).waitFor();
+  // Left by a link, so Today's own poll must stop. Its reads so far were asked before it closed.
+  await page.getByRole("link", { name: "Settings" }).click();
+  await page.getByRole("heading", { name: "Settings", level: 1 }).waitFor();
   const reads: string[] = [];
   page.on("request", (request) => {
     if (/\/api\/assistant\/v1\/today$/.test(new URL(request.url()).pathname))

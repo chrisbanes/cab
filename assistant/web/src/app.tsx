@@ -142,7 +142,8 @@ function SignIn({
   session: Session;
   expired: boolean;
   onSignedIn: (session: Session) => void;
-  onRefused: () => Promise<void>;
+  /** Re-reads the session; undefined when it could not be read. */
+  onRefused: () => Promise<Session | undefined>;
 }) {
   const [password, setPassword] = useState(""),
     [pending, setPending] = useState(false),
@@ -152,10 +153,9 @@ function SignIn({
   useEffect(() => {
     if (error && !pending) input.current?.focus();
   }, [error, pending]);
-  async function submit(event: FormEvent) {
-    event.preventDefault();
-    setPending(true);
-    setError(false);
+  /** Whether the password signed in. */
+  async function send(csrfToken: string, resend: boolean): Promise<boolean> {
+    let forbidden = false;
     try {
       const signedIn = await bounded(async (signal) => {
         const response = await fetch("/api/login", {
@@ -163,22 +163,39 @@ function SignIn({
           credentials: "same-origin",
           headers: {
             "content-type": "application/json",
-            "x-csrf-token": session.csrfToken,
+            "x-csrf-token": csrfToken,
           },
           body: JSON.stringify({ password }),
           signal,
         });
+        forbidden = response.status === 403;
         if (!response.ok) throw new Error("Sign-in refused");
         return lenient(sessionSchema).parse(await response.json());
       });
       onSignedIn(signedIn);
+      return true;
     } catch {
       // The refusal may mean another tab changed the session: re-read it, and stay pending until
-      // then so a quick retry cannot send the stale CSRF token. Only now is the sign-in failed.
+      // then so a quick retry cannot send the stale CSRF token.
       // A sign-in that timed out is refused too; the re-read finds it if the server accepted it.
-      await onRefused();
+      const next = await onRefused();
+      // Another page replaced the session, and the service refused the old token before it read the
+      // password: this one refusal says nothing of the password, so it is sent once more.
+      return resend &&
+        forbidden &&
+        next?.authenticated === false &&
+        next.csrfToken !== csrfToken
+        ? send(next.csrfToken, false)
+        : false;
+    }
+  }
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setPending(true);
+    setError(false);
+    try {
       // One message for every failure: it must not reveal account or lockout detail.
-      setError(true);
+      if (!(await send(session.csrfToken, true))) setError(true);
     } finally {
       setPassword("");
       setPending(false);
@@ -485,6 +502,7 @@ export function App() {
         const next = await reload();
         if (next?.authenticated && window.location.pathname === "/login")
           navigate("/today");
+        return next;
       }}
     />
   ) : null;

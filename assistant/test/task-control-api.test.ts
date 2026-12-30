@@ -195,6 +195,9 @@ test("Stop refuses a merge from that moment, reads stopping until the thread is 
   assert.equal(told!.thread, "worker");
   assert.match(told!.message, /the operator stopped it/);
 
+  // This waits for the read of T3 that the Stop began. Ending after the clock moves below, it would
+  // pass its "running" off as fresh for as long as that clock stands still.
+  assert.ok((await s.task(task.id)).stoppingSince);
   await s.tools.thread("worker", "completed", s.now);
   s.advance(minute);
   await until(async () => {

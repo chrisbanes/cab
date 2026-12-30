@@ -657,9 +657,12 @@ for (const replay of ["unknown", "succeeding"] as const)
     await undoBar(page).waitFor();
     const started = Date.now();
     const [commandId] = await storedActions(page);
-    // It takes effect after all, and the next read meets the 401.
+    // It takes effect after all, and the next read meets the 401. Not by a click: a read already in
+    // flight may meet it first and take the navigation away.
     await signOut.takesEffect();
-    await page.getByRole("link", { name: "Threads" }).click();
+    await page.evaluate(() =>
+      document.dispatchEvent(new Event("visibilitychange")),
+    );
     await page.getByLabel("Password").fill(web.password);
     await page.getByRole("button", { name: "Sign in", exact: true }).click();
     await page.locator("main.page h1").waitFor();
