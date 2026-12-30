@@ -4,15 +4,18 @@ import SwiftUI
 /// Asks for the address of the cab service, which its own Settings page can't: there may be no
 /// page yet, or the wrong one.
 @MainActor
-final class ConnectionWindow {
+final class ConnectionWindow: NSObject, NSWindowDelegate {
     private let window = NSWindow(
         contentRect: .zero, styleMask: [.titled, .closable, .fullSizeContentView],
         backing: .buffered, defer: false)
     private let connect: (ServiceAddress) async -> Bool
+    private var connecting: Task<Bool, Never>?
 
-    /// `connect` answers whether the app now uses the address.
+    /// `connect` answers whether the app now uses the address. It is cancelled when the window closes.
     init(connect: @escaping (ServiceAddress) async -> Bool) {
         self.connect = connect
+        super.init()
+        window.delegate = self
         window.title = "Connect to cab"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
@@ -23,7 +26,8 @@ final class ConnectionWindow {
     func show(address: ServiceAddress?) {
         if !window.isVisible {
             let view = ConnectionView(
-                saved: address, text: (address ?? .standard).origin, connect: connect,
+                saved: address, text: (address ?? .standard).origin,
+                connect: { [weak self] in await self?.connect(to: $0) ?? false },
                 close: { [weak self] in self?.window.close() })
             window.contentViewController = NSHostingController(rootView: view)
             window.center()
@@ -31,6 +35,14 @@ final class ConnectionWindow {
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
     }
+
+    func connect(to address: ServiceAddress) async -> Bool {
+        let task = Task { await connect(address) }
+        connecting = task
+        return await task.value
+    }
+
+    func windowWillClose(_ notification: Notification) { connecting?.cancel() }
 }
 
 private struct ConnectionView: View {

@@ -113,6 +113,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             case .zoom: window.zoom()
             case .setting(let change): apply(change)
             case .session:
+                // A reload ends the page that was recording, maybe for the sign-in form.
+                hotKey?.stopRecording()
                 window.update()
                 fallthrough
             default: share(message, of: window.page, with: popover.page)
@@ -173,7 +175,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         // Both, whatever the first says: going ahead anyway must not leave the other unsent.
         async let popoverSent = popover.settle()
         async let windowSent = window.settle()
-        if await (popoverSent, windowSent) == (true, true) { return true }
+        let sent = await (popoverSent, windowSent) == (true, true)
+        // The operator cancelled what this was for meanwhile.
+        if Task.isCancelled { return false }
+        if sent { return true }
         let alert = NSAlert()
         alert.messageText = question
         alert.informativeText =
