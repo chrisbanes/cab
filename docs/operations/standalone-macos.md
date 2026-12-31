@@ -52,8 +52,8 @@ partial directory, so remove it to rebuild. The output contains:
 
 A release directory contains `bin/cab-assistant`, `node/bin/node` and its licence,
 `dist/assistant/server`, `dist/assistant/public`, the production `node_modules`,
-`package.json`, `package-lock.json`, `LICENSE` and `manifest.json`. It needs `codex` on
-`PATH` like a checkout build. It does not include `claude`: a release without one on the
+`package.json`, `package-lock.json`, `LICENSE` and `manifest.json`. Codex runs need
+`codex` on the service `PATH`. It does not include `claude`: a release without one on the
 service `PATH` fails Claude runs and never falls back to another runtime; installing
 `claude` on that `PATH` enables them.
 

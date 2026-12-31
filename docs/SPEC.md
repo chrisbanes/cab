@@ -142,8 +142,7 @@ user-installed mod that handles `tool.check` can approve a call the `PreToolUse`
 blocked. cab sets none of those, because they change the operator's own Claude Code
 beyond cab's turns, so a mod the operator installed can still approve an MCP tool.
 
-The Claude runtime is qualified, with limits, by bounded live journeys
-([evidence](evidence/issue-827-claude-journeys-2026-10-12.md)). It runs the `claude` that
+The Claude runtime runs the `claude` that
 resolves on the service's fixed `PATH`. Its execution policy differs from Codex's
 ([ADR-1008](adr/1008-claude-code-execution-harness.md)):
 

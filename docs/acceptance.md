@@ -86,8 +86,7 @@ identity, persistence, duplicate-prevention or hold requirements.
 ### Claude execution harness scenarios
 
 [ADR-1008](adr/1008-claude-code-execution-harness.md) requires these bounded real-runtime
-journeys before the Claude runtime is enabled or advertised; all are **Bounded** by the
-[#827 evidence](evidence/issue-827-claude-journeys-2026-10-12.md). Each runs under an
+journeys before the Claude runtime is enabled or advertised. Each runs under an
 explicit grant against a disposable repository and temporary data only. Deterministic
 tests already cover fault handling, capability rejection and policy denial.
 
