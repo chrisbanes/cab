@@ -711,7 +711,7 @@ export type MayReason = z.infer<typeof mayReasonSchema>;
 export const assistantRepositoryTaskMaySchema = z
   .object({
     action: z.enum(["start", "merge"]),
-    /** For a merge: the id of the answered question in which the operator approved it. */
+    /** For a merge: the id of a question answered with exactly its marked option, nothing typed. */
     approval: uuid.optional(),
   })
   .strict();

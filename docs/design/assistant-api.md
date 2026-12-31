@@ -172,6 +172,7 @@ decision = {
   answers,                            // the recorded answer, or null
   evidence,                           // what the agent checked, see Evidence; [] when none or withheld
   stopped?, holdsUp?,                 // what its outside asker says it blocks, see What a question blocks; absent when not given or withheld
+  approvesMerge?,                     // the id of the option that approves its repository task's merge, see Task control; absent when none does or it is withheld
   createdAt, disposedAt,              // disposedAt: when it was answered, dismissed or withdrawn (its expiresAt when it expired), when known
   updatedAt?,                         // when its outside asker last updated it in place; absent until it does
   snoozedUntil,                       // when its own snooze ends, or null when none is in force

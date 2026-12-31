@@ -74,7 +74,8 @@ export function outsideTimes(
 
 /**
  * The question an outside request asks, stored as the agent ask tool stores it, or null when the
- * ask tool's rules refuse it: its headline rules, or `preparationMinutes` without a `deadline`.
+ * ask tool's rules refuse it (its headline rules, or `preparationMinutes` without a `deadline`)
+ * or `approvesMerge` does not name exactly one option of a one-question form.
  * A Notice's headline and context are held to the same rules and stored the same way.
  */
 export function outsideQuestion(
