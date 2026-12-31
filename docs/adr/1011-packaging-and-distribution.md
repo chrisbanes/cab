@@ -92,7 +92,7 @@ omitted. Upgrade and uninstall retain it. Applying changes requires a restart; L
 HTTP carries credentials without TLS. `--lan-ip any` opts in to a wildcard listener on
 every IPv4 interface, admitted only by configured hostname origins, so startup does
 not depend on the current address; it also exposes the login to every network the Mac
-joins. See the [macOS operations guide](../operations/standalone-macos.md#optional-lan-access).
+joins. See the [macOS operations guide](https://github.com/chrisbanes/cab/blob/archive/legacy-task-service/docs/operations/standalone-macos.md#optional-lan-access).
 
 Data, auth and snapshots stay under `~/Library/Application Support/cab/`, logs
 under `~/Library/Logs/cab/`, separate from the npm installation and development
@@ -116,7 +116,7 @@ logins from the service user's login Keychain, which a LaunchDaemon cannot read 
 login. cab never runs as root. Install, upgrade and `cab doctor` refuse a LaunchDaemon
 left by an earlier release with the `sudo` steps that remove it, and uninstall prints
 them and then clears its record. See the
-[operations procedure](../operations/standalone-macos.md#removing-a-launchdaemon-install-from-an-earlier-release).
+[operations procedure](https://github.com/chrisbanes/cab/blob/archive/legacy-task-service/docs/operations/standalone-macos.md#removing-a-launchdaemon-install-from-an-earlier-release).
 
 There is no rollback between cab versions. Migrations are forward-only and run
 on start, so upgrades fix forward. A failed upgrade leaves the job stopped and

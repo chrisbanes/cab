@@ -5,7 +5,7 @@ status: accepted
 # Discover repositories and pick checkouts during project setup
 
 These decisions follow the settings and setup designs and amend the guided project setup in
-[SPEC.md](../SPEC.md#task-creation-and-project-setup). The operator UI implements
+[SPEC.md](https://github.com/chrisbanes/cab/blob/archive/legacy-task-service/docs/SPEC.md#task-creation-and-project-setup). The operator UI implements
 them at `/settings/projects/new` and in the Settings index.
 
 ## Discovery

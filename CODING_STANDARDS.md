@@ -27,7 +27,7 @@ will retry or replay.
 3. **Recovery and reconcile check the world again; they don't trust the journal alone.**
    Read back each target, even one the journal marks succeeded.
    _Example:_ `reconcileRemoval` in [`src/standalone/workspaces.ts`](https://github.com/chrisbanes/cab/blob/archive/legacy-task-service/src/standalone/workspaces.ts) releases the Claude
-   temporary base and reads it back in any journal state, as `docs/SPEC.md` requires.
+   temporary base and reads it back in any journal state.
    Skipping a base journaled "succeeded" missed one that had reappeared.
 
 4. **Where cab sets a value over input it doesn't control (user or host configuration,
