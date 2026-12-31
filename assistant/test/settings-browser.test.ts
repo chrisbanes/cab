@@ -719,6 +719,10 @@ test("Sign out everywhere asks first, keeps this page signed in and shows sign-i
   await opener.click();
   await dialog.getByRole("button", { name: "Sign out everywhere" }).click();
   await section.getByRole("status").waitFor();
+  assert.equal(
+    await opener.evaluate((el) => el === document.activeElement),
+    true,
+  );
   // Left alone, the other page learns of it when its ended change stream is refused.
   await there.getByLabel("Password").waitFor({ timeout: 15_000 });
   await here.reload();

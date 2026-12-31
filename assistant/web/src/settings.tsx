@@ -116,20 +116,16 @@ function SignIns({
   client: AssistantClient;
   session: Session;
 }) {
-  const [busy, setBusy] = useState(false);
   const [outcome, setOutcome] = useState<"done" | "failed" | null>(null);
   const confirm = useRef<HTMLDialogElement>(null);
 
   const signOutOthers = async () => {
-    setBusy(true);
     setOutcome(null);
     try {
       await client.logoutOthers(session.csrfToken);
       setOutcome("done");
     } catch (error) {
       if (codeOf(error) !== "unauthenticated") setOutcome("failed");
-    } finally {
-      setBusy(false);
     }
   };
 
@@ -160,7 +156,6 @@ function SignIns({
           <Button
             type="button"
             variant="secondary"
-            disabled={busy}
             onClick={() => confirm.current?.showModal()}
           >
             Sign out everywhere

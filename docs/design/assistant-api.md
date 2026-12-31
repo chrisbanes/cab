@@ -1827,8 +1827,9 @@ database, including commits by another connection such as `cab-assistant watch i
 sends at most one event per check, however many writes it covers, so an event can arrive for a
 write that changed nothing a client shows. Saving the [Settings](#settings)
 check-in times, kept in `config.json`, counts as a change too, and so does a decision's expiry
-passing, which writes nothing, and an edit to `config.json` by hand. Reads write nothing, so reading after an event sends no further event; recording a
-credential's last use, at most once a minute, does.
+passing, which writes nothing, and an edit to `config.json` by hand. Reads write nothing but last
+use, so reading after an event normally sends no further event; recording a credential's last use,
+at most once a minute, or a sign-in's, at most once an hour, does.
 
 A `: keep-alive` comment follows every 15 seconds. The stream ends when its session signs out,
 when the session or credential is no longer valid (ended, revoked or expired; checked every
