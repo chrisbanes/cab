@@ -391,6 +391,44 @@ test("a schedule edit sends only what was typed, even after a poll changed the s
   );
 });
 
+test("a read of a watch that never settles is ended, and the next poll succeeds", async (t, browser) => {
+  const { f, web, page } = await signedInPage(t, browser);
+  const home = await start(f, "Watch the certificates");
+  const { response } = await f.service.watches.create(
+    {
+      commandId: randomUUID(),
+      homeThreadId: home,
+      instruction: "Check the certificates",
+      intervalMinutes: 60,
+    },
+    f.service.access(),
+    () => {},
+  );
+  const id = response.watch.id;
+  await page.clock.install();
+  await page.goto(`${web.origin}/automations/${id}`);
+  const summary = page.getByRole("region", { name: "Watch" });
+  await summary.getByText("Check the certificates").waitFor();
+  // Every read hangs until unrouted.
+  let hung = 0;
+  await page.route(`**/api/assistant/v1/watches/${id}`, () => {
+    hung += 1;
+  });
+  await page.clock.runFor(5000);
+  await until(() => hung === 1);
+  await page.clock.runFor(10_000);
+  const failed = page.getByRole("button", { name: "Try again" });
+  await failed.waitFor();
+  await summary.getByText("Check the certificates").waitFor();
+  await page.unroute(`**/api/assistant/v1/watches/${id}`);
+  // A tick is skipped while a read that started hanging too is still in flight, so tick until
+  // that one has ended and a later poll has succeeded.
+  await until(async () => {
+    await page.clock.runFor(5000);
+    return (await failed.count()) === 0;
+  });
+});
+
 test("an edit started before the watch changed elsewhere is refused on save and keeps its typed text", async (t, browser) => {
   const { f, web, page } = await signedInPage(t, browser);
   const home = await start(f, "Watch the backups");

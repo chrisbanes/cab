@@ -919,7 +919,7 @@ function CredentialRow({
   const [open, setOpen] = useState(false);
   /** Why its delivery wasn't saved. */
   const [refused, setRefused] = useState<string | null>(null);
-  const status = credentialState(credential);
+  const status = credentialState(credential, Date.now());
   const active = credential.state === "active";
   const more = `credential-more-${credential.id}`;
   return (

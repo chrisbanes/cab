@@ -8,6 +8,9 @@ export interface ResourceState<T> {
   pending: boolean;
 }
 
+/** How long a read may take before it fails, so one that hangs never stops the polls after it. */
+const readLimitMs = 10_000;
+
 const empty: ResourceState<never> = {
   status: "empty",
   data: null,
@@ -19,7 +22,8 @@ const empty: ResourceState<never> = {
 /**
  * Reads `loader` for `scope`. `refresh` reads now, cancelling a read in flight; `poll` reads in
  * the background unless one is in flight. A new scope cancels the old one's read, and a
- * cancelled or superseded read never applies its result.
+ * cancelled or superseded read never applies its result. A read that outlasts `readLimitMs`
+ * fails as unavailable, whether or not the loader honours its signal.
  */
 export function useResource<T>(
   scope: string | null,
@@ -36,9 +40,12 @@ export function useResource<T>(
       inFlight.current?.abort();
       const abort = new AbortController();
       inFlight.current = abort;
+      // A timeout aborts the loader too, but unlike a cancel its failure is applied.
+      let timedOut = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
       const apply = (next: (state: ResourceState<T>) => ResourceState<T>) =>
         setSnapshot((current) =>
-          abort.signal.aborted
+          abort.signal.aborted && !timedOut
             ? current
             : { scope, state: next(current.state) },
         );
@@ -50,7 +57,15 @@ export function useResource<T>(
           pending: true,
         }));
       try {
-        const data = await loader(abort.signal);
+        const limit = new Promise<never>((_, reject) => {
+          timer = setTimeout(() => {
+            timedOut = !abort.signal.aborted;
+            // Before the abort, so this failure wins the race over the loader's own.
+            reject(new Error("unavailable"));
+            abort.abort();
+          }, readLimitMs);
+        });
+        const data = await Promise.race([loader(abort.signal), limit]);
         apply(() => ({
           status: "fresh",
           data,
@@ -71,6 +86,7 @@ export function useResource<T>(
               },
         );
       } finally {
+        clearTimeout(timer);
         if (inFlight.current === abort) inFlight.current = null;
       }
     },
