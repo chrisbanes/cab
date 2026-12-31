@@ -478,7 +478,7 @@ test("a headline ending in a credential pattern keeps the frame whole when sent 
 test("a reply that cannot be redacted fails at once and comes back to Today", async (t) => {
   const s = await setup(t);
   const decision = await s.ask({ question: "Ship it?", source: t3Source });
-  await s.dismiss(decision);
+  await s.held(() => s.dismiss(decision));
   // An exclusion past the per-value bound: sanitizeText cannot redact safely with it.
   const replies = new Replies({
     db: s.f.db,
@@ -935,9 +935,11 @@ test("Today's Sent lists each answer with where its reply stands, and none for a
   const s = await setup(t);
   const t3 = await s.ask({ question: "Ship it?", source: t3Source });
   const routeless = await s.ask({ question: "Archive the board?" });
-  await s.answer(t3, { answer: { optionIds: [], text: "Yes" } });
-  s.advance(1);
-  await s.answer(routeless, { answer: { optionIds: [], text: "No" } });
+  await s.held(async () => {
+    await s.answer(t3, { answer: { optionIds: [], text: "Yes" } });
+    s.advance(1);
+    await s.answer(routeless, { answer: { optionIds: [], text: "No" } });
+  });
   let today = await s.today();
   assert.deepEqual(today.decisions, []);
   assert.deepEqual(
