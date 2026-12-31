@@ -330,8 +330,6 @@ test("the shared config writer replaces a file atomically as mode 0600", async (
   const f = await createFixture(t);
   const file = join(f.dataDir, "written.json");
   await writeFile(file, "old", { mode: 0o644 });
-  const umask = process.umask(0o277);
-  t.after(() => process.umask(umask));
   await writeAtomic(file, "new\n");
   assert.equal(await readFile(file, "utf8"), "new\n");
   assert.equal((await stat(file)).mode & 0o777, 0o600);
@@ -342,6 +340,14 @@ test("the shared config writer replaces a file atomically as mode 0600", async (
     (await readdir(f.dataDir)).filter((name) => name.endsWith(".tmp")),
     [],
   );
+});
+
+test("the shared config writer keeps mode 0600 under a restrictive umask", async (t) => {
+  const file = join((await createFixture(t)).dataDir, "written.json");
+  const umask = process.umask(0o277);
+  t.after(() => process.umask(umask));
+  await writeAtomic(file, "new\n");
+  assert.equal((await stat(file)).mode & 0o777, 0o600);
 });
 
 test("credentials issued in the same millisecond list in issue order", async (t) => {

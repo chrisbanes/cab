@@ -2963,15 +2963,33 @@ export function insertTask(
  * nothing and returns the recorded result; the same key with another request, or a key a
  * message used, conflicts.
  */
-export function receipted<T = Record<string, string>>(
+export function receipted(
+  db: Database,
+  now: () => number,
+  commandId: string,
+  request: unknown,
+  authorized: () => void,
+  effect: (at: number) => Record<string, string>,
+): { applied: boolean; result: Record<string, string> };
+/** A result other than strings needs the schema that reads it back on replay. */
+export function receipted<T>(
   db: Database,
   now: () => number,
   commandId: string,
   request: unknown,
   authorized: () => void,
   effect: (at: number) => T,
-  stored = z.record(z.string(), z.string()) as z.ZodType as z.ZodType<T>,
-): { applied: boolean; result: T } {
+  stored: z.ZodType<T>,
+): { applied: boolean; result: T };
+export function receipted(
+  db: Database,
+  now: () => number,
+  commandId: string,
+  request: unknown,
+  authorized: () => void,
+  effect: (at: number) => unknown,
+  stored: z.ZodType = z.record(z.string(), z.string()),
+): { applied: boolean; result: unknown } {
   const payloadHash = digest(request);
   return transaction(db, () => {
     authorized();
@@ -2996,7 +3014,7 @@ export function receipted<T = Record<string, string>>(
 }
 
 /** A stored receipt's result; malformed stored data is a service fault, not invalid input. */
-function storedReceipt<T>(result: string, stored: z.ZodType<T>): T {
+function storedReceipt(result: string, stored: z.ZodType): unknown {
   try {
     return stored.parse(JSON.parse(result));
   } catch {

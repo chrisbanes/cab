@@ -2608,3 +2608,70 @@ test("Today names what was last answered in a decision's thread before it was as
     .run(first.id);
   assert.equal(await earlier(next.id), undefined);
 });
+
+/** An ask whose T3 asker is owed a reply when the operator settles it. */
+const owed = {
+  question: "Ship it?",
+  source: { app: "t3", environmentId: "env", threadId: "thread" },
+};
+const answers = { answer: { optionIds: [], text: "Yes" } };
+
+test("an answer or dismissal that can't queue its reply records nothing", async (t) => {
+  const { fixture, web, operator } = await started(t);
+  const client = agent(fixture, web.origin, "T3", "read-write", ["t3"]);
+  const { id, revision } = await asked(client, owed);
+  fixture.db.exec(
+    "CREATE TRIGGER no_reply BEFORE INSERT ON replies BEGIN SELECT RAISE(ABORT, 'no reply'); END",
+  );
+  for (const [action, body] of [
+    ["answer", { answers }],
+    ["dismiss", {}],
+  ] as const) {
+    const commandId = randomUUID();
+    const response = await operator.post(`${api}/decisions/${id}/${action}`, {
+      commandId,
+      expectedRevision: revision,
+      ...body,
+    });
+    assert.ok(response.status >= 500, `${action}: ${response.status}`);
+    const row = fixture.db
+      .prepare(
+        "SELECT status, dismissedAt, (SELECT COUNT(*) FROM receipts WHERE commandId = ?) AS receipts FROM questions WHERE id = ?",
+      )
+      .get(commandId, id);
+    assert.deepEqual(
+      { ...row },
+      { status: "open", dismissedAt: null, receipts: 0 },
+    );
+  }
+});
+
+test("an answer checks expiry, writes and records its receipt at one clock reading", async (t) => {
+  let now = () => Date.now();
+  const { fixture, web } = await started(t, () => now());
+  const client = agent(fixture, web.origin, "T3", "read-write", ["t3"]);
+  const expiresAt = Date.now() + 60_000;
+  const { id, revision } = await asked(client, {
+    ...owed,
+    expiresAt: new Date(expiresAt).toISOString(),
+  });
+  const commandId = randomUUID();
+  await fixture.service.assistant.answer(
+    id,
+    { commandId, expectedRevision: revision, answers },
+    { exclusions: async () => [] },
+    () => {
+      // The first reading inside the transaction is just in time; any later one is too late.
+      let reads = 0;
+      now = () => (reads++ ? expiresAt : expiresAt - 1);
+    },
+  );
+  const at = fixture.db
+    .prepare(
+      `SELECT q.answeredAt, c.createdAt AS receipt, r.createdAt AS reply
+         FROM questions q JOIN replies r ON r.decisionId = q.id JOIN receipts c ON c.commandId = ?
+        WHERE q.id = ?`,
+    )
+    .get(commandId, id)!;
+  assert.deepEqual(Object.values(at), Array(3).fill(expiresAt - 1));
+});
