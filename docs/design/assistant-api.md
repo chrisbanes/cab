@@ -1582,8 +1582,8 @@ beside the `Failed` badge. An operator stop keeps precedence: a stopped run is n
 The web app's Settings page (`/settings`) edits check-in times, shows alerts on this browser and the others with alerts on
 (the push routes in [Attention](#attention)) and manages the bearer credentials agents outside
 cab connect with. Its Sign out everywhere calls `POST /api/logout-others`
-(see [Authentication](#authentication)). Its routes accept a browser session only: a bearer credential of either
-scope gets `403 forbidden`, so no credential can read the configuration, list credentials or
+(see [Authentication](#authentication)). Its routes accept a browser session only: a bearer
+credential of either scope gets `403 forbidden`, so no credential can read the configuration, list credentials or
 mint one.
 
 **Check-ins.** `GET /settings/check-ins` answers `config.json`'s `attention.checkIns`, or
@@ -1761,7 +1761,8 @@ never pruned automatically; delete old ones yourself. Migrations only go forward
 back is a snapshot. A restore brings back everything as it stood when the snapshot was
 taken, including what was revoked or removed since: revoked bearer credentials are valid
 again, ended sign-ins work again, including one ended for a lost device, and revoked context
-links, paused or removed watches and removed push subscriptions come back. So that no revoked credential is ever accepted, restore in this order:
+links, paused or removed watches and removed push subscriptions come back. So that no revoked
+credential or ended sign-in is ever accepted, restore in this order:
 
 1. Stop the service.
 2. In the data directory, create a new, empty directory for this restore with
@@ -1780,9 +1781,11 @@ links, paused or removed watches and removed push subscriptions come back. So th
    part of its token between `ens_` and the next `_`.)
 5. Revoke each with the older build's `cab-assistant credential revoke --data-dir <data dir> --id ID`, which works
    while the service is stopped, then run step 4 again: it must print nothing.
-6. End every sign-in the restore brought back. From the data directory, run
-   `sqlite3 assistant.sqlite "DELETE FROM sessions;"`. If it says `no such table: sessions`,
-   the snapshot is from before cab kept sign-ins and holds none. Everyone signs in again.
+6. End every sign-in the restore brought back. Check that `<data dir>/assistant.sqlite` is
+   there, then run `sqlite3 "<data dir>/assistant.sqlite" "DELETE FROM sessions;"`; a wrong
+   path makes `sqlite3` create an empty file and report the same `no such table`. On the right
+   file, `no such table: sessions` means the snapshot is from before cab kept sign-ins and
+   holds none. Everyone signs in again.
 7. Start the build that last ran on the snapshot. A newer build would migrate it again.
 8. Pause or remove the watches, and revoke the context links and push subscriptions, that
    you had changed since the snapshot. The service can start work before you do: each
@@ -1793,7 +1796,7 @@ links, paused or removed watches and removed push subscriptions come back. So th
 Apart from step 5, run `credential` commands only from the build that serves the data
 directory: an older build's commands take no lock on a database at their own schema, so one
 run during an upgrade or a restore can change the database behind the snapshot. Snapshots
-keep the database's content and credential verifiers until you delete them.
+keep the database's content, credential verifiers and sign-in hashes until you delete them.
 
 Each stop is a row of `task_stops`: the task, the thread it was in, its `commandId`, when, and
 the run queued or running at the stop (`runId`, null when none was), the only run that reads

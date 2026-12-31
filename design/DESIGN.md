@@ -290,7 +290,8 @@ fixed application dimensions.
   Notifications, Repositories, Connected agents and Sign-ins, after This Mac in the Mac app: its
   shortcut, alerts, opening at login and service address. Each has its heading and description in
   a 240px column on the left and one card of summary rows on the right (Sign-ins has its Sign out
-  everywhere button there instead); through 760px they stack, and a row's fields move to a line of their own under its name.
+  everywhere button there instead); through 760px they stack, and a row's fields move to a line
+  of their own under its name.
   - A row holds what it can edit in place. Check-ins open below their summary (`--raised`
     ground, Cancel and Save), a credential's sources, dates, interruptions, Disconnect and
     Revoke fold open under a chevron, and slots, Merge without asking and delivery save as

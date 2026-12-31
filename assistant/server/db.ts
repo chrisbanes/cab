@@ -566,7 +566,7 @@ function snapshot(db: Database, dir: string, from: number): void {
       if (checks.length !== 1 || checks[0]!.integrity_check !== "ok")
         throw refuse(
           `the copy failed its integrity check, so assistant.sqlite is likely damaged`,
-          `Check it with sqlite3's PRAGMA integrity_check, and repair it or restore an earlier snapshot with the build that wrote it, then start again.`,
+          `Check it with sqlite3's PRAGMA integrity_check, and repair it, or restore an earlier snapshot by following the restore procedure under Storage in docs/design/assistant-api.md, then start again.`,
         );
       const copied = copy.prepare("PRAGMA user_version").get()!.user_version;
       if (copied !== from)
