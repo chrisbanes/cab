@@ -330,6 +330,8 @@ test("the shared config writer replaces a file atomically as mode 0600", async (
   const f = await createFixture(t);
   const file = join(f.dataDir, "written.json");
   await writeFile(file, "old", { mode: 0o644 });
+  const umask = process.umask(0o277);
+  t.after(() => process.umask(umask));
   await writeAtomic(file, "new\n");
   assert.equal(await readFile(file, "utf8"), "new\n");
   assert.equal((await stat(file)).mode & 0o777, 0o600);

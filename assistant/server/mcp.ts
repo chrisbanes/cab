@@ -39,6 +39,21 @@ const text = (value: string, isError = false) => ({
   ...(isError ? { isError } : {}),
 });
 
+/**
+ * The tool error for a refused or failed request; anything else is thrown on. With `commandId`,
+ * an unknown outcome also says to retry with it.
+ */
+function failed(error: unknown, commandId?: string) {
+  if (!(error instanceof OutsideClientError)) throw error;
+  const unknown = error.status === undefined || error.status >= 500;
+  return text(
+    commandId && unknown
+      ? `${error.message}; retry with commandId ${commandId}`
+      : error.message,
+    true,
+  );
+}
+
 /** A decision as an agent sees it: without `taskId`, cab's own task ID, which no tool accepts. */
 const forAgent = ({ taskId: _, ...decision }: AssistantDecision) => decision;
 
@@ -238,14 +253,7 @@ export async function serveMcp(
         const decision = await askDecision(outside(signal), request);
         return decisionResult(decision);
       } catch (error) {
-        if (!(error instanceof OutsideClientError)) throw error;
-        const unknown = error.status === undefined || error.status >= 500;
-        return text(
-          unknown
-            ? `${error.message}; retry with commandId ${request.commandId}`
-            : error.message,
-          true,
-        );
+        return failed(error, request.commandId);
       }
     },
   );
@@ -305,14 +313,7 @@ export async function serveMcp(
             : await updateDecision(outside(signal), decisionId, request);
         return decisionResult(decision);
       } catch (error) {
-        if (!(error instanceof OutsideClientError)) throw error;
-        const unknown = error.status === undefined || error.status >= 500;
-        return text(
-          unknown
-            ? `${error.message}; retry with commandId ${request.commandId}`
-            : error.message,
-          true,
-        );
+        return failed(error, request.commandId);
       }
     },
   );
@@ -359,8 +360,7 @@ export async function serveMcp(
             : result,
         );
       } catch (error) {
-        if (!(error instanceof OutsideClientError)) throw error;
-        return text(error.message, true);
+        return failed(error);
       }
     },
   );
@@ -397,14 +397,7 @@ export async function serveMcp(
         );
         return decisionResult(decision);
       } catch (error) {
-        if (!(error instanceof OutsideClientError)) throw error;
-        const unknown = error.status === undefined || error.status >= 500;
-        return text(
-          unknown
-            ? `${error.message}; retry with commandId ${request.commandId}`
-            : error.message,
-          true,
-        );
+        return failed(error, request.commandId);
       }
     },
   );
@@ -442,14 +435,7 @@ export async function serveMcp(
         });
         return decisionResult(decision);
       } catch (error) {
-        if (!(error instanceof OutsideClientError)) throw error;
-        const unknown = error.status === undefined || error.status >= 500;
-        return text(
-          unknown
-            ? `${error.message}; retry with commandId ${commandId}`
-            : error.message,
-          true,
-        );
+        return failed(error, commandId);
       }
     },
   );
@@ -499,8 +485,7 @@ export async function serveMcp(
           }),
         );
       } catch (error) {
-        if (!(error instanceof OutsideClientError)) throw error;
-        return text(error.message, true);
+        return failed(error);
       }
     },
   );
@@ -522,8 +507,7 @@ export async function serveMcp(
           JSON.stringify({ apiVersion: assistantApiVersion, nextCheckInAt }),
         );
       } catch (error) {
-        if (!(error instanceof OutsideClientError)) throw error;
-        return text(error.message, true);
+        return failed(error);
       }
     },
   );
@@ -570,14 +554,7 @@ export async function serveMcp(
           JSON.stringify({ apiVersion: assistantApiVersion, task: added }),
         );
       } catch (error) {
-        if (!(error instanceof OutsideClientError)) throw error;
-        const unknown = error.status === undefined || error.status >= 500;
-        return text(
-          unknown
-            ? `${error.message}; retry with commandId ${commandId}`
-            : error.message,
-          true,
-        );
+        return failed(error, commandId);
       }
     },
   );
@@ -615,8 +592,7 @@ export async function serveMcp(
         });
         return text(JSON.stringify({ apiVersion: assistantApiVersion, task }));
       } catch (error) {
-        if (!(error instanceof OutsideClientError)) throw error;
-        return text(error.message, true);
+        return failed(error);
       }
     },
   );
@@ -647,8 +623,7 @@ export async function serveMcp(
           JSON.stringify(await mayRepositoryTask(outside(signal), id, ask)),
         );
       } catch (error) {
-        if (!(error instanceof OutsideClientError)) throw error;
-        return text(error.message, true);
+        return failed(error);
       }
     },
   );
@@ -693,8 +668,7 @@ export async function serveMcp(
           }),
         );
       } catch (error) {
-        if (!(error instanceof OutsideClientError)) throw error;
-        return text(error.message, true);
+        return failed(error);
       }
     },
   );

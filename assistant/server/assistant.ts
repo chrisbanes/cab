@@ -906,13 +906,6 @@ export class Assistant {
       .applied;
   }
 
-  /** Whether a thread start used `commandId`, which no other command may reuse. */
-  private startedBy(commandId: string): boolean {
-    return !!this.db
-      .prepare("SELECT 1 FROM messages WHERE commandId = ?")
-      .get(commandId);
-  }
-
   private existingThread(threadId: string): void {
     if (!this.db.prepare("SELECT 1 FROM threads WHERE id = ?").get(threadId))
       throw new ApiError(404, "not-found");
@@ -1821,58 +1814,40 @@ export class Assistant {
       now: number,
     ) => { changes: number | bigint },
   ): boolean {
-    const payloadHash = digest({ decisionId, action, request });
-    const applied = transaction(this.db, () => {
-      authorized();
-      const prior = this.db
-        .prepare("SELECT payloadHash, result FROM receipts WHERE commandId = ?")
-        .get(request.commandId) as
-        | { payloadHash: string; result: string }
-        | undefined;
-      if (this.startedBy(request.commandId))
-        throw new ApiError(409, "conflict");
-      if (prior) {
-        if (prior.payloadHash !== payloadHash)
+    const { applied } = receipted(
+      this.db,
+      this.now,
+      request.commandId,
+      { decisionId, action, request },
+      authorized,
+      // One clock for the check, the write and the receipt: an expiry cannot slip between them.
+      (now) => {
+        const row = this.located(decisionId);
+        if (
+          this.status(row, now) !== "open" ||
+          decisionRevision(row, "open") !== request.expectedRevision
+        )
           throw new ApiError(409, "conflict");
-        receiptResult(prior.result);
-        return false;
-      }
-      const row = this.located(decisionId);
-      // One clock for the check and the write: an expiry between them cannot slip through.
-      const now = this.now();
-      if (
-        this.status(row, now) !== "open" ||
-        decisionRevision(row, "open") !== request.expectedRevision
-      )
-        throw new ApiError(409, "conflict");
-      const effect = prepare();
-      if (Number(effect(row.revision, now).changes) !== 1)
-        throw new ApiError(409, "conflict");
-      // An outside task holds only this decision: settling it closes the task, and owes its asker
-      // a reply in the same commit.
-      this.db
-        .prepare(
-          "UPDATE tasks SET state = 'done' WHERE id = ? AND state = 'open' AND id IN (SELECT taskId FROM outside_tasks)",
-        )
-        .run(row.taskId);
-      enqueueReply(
-        this.db,
-        decisionId,
-        action === "answer" ? "answered" : "dismissed",
-        now,
-      );
-      this.db
-        .prepare(
-          "INSERT INTO receipts (commandId, payloadHash, result, createdAt) VALUES (?, ?, ?, ?)",
-        )
-        .run(
-          request.commandId,
-          payloadHash,
-          JSON.stringify({ decisionId, revision: row.revision }),
+        const effect = prepare();
+        if (Number(effect(row.revision, now).changes) !== 1)
+          throw new ApiError(409, "conflict");
+        // An outside task holds only this decision: settling it closes the task, and owes its
+        // asker a reply in the same commit.
+        this.db
+          .prepare(
+            "UPDATE tasks SET state = 'done' WHERE id = ? AND state = 'open' AND id IN (SELECT taskId FROM outside_tasks)",
+          )
+          .run(row.taskId);
+        enqueueReply(
+          this.db,
+          decisionId,
+          action === "answer" ? "answered" : "dismissed",
           now,
         );
-      return true;
-    });
+        return { decisionId, revision: row.revision };
+      },
+      receiptSchema,
+    );
     if (applied) this.options.settled?.();
     return applied;
   }
@@ -2887,15 +2862,6 @@ function decisionRevision(row: QuestionRow, status: DecisionStatus): number {
   return 2 * row.revision + (status === "withdrawn" ? 1 : 0);
 }
 
-/** A stored receipt; malformed stored data is a service fault, not invalid input. */
-function receiptResult(result: string) {
-  try {
-    return receiptSchema.parse(JSON.parse(result));
-  } catch {
-    throw new Error("Stored assistant decision receipt is malformed");
-  }
-}
-
 /** `text`'s shown first line once redacted with `excluded`; null when it cannot be shown safely. */
 function shownLine(
   text: string,
@@ -2997,14 +2963,15 @@ export function insertTask(
  * nothing and returns the recorded result; the same key with another request, or a key a
  * message used, conflicts.
  */
-export function receipted(
+export function receipted<T = Record<string, string>>(
   db: Database,
   now: () => number,
   commandId: string,
   request: unknown,
   authorized: () => void,
-  effect: () => Record<string, string>,
-): { applied: boolean; result: Record<string, string> } {
+  effect: (at: number) => T,
+  stored = z.record(z.string(), z.string()) as z.ZodType as z.ZodType<T>,
+): { applied: boolean; result: T } {
   const payloadHash = digest(request);
   return transaction(db, () => {
     authorized();
@@ -3017,20 +2984,21 @@ export function receipted(
     ) {
       if (!prior || prior.payloadHash !== payloadHash)
         throw new ApiError(409, "conflict");
-      return { applied: false, result: storedReceipt(prior.result) };
+      return { applied: false, result: storedReceipt(prior.result, stored) };
     }
-    const result = effect();
+    const at = now();
+    const result = effect(at);
     db.prepare(
       "INSERT INTO receipts (commandId, payloadHash, result, createdAt) VALUES (?, ?, ?, ?)",
-    ).run(commandId, payloadHash, JSON.stringify(result), now());
+    ).run(commandId, payloadHash, JSON.stringify(result), at);
     return { applied: true, result };
   });
 }
 
 /** A stored receipt's result; malformed stored data is a service fault, not invalid input. */
-function storedReceipt(result: string): Record<string, string> {
+function storedReceipt<T>(result: string, stored: z.ZodType<T>): T {
   try {
-    return z.record(z.string(), z.string()).parse(JSON.parse(result));
+    return stored.parse(JSON.parse(result));
   } catch {
     throw new Error("Stored command receipt is malformed");
   }

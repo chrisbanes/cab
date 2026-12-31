@@ -11,6 +11,8 @@ export async function writeAtomic(
   try {
     const handle = await open(temp, "wx", 0o600);
     try {
+      // The umask narrows the mode `open` asks for.
+      await handle.chmod(0o600);
       await handle.writeFile(text);
       await handle.sync();
     } finally {

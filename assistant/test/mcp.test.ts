@@ -694,3 +694,17 @@ test("cab_notify posts a Notice, updates it in place by its id, and refuses a qu
   assert.equal(resultOf(withdrawn.text).decision?.status, "withdrawn");
   assert.deepEqual(await listed(), []);
 });
+
+test("an unknown outcome names the commandId to retry with, where the tool takes one", async (t) => {
+  const { issued, connect } = await started(t);
+  const { call } = await connect(issued.token, "http://127.0.0.1:1");
+  const commandId = randomUUID();
+  const withdrawn = await call("cab_withdraw", {
+    decisionId: randomUUID(),
+    commandId,
+  });
+  assert.ok(withdrawn.text.endsWith(`; retry with commandId ${commandId}`));
+  const read = await call("cab_next_check_in", {});
+  assert.equal(read.isError, true);
+  assert.doesNotMatch(read.text, /retry with/);
+});

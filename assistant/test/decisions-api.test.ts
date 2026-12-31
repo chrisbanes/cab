@@ -1395,3 +1395,25 @@ test("a decision withheld for a secret in its evidence shows no evidence anywher
   const decision = (await read.thread(planted.client, third.id)).decisions[0]!;
   assert.deepEqual([decision.question, decision.evidence], [null, []]);
 });
+
+test("an answer reads the clock once for the question, its reply's commit and its receipt", async (t) => {
+  let now = Date.now();
+  const fixture = await createFixture(t, undefined, () => ++now);
+  const client = await sessionClient(await fixture.startWeb());
+  await askedTwice({ fixture, client } as Setup);
+  const train = (await read.today(client)).decisions[1]!;
+  const commandId = randomUUID();
+  await client.post(`${api}/decisions/${train.id}/answer`, {
+    commandId,
+    expectedRevision: train.revision,
+    answers: { answer: { optionIds: [], text: "The 9:15" } },
+  });
+  assert.equal(
+    fixture.db
+      .prepare(
+        "SELECT receipts.createdAt - questions.answeredAt AS gap FROM receipts JOIN questions ON questions.id = ? WHERE commandId = ?",
+      )
+      .get(train.id, commandId)!.gap,
+    0,
+  );
+});
