@@ -231,7 +231,8 @@ run gave, newest first, each entry carrying that reply's live `nextSteps` when i
 [Next steps](#next-steps)); `nextCheckInAt` is the next configured check-in (see
 [Attention](#attention)), or null when none is configured; `threadTitles` maps the id of
 every thread a listed or snoozed decision belongs to onto its title as that thread's own read
-shows it, redacted the same way, or null when it cannot be shown.
+shows it, redacted the same way, or null when it cannot be shown. `configWarning` is present
+only while `config.json` is [invalid](#invalid-configuration).
 Reading creates no decision. All derive from the same stored threads and questions as
 `GET /threads/{threadId}`. In `decisions`, `earlier`
 is the decision last answered in the same thread before that one was asked; it is absent when
@@ -339,7 +340,7 @@ The other fields, limits and headline rules are `cab_ask_question`'s, and a ques
 is stored as a one-question form as it is there. An `expiresAt` no later than now, or before
 `deadline`, is `400 invalid-input`. A request they refuse, or a question,
 evidence, `stopped`, `holdsUp` or `subject` holding a configured secret value, is
-`400 invalid-input` and stores nothing; when the secrets cannot be read, `503 unavailable`. The decision goes in the thread named (unknown:
+`400 invalid-input` and stores nothing; when the secrets cannot be redacted, `503 unavailable`. The decision goes in the thread named (unknown:
 `404 not-found`); else in the thread the same credential's latest outside decision with the
 same `subject` is in now; else in a new thread titled from the question. It
 answers `201` with `{apiVersion: 1, decision}`, the decision as reads show it with
@@ -393,7 +394,7 @@ kept as sent, shown to the operator as the decision's `withdrawReason`. An open 
 already answered, dismissed, withdrawn or expired is returned as it stands, its answers,
 disposition and earlier reason untouched. Either answers `200` with `{apiVersion: 1, decision}`.
 A `reason` holding a configured secret value is `400 invalid-input`; when the secrets cannot be
-read, `503 unavailable`. Any decision the credential did not ask is the same `404 not-found`
+redacted, `503 unavailable`. Any decision the credential did not ask is the same `404 not-found`
 as a read. `commandId` keys the request with the decision and credential as `POST /decisions`
 does: a replay answers with the decision as it now stands, and a different body or decision
 under the same key is `409 conflict`.
@@ -1116,11 +1117,9 @@ Deployment requirements, which cab does not detect:
 **Network.** `network.allowedDomains` in `config.json` lists the hosts a run may reach, at
 most 100. Each entry is an exact lowercase host name, such as `fantasy.premierleague.com`:
 no scheme, path, port, wildcard, IP address, `localhost` or trailing dot, and it does not
-cover subdomains. With the list missing or empty, runs have no network access. The service
-refuses to start when an entry is invalid, naming it
-(`config.json network.allowedDomains[1]: "https://x.com" is not a host name`); `serve`
-exits 1. A change applies from the next run without a restart, and an invalid edit while
-the service runs makes the whole configuration invalid, so runs wait until it is fixed.
+cover subdomains. With the list missing or empty, runs have no network access. A change
+applies from the next run without a restart; an invalid entry makes the whole configuration
+[invalid](#invalid-configuration).
 On Claude, sandboxed commands reach only the listed hosts, through Claude Code's sandbox
 proxy, and WebFetch is offered only when the list has a host. Where the turn has the Agent
 tool, Claude Code moves WebFetch into its `web-fetch` subagent, so the agent fetches through
@@ -1146,8 +1145,8 @@ when it does not exist, is not a directory, cannot be read, is not absolute, hol
 character a permission rule reads as a pattern (as for the wiki), or overlaps the data
 directory (`config.json readOnlyDirectories[0]: "/x/skills" does not exist`); `serve` exits
 1. An edit while the service runs applies from the next run without a restart. An edit the
-schema refuses, such as a relative path, makes the whole configuration invalid, so runs wait
-until it is fixed. cab keeps nothing from startup: each run resolves each entry again and
+schema refuses, such as a relative path, makes the whole configuration
+[invalid](#invalid-configuration). cab keeps nothing from startup: each run resolves each entry again and
 grants the directory it resolves to then, so a directory replaced, or a link re-pointed to
 an existing directory, since startup is granted at its new target. An entry that is now
 missing, not a directory, unreadable, holds a pattern character or lies inside the data
@@ -1812,7 +1811,7 @@ database, including commits by another connection such as `cab-assistant watch i
 sends at most one event per check, however many writes it covers, so an event can arrive for a
 write that changed nothing a client shows. Saving the [Settings](#settings)
 check-in times, kept in `config.json`, counts as a change too, and so does a decision's expiry
-passing, which writes nothing; an edit to `config.json` by hand does not. Reads write nothing, so reading after an event sends no further event; recording a
+passing, which writes nothing, and an edit to `config.json` by hand. Reads write nothing, so reading after an event sends no further event; recording a
 credential's last use, at most once a minute, does.
 
 A `: keep-alive` comment follows every 15 seconds. The stream ends when its session signs out,
@@ -1937,9 +1936,29 @@ already have been sent, to check the Inbox (for a follow-up, the thread) first. 
 request. One that arrives after leaving the composer changes nothing and does not
 navigate: the request stays kept, so returning offers Retry, which opens its thread.
 
+## Invalid configuration
+
+The service refuses to start, and `serve` exits 1, when `config.json` is unreadable, is not
+JSON, or holds an unknown or invalid entry. The message names the entry
+(`config.json sources.t4 is not a known setting`) or says the file is not valid JSON. It never
+prints a value under `secrets`, a `secrets` key that is not a variable name, or the parser's
+own message, which quotes the file. A missing file means defaults.
+
+A file that becomes invalid while the service runs does not replace the settings in force:
+questions, answers, alerts, check-ins, sources and redaction keep using the last valid ones,
+so a secret added by the broken edit is not yet redacted. cab's own agent runs take their
+network and directory permissions from the file as it is, and wait until it is valid. The
+service logs each problem once, when it first reads it, and `GET /today` carries
+`configWarning`, one line naming the entry and saying cab is using the previous settings, with
+no value from the file. Today and the Mac popover show it, and it goes once the file is valid
+again, without a restart. The [Settings](#settings) check-in routes refuse with
+`config-invalid` meanwhile.
+
 ## Errors
 
-Errors use the body `{error: {code, message, fieldPaths?}}`.
+Errors use the body `{error: {code, message, fieldPaths?}}`. An unexpected failure answers `503`
+and is logged with its name, code and stack frames, never its message, which can quote request or
+question text; so are failed alert and reply passes. Expected refusals are not logged.
 
 | Status | Code | When |
 | --- | --- | --- |
@@ -1958,5 +1977,5 @@ Errors use the body `{error: {code, message, fieldPaths?}}`.
 | 413 | `body-too-large` | A body over 64 KiB; for `POST /decisions/{decisionId}/answer`, over the structured-answer allowance (256 KiB of answers plus the command fields); for `POST /decisions`, over 320 KiB (the 256 KiB question payload plus 64 KiB); for `POST /watch-files/preview` and `POST /watch-files/import`, over 6 × 64 KiB plus 64 KiB, so a 64 KiB file fits with every character JSON-escaped (a file over 64 KiB is refused by the parser, naming the limit) |
 | 415 | `unsupported-media` | A body that is not JSON |
 | 503 | `redaction-limit` | Redaction exclusions past the installation bound |
-| 503 | `unavailable` | A read the service could not complete; a start or message before the service has recovered, or while it stops; an outside decision asked while the configured secrets cannot be read |
+| 503 | `unavailable` | A read the service could not complete; a start or message before the service has recovered, or while it stops; an outside decision asked while the configured secrets cannot be redacted |
 | 503 | `command-outcome-unknown` | A command whose outcome is unknown; retry with the same `commandId` |

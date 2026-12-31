@@ -3117,6 +3117,11 @@ export function Today({
             label={viewTitle}
           />
         )}
+        {today?.configWarning && (
+          <Alert variant="warning" className="break-words">
+            {today.configWarning}
+          </Alert>
+        )}
         {repositories && (
           <LeadNotes
             repositories={repositories.filter(

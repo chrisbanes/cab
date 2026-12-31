@@ -1200,6 +1200,8 @@ export const assistantTodayResponseSchema = z
     threadTitles: z.record(uuid, z.string().min(1).max(512).nullable()),
     /** Each repository the operator added, by name, with its tasks; absent when there is none. */
     repositories: z.array(assistantRepositoryTasksSchema).optional(),
+    /** Set while `config.json` is unreadable or invalid: names the entry, never a value. */
+    configWarning: z.string().min(1).optional(),
   })
   .strict();
 export type AssistantTodayResponse = z.infer<

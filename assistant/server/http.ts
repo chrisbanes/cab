@@ -31,6 +31,7 @@ import {
   readStarters,
   WatchFileError,
 } from "./watch-file.js";
+import { logUnexpected } from "./log.js";
 
 const SESSION_COOKIE = "cab_assistant_session";
 const MAX_JSON_BYTES = 64 * 1024;
@@ -283,6 +284,7 @@ function failure(error: unknown, method: string | undefined) {
         ),
       ]),
     };
+  logUnexpected("request failed", error);
   return {
     status: 503,
     body: apiError(
@@ -436,7 +438,8 @@ export class AssistantHttp {
         response.writeHead(503).end();
         return;
       }
-      void http.handle(service, options, request, response).catch(() => {
+      void http.handle(service, options, request, response).catch((error) => {
+        logUnexpected("request failed", error);
         if (!response.headersSent)
           writeJson(response, 503, apiError("unavailable"));
         else response.destroy();
@@ -771,9 +774,12 @@ export class AssistantHttp {
     const watch = WATCH.exec(path);
     if (watch)
       return service.watches.read(decodeSegment(watch[1] ?? "") ?? "", access);
-    return path.endsWith("/inbox")
-      ? assistant.inbox(access, listed ?? "inbox")
-      : assistant.today(access);
+    if (path.endsWith("/inbox"))
+      return assistant.inbox(access, listed ?? "inbox");
+    const configWarning = service.configWarning();
+    return assistant
+      .today(access)
+      .then((today) => (configWarning ? { ...today, configWarning } : today));
   }
 
   /** Starts a thread, or adds a message to the thread a messages path names. */

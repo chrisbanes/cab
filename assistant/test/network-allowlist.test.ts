@@ -65,7 +65,7 @@ test("the allowlist takes exact lowercase host names and refuses anything else, 
   );
 });
 
-test("the service refuses to start on an invalid allowlist entry, naming it, and starts on other invalid config", async (t) => {
+test("the service refuses to start on an invalid allowlist entry, naming it", async (t) => {
   const dataDir = await mkdtemp(join(tmpdir(), "cab-network-"));
   t.after(() => rm(dataDir, { recursive: true, force: true }));
   const config = (value: unknown) =>
@@ -84,15 +84,8 @@ test("the service refuses to start on an invalid allowlist entry, naming it, and
   });
   // The lock was never taken.
   acquire(join(dataDir, "service.lock")).close();
-  for (const value of [
-    { network: { allowedDomains: [fpl] } },
-    "{ not json",
-    { unknown: true },
-  ]) {
-    await config(value);
-    const service = await AssistantService.open({ dataDir });
-    await service.close();
-  }
+  await config({ network: { allowedDomains: [fpl] } });
+  await (await AssistantService.open({ dataDir })).close();
 });
 
 async function startTask(f: Fixture, text: string) {

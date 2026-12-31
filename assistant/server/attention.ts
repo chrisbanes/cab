@@ -11,6 +11,7 @@ import {
   pushRequest,
   type VapidKeys,
 } from "./push.js";
+import { logUnexpected } from "./log.js";
 
 /** The operator's routine gap between checks when `config.json` sets none. */
 export const defaultCheckIntervalMinutes = 240;
@@ -252,8 +253,8 @@ export class Attention {
   evaluate(): Promise<void> {
     if (this.stopped) return this.queue;
     this.queue = this.queue.then(() =>
-      this.alert().catch(() =>
-        console.warn("cab-assistant: attention evaluation failed"),
+      this.alert().catch((error: unknown) =>
+        logUnexpected("attention evaluation failed", error),
       ),
     );
     return this.queue;

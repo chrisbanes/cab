@@ -68,10 +68,10 @@ import { Watches } from "./watches.js";
  * `attention.checkIns` instead names the operator's local check-in times: `weekdays` Monday to
  * Friday, `weekends` on Saturday and Sunday (the weekday times when omitted, none when `[]`), in
  * `timeZone` (the system's when omitted). When set, it replaces `checkIntervalMinutes`, and a
- * decision is measured against the next check-in. An invalid `checkIns` stops the service starting.
+ * decision is measured against the next check-in.
  * `attention.vapidSubject` is the contact push services see (RFC 8292): a `mailto:` address or an
  * `https:` URL on a public host name. Without it no alert is sent or recorded and browsers cannot
- * subscribe; an invalid one stops the service starting.
+ * subscribe.
  * `network.allowedDomains` are the hosts a run may reach; none when empty or missing.
  * `readOnlyDirectories` are further directories every run may read in place, never change.
  * `sources.t3.webUrl` is the https origin T3 serves its threads at, such as its `tailscale serve`
@@ -81,6 +81,8 @@ import { Watches } from "./watches.js";
  * `--base-dir` (T3's own default, `T3CODE_HOME` or `~/.t3`, when omitted).
  * `sources.github.executable` is the absolute path of the `gh` command that says whether a
  * repository task's pull request has merged (`gh` on the service's PATH when omitted).
+ * An invalid file stops the service starting. One that breaks while the service runs holds runs
+ * and leaves everything else on the last valid settings, with a warning in Today.
  */
 export const configSchema = z
   .object({
@@ -168,6 +170,12 @@ export interface ServiceOptions {
   clients?: Pick<ClientOptions, "home" | "resolve" | "run">;
 }
 
+/** Why `config.json` is not in use: `entry` carries no value from it, `message` none of its secrets. */
+interface ConfigProblem {
+  entry: string;
+  message: string;
+}
+
 /** The assistant service (ADR-1042): its own data directory, database and runtimes. */
 export class AssistantService {
   readonly assistant: Assistant;
@@ -183,6 +191,8 @@ export class AssistantService {
   private readonly runtimes = new Map<Agent["runtime"], Runtime>();
   /** Saves outside the database that `changeKey` also marks: check-in settings, token files. */
   private savedOutside = 0;
+  /** The last problem logged, so a broken file is reported once and not at every read. */
+  private loggedProblem: string | undefined;
   /** Host connects and disconnects, one at a time: each reads, then changes, the same files. */
   private hostWork: Promise<unknown> = Promise.resolve();
 
@@ -190,18 +200,22 @@ export class AssistantService {
     readonly db: Database,
     private readonly lock: DatabaseSync,
     private readonly options: ServiceOptions,
+    /** The last valid configuration read. */
+    private lastGood: Config,
   ) {
     this.authFile = join(options.dataDir, "auth.json");
     this.credentials = new CredentialStore(db);
     const now = options.now ?? Date.now;
+    // The run path reads the file as it is now, so an invalid one holds runs.
+    const fileNow = () => readConfig(options.dataDir);
     const checkIntervalMs = () =>
-      (this.config()?.attention?.checkIntervalMinutes ??
+      (this.config().attention?.checkIntervalMinutes ??
         defaultCheckIntervalMinutes) * 60_000;
     const configuredCheckIn = (at: number) => {
-      const checkIns = this.config()?.attention?.checkIns;
+      const checkIns = this.config().attention?.checkIns;
       return checkIns ? nextCheckIn(at, checkIns) : null;
     };
-    const vapidSubject = () => this.config()?.attention?.vapidSubject;
+    const vapidSubject = () => this.config().attention?.vapidSubject;
     this.attention = new Attention({
       db,
       now,
@@ -216,19 +230,19 @@ export class AssistantService {
       db,
       now,
       exclusions: () => this.exclusions(),
-      t3: () => this.config()?.sources?.t3 ?? {},
+      t3: () => this.config().sources?.t3 ?? {},
       tick: () => this.repositories.tick(),
     });
     this.facts = new RepositoryFacts({
       now,
-      t3: () => this.config()?.sources?.t3 ?? {},
-      gh: () => this.config()?.sources?.github?.executable,
+      t3: () => this.config().sources?.t3 ?? {},
+      gh: () => this.config().sources?.github?.executable,
     });
     this.repositories = new Repositories({
       db,
       now,
       facts: this.facts,
-      t3WebUrl: () => this.config()?.sources?.t3?.webUrl,
+      t3WebUrl: () => this.config().sources?.t3?.webUrl,
       exclusions: () => this.exclusions(),
       questions: (id, access) => this.assistant.repositoryQuestions(id, access),
       woke: () => void this.replies.deliver(),
@@ -236,9 +250,9 @@ export class AssistantService {
     this.runner = new Runner({
       db,
       dataDir: options.dataDir,
-      configured: () => this.config() !== undefined,
-      agent: () => this.config()?.agent,
-      secrets: () => this.config()?.secrets ?? {},
+      configured: () => fileNow() !== undefined,
+      agent: () => fileNow()?.agent,
+      secrets: () => fileNow()?.secrets ?? {},
       exclusions: () => {
         try {
           return this.exclusions();
@@ -247,9 +261,9 @@ export class AssistantService {
         }
       },
       runtime: (name) => this.runtime(name),
-      wiki: () => this.config()?.wiki,
-      allowedDomains: () => this.config()?.network?.allowedDomains ?? [],
-      readOnlyDirectories: () => this.config()?.readOnlyDirectories ?? [],
+      wiki: () => fileNow()?.wiki,
+      allowedDomains: () => fileNow()?.network?.allowedDomains ?? [],
+      readOnlyDirectories: () => fileNow()?.readOnlyDirectories ?? [],
       now,
       deadlineChanged: attentionChanged,
       finished: (taskId) => {
@@ -269,7 +283,7 @@ export class AssistantService {
       attentionChanged,
       settled: () => void this.replies.deliver(),
       vapidSubject,
-      t3WebUrl: () => this.config()?.sources?.t3?.webUrl,
+      t3WebUrl: () => this.config().sources?.t3?.webUrl,
       dismissed: (taskId) => this.watches.finished(taskId),
       watchGaps: () => this.watches.gaps(),
       repositories: (access) => this.repositories.overview(access),
@@ -289,13 +303,14 @@ export class AssistantService {
    */
   static async open(options: ServiceOptions): Promise<AssistantService> {
     await mkdir(options.dataDir, { recursive: true, mode: 0o700 });
-    refuseInvalidConfig(options.dataDir);
+    const config = refuseInvalidConfig(options.dataDir);
     const lock = acquire(join(options.dataDir, "service.lock"));
     try {
       return new AssistantService(
         openDatabase(join(options.dataDir, "assistant.sqlite")),
         lock,
         options,
+        config,
       );
     } catch (error) {
       lock.close();
@@ -315,14 +330,35 @@ export class AssistantService {
     this.replies.start();
   }
 
-  /** The current configuration, or undefined when `config.json` is unreadable or invalid. */
-  config(): Config | undefined {
-    return readConfig(this.options.dataDir);
+  /**
+   * The configuration in force: `config.json`'s, or the last valid one while the file is
+   * unreadable or invalid, which is logged once per distinct problem.
+   */
+  config(): Config {
+    this.readNow();
+    return this.lastGood;
+  }
+
+  /** What Today says while `config.json` is not in use; undefined once it is valid again. */
+  configWarning(): string | undefined {
+    const problem = this.readNow();
+    return problem && `${problem.entry}. cab is using the previous settings.`;
+  }
+
+  private readNow(): ConfigProblem | undefined {
+    const { config, problem } = loadConfig(this.options.dataDir);
+    if (config) this.lastGood = config;
+    else if (problem.message !== this.loggedProblem)
+      console.warn(
+        `cab-assistant: ${problem.message}; using the previous settings`,
+      );
+    this.loggedProblem = problem?.message;
+    return problem;
   }
 
   /** Settings: the check-in times in config.json; `config-invalid` when it is unreadable or invalid. */
   checkInSettings(): AssistantCheckInSettings {
-    const config = this.config();
+    const config = readConfig(this.options.dataDir);
     if (!config) throw new ApiError(409, "config-invalid");
     return checkInSettings(config.attention?.checkIns);
   }
@@ -584,7 +620,6 @@ export class AssistantService {
 
   private exclusions(): string[] | undefined {
     const config = this.config();
-    if (!config) return undefined;
     const values = [
       ...new Set(Object.values(config.secrets ?? {}).filter(Boolean)),
     ];
@@ -602,9 +637,9 @@ export class AssistantService {
 
   /**
    * A key that changes with every write to the database: this connection's writes, commits by
-   * another connection (such as `cab-assistant watch import`), every check-in settings save, and
-   * every decision expiry, which writes nothing. Its parts are kept apart, so a change in one can
-   * never cancel a change in another.
+   * another connection (such as `cab-assistant watch import`), every check-in settings save,
+   * every decision expiry, which writes nothing, and every change to `config.json`. Its parts
+   * are kept apart, so a change in one can never cancel a change in another.
    */
   changeKey(): string {
     const total = this.db.prepare("SELECT total_changes() AS n").get();
@@ -615,7 +650,16 @@ export class AssistantService {
         "SELECT COUNT(*) AS n FROM questions WHERE status = 'open' AND dismissedAt IS NULL AND expiresAt <= ?",
       )
       .get(this.assistant.now());
-    return `${total?.n}:${version?.data_version}:${this.savedOutside}:${expired?.n}`;
+    // A hand edit that breaks or mends the file must reach an open Today.
+    let edited: number | undefined;
+    try {
+      edited = statSync(join(this.options.dataDir, "config.json"), {
+        throwIfNoEntry: false,
+      })?.ctimeMs;
+    } catch {
+      edited = undefined;
+    }
+    return `${total?.n}:${version?.data_version}:${this.savedOutside}:${expired?.n}:${edited}`;
   }
 
   async close(): Promise<void> {
@@ -661,66 +705,78 @@ function checkInSettings(
 
 /** `dataDir`'s configuration: empty when there is no `config.json`, undefined when it is unreadable or invalid. */
 export function readConfig(dataDir: string): Config | undefined {
+  return loadConfig(dataDir).config;
+}
+
+function loadConfig(
+  dataDir: string,
+):
+  | { config: Config; problem?: undefined }
+  | { config?: undefined; problem: ConfigProblem } {
+  const broken = (entry: string, message = entry) => ({
+    problem: { entry, message },
+  });
   let text: string;
   try {
     text = readFileSync(join(dataDir, "config.json"), "utf8");
   } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "ENOENT" ? {} : undefined;
+    return (error as NodeJS.ErrnoException).code === "ENOENT"
+      ? { config: {} }
+      : broken("config.json cannot be read");
   }
-  try {
-    return configSchema.parse(JSON.parse(text));
-  } catch {
-    return undefined;
-  }
-}
-
-/**
- * Throws, naming the entry, when config.json parses but its `network`, `readOnlyDirectories`,
- * `attention.checkIns` or `attention.vapidSubject` is invalid: the service does not start on a
- * setting it would not apply. A read-only directory is
- * refused when its real path is missing, not a directory, one a permission rule would read as a
- * pattern, overlapping the data directory, or unreadable. Other invalid config only holds runs.
- */
-function refuseInvalidConfig(dataDir: string): void {
   let json: unknown;
   try {
-    json = JSON.parse(readFileSync(join(dataDir, "config.json"), "utf8"));
+    json = JSON.parse(text);
   } catch {
-    return;
+    // The parse error quotes the file, which can hold secrets.
+    return broken("config.json is not valid JSON");
   }
   const parsed = configSchema.safeParse(json);
-  const issue = parsed.error?.issues.find(
-    (i) =>
-      i.path[0] === "network" ||
-      i.path[0] === "readOnlyDirectories" ||
-      (i.path[0] === "attention" &&
-        (i.path[1] === "checkIns" || i.path[1] === "vapidSubject")),
-  );
-  if (!issue) {
-    // Checked even when another key is invalid, so startup still names a bad entry.
-    const dirs = configSchema.shape.readOnlyDirectories.safeParse(
-      (json as { readOnlyDirectories?: unknown } | null)?.readOnlyDirectories,
-    ).data;
-    for (const [i, dir] of (dirs ?? []).entries()) {
-      const problem = readOnlyProblem(dir, dataDir);
-      if (problem)
-        throw new Error(
-          `config.json readOnlyDirectories[${i}]: ${JSON.stringify(dir)} ${problem}`,
-        );
-    }
-    return;
-  }
-  let entry: unknown = json;
-  for (const key of issue.path)
-    entry = (entry as Record<PropertyKey, unknown> | undefined)?.[key];
-  const path = issue.path
+  if (parsed.success) return { config: parsed.data };
+  const issue = parsed.error.issues[0]!;
+  const unknown = issue.code === "unrecognized_keys";
+  const keys = unknown ? [...issue.path, issue.keys[0]!] : [...issue.path];
+  const secret = keys[0] === "secrets";
+  // A secrets key that is no variable name may itself be a pasted secret.
+  if (secret && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(String(keys[1])))
+    keys.length = 1;
+  const path = keys
     .map((key, i) =>
       typeof key === "number" ? `[${key}]` : `${i ? "." : ""}${String(key)}`,
     )
     .join("");
-  throw new Error(
-    `config.json ${path}: ${entry === null || ["string", "number", "boolean"].includes(typeof entry) ? `${JSON.stringify(entry)} ${issue.message}` : issue.message}`,
+  const name = path ? `config.json ${path}` : "config.json";
+  if (unknown) return broken(`${name} is not a known setting`);
+  let value: unknown = json;
+  for (const key of issue.path)
+    value = (value as Record<PropertyKey, unknown> | undefined)?.[key];
+  const shown =
+    path &&
+    !secret &&
+    (value === null || ["string", "number", "boolean"].includes(typeof value));
+  return broken(
+    `${name} is invalid`,
+    `${name}: ${shown ? `${JSON.stringify(value)} ` : ""}${issue.message}`,
   );
+}
+
+/**
+ * The configuration the service starts on. Throws, naming the entry, when config.json is
+ * unreadable or invalid, or a read-only directory cannot be granted: one whose real path is
+ * missing, not a directory, one a permission rule would read as a pattern, overlapping the data
+ * directory, or unreadable.
+ */
+function refuseInvalidConfig(dataDir: string): Config {
+  const { config, problem } = loadConfig(dataDir);
+  if (!config) throw new Error(problem.message);
+  for (const [i, dir] of (config.readOnlyDirectories ?? []).entries()) {
+    const reason = readOnlyProblem(dir, dataDir);
+    if (reason)
+      throw new Error(
+        `config.json readOnlyDirectories[${i}]: ${JSON.stringify(dir)} ${reason}`,
+      );
+  }
+  return config;
 }
 
 /** Why a configured read-only directory cannot be granted, or undefined when it can. */

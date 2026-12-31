@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import type { TestContext } from "node:test";
 import type { Browser, Locator, Page, Request, Route } from "playwright";
 import type { Evidence } from "../server/questions.js";
@@ -4028,4 +4030,28 @@ test("a question settled elsewhere leaves while others are held, and the open on
   );
   // Those held still wait.
   assert.equal(await button.count(), 1);
+});
+
+test("an open Today and the Mac popover warn about a broken config.json until it is mended", async (t, browser) => {
+  t.mock.method(console, "warn", () => {});
+  const f = await createFixture(t);
+  const web = await f.startWeb();
+  const context = await browser.newContext();
+  t.after(() => context.close());
+  const page = await context.newPage();
+  page.setDefaultTimeout(5000);
+  await signIn(page, web, "/today");
+  // The popover as the Mac app opens it, in the same signed-in browser.
+  const popover = await context.newPage();
+  popover.setDefaultTimeout(5000);
+  await popover.goto(`${web.origin}/today?app=mac&view=popover`);
+  await popover.locator("main.popover-page").waitFor();
+  const warning =
+    "config.json is not valid JSON. cab is using the previous settings.";
+  await writeFile(join(f.dataDir, "config.json"), "{ not json");
+  await page.getByText(warning).waitFor();
+  await popover.getByText(warning).waitFor();
+  await f.configure({ agent: { runtime: "claude" } });
+  await page.getByText(warning).waitFor({ state: "detached" });
+  await popover.getByText(warning).waitFor({ state: "detached" });
 });

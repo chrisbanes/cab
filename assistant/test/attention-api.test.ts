@@ -1633,12 +1633,6 @@ test("invalid check-in times stop the service starting, naming the field", async
       message: `config.json ${message}`,
     });
   }
-  // Other invalid attention config holds runs but does not refuse the start.
-  await writeFile(
-    join(dataDir, "config.json"),
-    JSON.stringify({ attention: { checkIntervalMinutes: 5 } }),
-  );
-  await (await AssistantService.open({ dataDir })).close();
 });
 
 test("the question tools take an expiry no earlier than the deadline, and cab_set_deadline moves or clears it", async (t) => {
