@@ -1952,6 +1952,7 @@ test("a decision asked before updates existed survives the migration, never upda
         updatedAt: null,
         stopped: null,
         holdsUp: null,
+        approvesMerge: null,
         snoozeRevision: 0,
       },
     ],

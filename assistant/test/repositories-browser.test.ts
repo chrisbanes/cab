@@ -1002,3 +1002,54 @@ test("Settings lists a folder's T3 threads to choose the lead from, again once s
     "other-lead",
   );
 });
+
+test("a question's card says which option approves the merge, in Today and in its thread", async (t, browser) => {
+  const { page, working, f, credential } = await twoRepositories(
+    t,
+    browser,
+    "/today",
+  );
+  const { decision } = (
+    await f.service.assistant.askFromOutside(
+      credential.id,
+      {
+        commandId: randomUUID(),
+        repositoryTaskId: working.id,
+        approvesMerge: "Ship it",
+        form: {
+          version: 1,
+          questions: [
+            {
+              id: "answer",
+              kind: "single-choice",
+              label: "Ship the sign fix?",
+              required: true,
+              customAllowed: false,
+              options: [
+                { id: "a", label: "Keep the branch", description: "Does it" },
+                { id: "b", label: "Ship it", description: "Does it" },
+              ],
+              recommended: ["b"],
+            },
+          ],
+        },
+      },
+      f.service.access(),
+      () => {},
+    )
+  ).response;
+  await page.reload();
+  await page.locator(`#today-row-${decision.id}`).click();
+  const card = page.locator(`#decision-${decision.id}`);
+  const marked = async () => {
+    await card
+      .getByRole("button", {
+        name: "Ship it Recommended · Approves the merge",
+      })
+      .waitFor();
+    assert.equal(await card.getByText("Approves the merge").count(), 1);
+  };
+  await marked();
+  await page.goto(new URL(`/threads/${decision.threadId}`, page.url()).href);
+  await marked();
+});

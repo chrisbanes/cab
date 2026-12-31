@@ -402,6 +402,8 @@ export interface OutsideAsk {
   options?: { label: string; effect: string }[] | undefined;
   /** An option's label. */
   recommended?: string | undefined;
+  /** The label of the option that approves the merge of `task`. */
+  approvesMerge?: string | undefined;
   deadline?: string | undefined;
   preparationMinutes?: number | undefined;
   /** When it stops mattering and reads withdrawn. */
@@ -472,9 +474,13 @@ export function outsideAsk(
     ...(ask.stopped === undefined ? {} : { stopped: ask.stopped }),
     ...(ask.holdsUp === undefined ? {} : { holdsUp: ask.holdsUp }),
     ...(ask.task === undefined ? {} : { repositoryTaskId: ask.task }),
+    ...(ask.approvesMerge === undefined
+      ? {}
+      : { approvesMerge: ask.approvesMerge }),
   };
   if (!ask.options?.length) {
     if (ask.recommended !== undefined) return "recommended needs options";
+    if (ask.approvesMerge !== undefined) return "approvesMerge needs options";
     return {
       ...common,
       question: ask.question,
@@ -486,6 +492,11 @@ export function outsideAsk(
     !ask.options.some((o) => o.label === ask.recommended)
   )
     return `recommended must name an option label: ${ask.recommended}`;
+  if (
+    ask.approvesMerge !== undefined &&
+    ask.options.filter((o) => o.label === ask.approvesMerge).length !== 1
+  )
+    return `approvesMerge must name exactly one option label: ${ask.approvesMerge}`;
   // The one-question form.
   return {
     ...common,

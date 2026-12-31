@@ -28,6 +28,8 @@ export interface OutsideQuestion {
   /** Why the asker says it cannot continue, and what it says waits on the answer; null when not given. */
   stopped: string | null;
   holdsUp: string[] | null;
+  /** The id of the option that approves the merge; null when the asker marked none. */
+  approvesMerge: string | null;
   /** The asker's strings the secret check covers, evidence and what it blocks included. */
   strings: string[];
 }
@@ -72,7 +74,8 @@ export function outsideTimes(
 
 /**
  * The question an outside request asks, stored as the agent ask tool stores it, or null when the
- * ask tool's rules refuse it: its headline rules, or `preparationMinutes` without a `deadline`.
+ * ask tool's rules refuse it (its headline rules, or `preparationMinutes` without a `deadline`)
+ * or `approvesMerge` does not name exactly one option of a one-question form.
  * A Notice's headline and context are held to the same rules and stored the same way.
  */
 export function outsideQuestion(
@@ -84,8 +87,9 @@ export function outsideQuestion(
     subject: _s,
     source: _source,
     repositoryTaskId: _repositoryTask,
+    approvesMerge: mark,
     ...content
-  } = { repositoryTaskId: undefined, ...request };
+  } = { repositoryTaskId: undefined, approvesMerge: undefined, ...request };
   const notice = "notice" in content;
   const asked = notice
     ? {
@@ -101,6 +105,17 @@ export function outsideQuestion(
     content.deadline === undefined
   )
     return null;
+  let approvesMerge: string | null = null;
+  if (mark !== undefined) {
+    const [only, ...others] =
+      "form" in asked ? asked.form.questions : ([] as never[]);
+    const [option, ...same] =
+      !others.length && only && "options" in only
+        ? only.options.filter((o) => o.label === mark)
+        : [];
+    if (!option || same.length) return null;
+    approvesMerge = option.id;
+  }
   const evidence = asked.evidence ?? [];
   const blocks = {
     stopped: (!notice && content.stopped) || null,
@@ -119,6 +134,7 @@ export function outsideQuestion(
       headline: asked.form.questions[0]!.label,
       evidence,
       ...blocks,
+      approvesMerge,
       strings: [...formStrings(asked.form), ...attached],
     };
   // A plain question with context is stored as a one-question form, as the ask tool does.
@@ -144,6 +160,7 @@ export function outsideQuestion(
       headline: asked.question,
       evidence,
       ...blocks,
+      approvesMerge,
       strings: [...formStrings(form), ...attached],
     };
   }
@@ -155,6 +172,7 @@ export function outsideQuestion(
     headline: asked.question,
     evidence,
     ...blocks,
+    approvesMerge,
     strings: [asked.question, ...attached],
   };
 }
@@ -230,7 +248,8 @@ export function insertOutsideDecision(
   ).run(runId, taskId, now, now);
   db.prepare(
     `INSERT INTO questions (id, taskId, runId, kind, prompt, form, request, requestItemId, withheld, status, answers, revision,
-      deliveredRunId, createdAt, deadline, preparationMs, evidence, expiresAt, stopped, holdsUp) VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, 0, 'open', NULL, 1, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      deliveredRunId, createdAt, deadline, preparationMs, evidence, expiresAt, stopped, holdsUp, approvesMerge)
+      VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, 0, 'open', NULL, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     decisionId,
     taskId,
@@ -246,6 +265,7 @@ export function insertOutsideDecision(
     times.expiresAt,
     question.stopped,
     question.holdsUp && JSON.stringify(question.holdsUp),
+    question.approvesMerge,
   );
   return decisionId;
 }
@@ -266,7 +286,7 @@ export function updateOutsideDecision(
   const { question, times } = input;
   db.prepare(
     `UPDATE questions SET kind = ?, prompt = ?, form = ?, evidence = ?, deadline = ?,
-      preparationMs = ?, expiresAt = ?, stopped = ?, holdsUp = ?, updatedAt = ?, revision = revision + 1 WHERE id = ?`,
+      preparationMs = ?, expiresAt = ?, stopped = ?, holdsUp = ?, approvesMerge = ?, updatedAt = ?, revision = revision + 1 WHERE id = ?`,
   ).run(
     question.kind,
     question.prompt,
@@ -277,6 +297,7 @@ export function updateOutsideDecision(
     times.expiresAt,
     question.stopped,
     question.holdsUp && JSON.stringify(question.holdsUp),
+    question.approvesMerge,
     input.now,
     input.decisionId,
   );

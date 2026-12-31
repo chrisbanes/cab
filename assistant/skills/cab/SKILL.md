@@ -31,7 +31,9 @@ one cannot be updated; ask a new one. Withdraw one that no longer matters with `
   `source`, and mention in `context` where you are asking from.
 - `options`: word each label as the action it takes, such as "Merge now" or "Keep the
   branch", never "Yes" or "Option A", and say in `effect` what choosing it causes. Set
-  `recommended` to the label you would pick.
+  `recommended` to the label you would pick. When you ask to merge a repository task's pull
+  request, set `approvesMerge` to the label of the one option that merges it: `cab_may_i` allows
+  the merge on that option alone, with nothing typed.
 - `deadline`: when the decision is due, if it is; add `preparationMinutes` when the
   operator needs time before it to act. `expiresAt`: when the choice stops mattering,
   after which it is withdrawn unanswered.

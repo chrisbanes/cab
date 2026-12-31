@@ -48,10 +48,10 @@ and `/api/logout`.
 | `POST /decisions/{decisionId}/dismiss` | `{commandId, expectedRevision}`; browser session only | `200` with the decision |
 | `POST /decisions/{decisionId}/snooze` | `{commandId, until, expectedSnoozeRevision?}`; browser session only | `200` with the decision |
 | `POST /decisions/{decisionId}/reply/acknowledge` | `{}`; session only | `200` with the decision once its failed reply is marked done; `409 conflict` when its reply has not failed |
-| `POST /decisions` | `{commandId, question, context?}` or `{commandId, form}`, with `evidence?`, `stopped?`, `holdsUp?`, `deadline?`, `preparationMinutes?`, `expiresAt?`, `threadId?`, `subject?`, `source?`, `repositoryTaskId?`; or a [Notice](#notices), `{commandId, notice, context?}` with `evidence?`, `expiresAt?`, `threadId?`, `subject?`, `source?`; bearer only | `201` with the outside decision; `200` with it on the same credential's replay |
+| `POST /decisions` | `{commandId, question, context?}` or `{commandId, form}`, with `evidence?`, `stopped?`, `holdsUp?`, `deadline?`, `preparationMinutes?`, `expiresAt?`, `threadId?`, `subject?`, `source?`, `repositoryTaskId?`, `approvesMerge?`; or a [Notice](#notices), `{commandId, notice, context?}` with `evidence?`, `expiresAt?`, `threadId?`, `subject?`, `source?`; bearer only | `201` with the outside decision; `200` with it on the same credential's replay |
 | `GET /decisions` | `status?`, `subject?`, `threadId?`, `limit?`; bearer only | `200` with `{apiVersion: 1, decisions, hasMore}`: the credential's own outside decisions, newest first |
 | `GET /decisions/{decisionId}` | no query; bearer only | `200` with the decision, for the credential that asked it |
-| `POST /decisions/{decisionId}/update` | `{commandId, question, context?}` or `{commandId, form}`, with `evidence?`, `stopped?`, `holdsUp?`, `deadline?`, `preparationMinutes?`, `expiresAt?`; or, for a Notice, `{commandId, notice, context?}` with `evidence?`, `expiresAt?`; bearer only | `200` with the decision, updated in place; `409 conflict` once it is settled |
+| `POST /decisions/{decisionId}/update` | `{commandId, question, context?}` or `{commandId, form}`, with `evidence?`, `stopped?`, `holdsUp?`, `deadline?`, `preparationMinutes?`, `expiresAt?`, `approvesMerge?`; or, for a Notice, `{commandId, notice, context?}` with `evidence?`, `expiresAt?`; bearer only | `200` with the decision, updated in place; `409 conflict` once it is settled |
 | `POST /decisions/{decisionId}/withdraw` | `{commandId, reason?}`; bearer only | `200` with the decision, withdrawn or as it already stood |
 | `POST /threads/{threadId}/archive` | `{commandId}` | `200` with the thread |
 | `POST /threads/{threadId}/restore` | `{commandId}` | `200` with the thread |
@@ -172,6 +172,7 @@ decision = {
   answers,                            // the recorded answer, or null
   evidence,                           // what the agent checked, see Evidence; [] when none or withheld
   stopped?, holdsUp?,                 // what its outside asker says it blocks, see What a question blocks; absent when not given or withheld
+  approvesMerge?,                     // the id of the option that approves its repository task's merge, see Task control; absent when none does or it is withheld
   createdAt, disposedAt,              // disposedAt: when it was answered, dismissed or withdrawn (its expiresAt when it expired), when known
   updatedAt?,                         // when its outside asker last updated it in place; absent until it does
   snoozedUntil,                       // when its own snooze ends, or null when none is in force
@@ -321,6 +322,7 @@ a browser session gets `403 forbidden`.
   subject?,                           // 1 to 200 characters, one line: groups this credential's decisions
   source?,                            // where it was asked from; its app must be one the credential lists
   repositoryTaskId?,                  // the repository task it is about, see Repositories
+  approvesMerge?,                     // the option that approves its merge, see Task control
 }
 ```
 
@@ -375,7 +377,7 @@ parameter is `400 invalid-input`. Decisions cab tasks or other credentials asked
 scope, matched by the decision's id alone. The body is strict: `POST /decisions`' fields without
 `threadId`, `subject`, `source` and `repositoryTaskId`, under the same limits, headline rules, expiry rules and secret
 refusal. It replaces every content field, so an omitted `deadline`, `preparationMinutes`,
-`expiresAt`, `context`, `evidence`, `stopped` or `holdsUp` is cleared. The decision keeps its id,
+`expiresAt`, `context`, `evidence`, `stopped`, `holdsUp` or `approvesMerge` is cleared. The decision keeps its id,
 thread, subject, source, `createdAt` and snooze, and takes `updatedAt` now and a new `revision`, so an answer or
 dismissal sent at an earlier `expectedRevision` is `409 conflict`. It answers `200` with
 `{apiVersion: 1, decision}` and owes no reply. Attention is evaluated at once under the usual
@@ -604,11 +606,18 @@ a Start's `changes` hold `approval: "start" | "start-anyway"`.
 | `waiting-for` | start | a task it waits for isn't done; `tasks` names them |
 | `files-clash` | start | one of its files equals, holds or lies in one of a slot-using task's, compared as normalised paths from the root (`.` holds everything); `tasks` names them |
 | `no-files` | start | it lists no files |
-| `needs-approval` | merge | `mergeWithoutAsking` is false and `approval` isn't the id of an answered question about this task |
+| `needs-approval` | merge | `mergeWithoutAsking` is false and `approval` isn't the id of a question about this task answered with exactly its marked option |
 
-A task uses a slot while it is planning, working, reviewing or merging, or stopping. cab cannot
-read what an answer said: an agent passes `approval` only when the operator approved. cab enforces
-none of this on GitHub; an agent that doesn't ask can still merge.
+A task uses a slot while it is planning, working, reviewing or merging, or stopping.
+
+**Merge approval.** An ask or update about a repository task may name, in `approvesMerge`, the label of
+the option that approves the merge. It is `400 invalid-input` without a repository task (for an update,
+the stored one), on a form of more than one question, without options, or when the label doesn't name
+exactly one option; a Notice takes none. An update replaces it, so one left out clears it. cab stores
+the option's id, which decision reads return as `approvesMerge` and the question card states. Only an
+answer of exactly that option, with nothing typed, approves: another option, typed text, a dismissed
+or withdrawn question, or one with no marked option gives `needs-approval`. cab doesn't tie the
+approval to a commit, and enforces none of this on GitHub; an agent that doesn't ask can still merge.
 
 **Next start.** When a change frees queued tasks that waited, clashed or found no slot, cab wakes
 the lead with one message naming them; a missing file list doesn't count against that. A task no

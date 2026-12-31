@@ -73,6 +73,13 @@ const contentFields = {
     .string()
     .optional()
     .describe("The label of the option you recommend"),
+  approvesMerge: z
+    .string()
+    .optional()
+    .describe(
+      "Asking to merge a repository task: the label of the one option that approves it. " +
+        "cab_may_i allows the merge only when the operator picks exactly that option and types nothing",
+    ),
   deadline: z
     .string()
     .optional()
@@ -628,7 +635,9 @@ export async function serveMcp(
           .string()
           .optional()
           .describe(
-            "For a merge the operator must approve: the id of their answered question about merging this task. Pass it only if they approved",
+            "For a merge the operator must approve: the id of their answered question about merging this task. " +
+              "It approves only if that question marked an option with approvesMerge and they picked it, typing nothing; " +
+              "if you asked without the mark, ask again with it",
           ),
       }),
     },

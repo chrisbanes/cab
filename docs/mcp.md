@@ -283,6 +283,7 @@ its turn after asking.
 | `context`            | The detail you need to decide.                                             |
 | `options`            | `[{label, effect}]`: each choice's label, at most 80 characters, and what choosing it causes. Without options you answer in free text. |
 | `recommended`        | The label of the option the agent recommends.                              |
+| `approvesMerge`      | With `task`: the label of the one option that approves its merge ([task control](design/assistant-api.md#task-control)). |
 | `deadline`           | ISO 8601 time with a UTC offset, such as `2026-12-16T17:00:00Z`.           |
 | `preparationMinutes` | 0 to 10080, needs `deadline`: how long before it you need to act.          |
 | `expiresAt`          | ISO 8601 time with a UTC offset, later than now and no earlier than `deadline`: from then the decision is withdrawn unanswered and leaves Today. |
@@ -358,7 +359,7 @@ passes, and returns `{"apiVersion":1,"decision":{…},"timedOut":false|true}` as
 | Field        | Meaning                                                                    |
 | ------------ | -------------------------------------------------------------------------- |
 | `decisionId` | `decision.id` from `cab_ask`.                                              |
-| `question`, `context`, `options`, `recommended`, `deadline`, `preparationMinutes`, `expiresAt`, `evidence`, `stopped`, `holdsUp` | The whole question again, as `cab_ask` takes it. One left out is cleared. |
+| `question`, `context`, `options`, `recommended`, `approvesMerge`, `deadline`, `preparationMinutes`, `expiresAt`, `evidence`, `stopped`, `holdsUp` | The whole question again, as `cab_ask` takes it. One left out is cleared. |
 | `commandId`  | A UUID keying the request. Without it, the server makes one.               |
 
 It replaces the content of an open decision this credential asked, so its card in Today changes
@@ -421,7 +422,7 @@ or changes its lead, slots or merge setting.
 | ----------------- | ------------------------------------------------------------------------ |
 | `cab_add_task`    | `repository` (`owner/repo`) and `title`, with optional `stage` (`queued` by default), `note`, `issue`, `pr`, `waitsFor`, `files`, `thread` and `commandId`. |
 | `cab_update_task` | `id`, and only the fields that changed; `null` clears `note`, `issue`, `pr` or `thread`. |
-| `cab_may_i`       | `id` and `action` (`start` or `merge`), with `approval`, the id of the answered question approving a merge. |
+| `cab_may_i`       | `id` and `action` (`start` or `merge`), with `approval`, the id of a question answered with the option its `approvesMerge` named. |
 | `cab_list_tasks`  | `repository`.                                                            |
 
 `cab_may_i` returns `{"apiVersion":1,"allowed":…,"reasons":[…]}`; its

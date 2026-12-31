@@ -42,6 +42,7 @@ import {
   underWayStages,
 } from "./contracts.js";
 import { type Database, transaction } from "./db.js";
+import { questionAnswersSchema } from "./questions.js";
 import { shownSource } from "./outside.js";
 import { intact, sanitizeText } from "./redaction.js";
 import type { RepositoryFacts } from "./repository-facts.js";
@@ -417,13 +418,7 @@ export class Repositories {
     authorized();
     const row = this.task(taskId);
     const approved =
-      request.approval !== undefined &&
-      !!this.options.db
-        .prepare(
-          `SELECT 1 FROM questions q JOIN outside_tasks o ON o.taskId = q.taskId
-            WHERE q.id = ? AND o.repositoryTaskId = ? AND o.notice = 0 AND q.status = 'answered'`,
-        )
-        .get(request.approval, taskId);
+      request.approval !== undefined && this.approves(request.approval, taskId);
     const tasks = this.all(row.repositoryId);
     const reasons = mayI(
       controlled(row),
@@ -447,6 +442,29 @@ export class Repositories {
       allowed: !reasons.length,
       reasons: reasons.map((reason) => shownReason(reason, tasks, excluded)),
     });
+  }
+
+  /** Whether `decisionId` is about this task and answered with exactly the option marked as approving its merge. */
+  private approves(decisionId: string, taskId: string): boolean {
+    const row = this.options.db
+      .prepare(
+        `SELECT q.approvesMerge, q.answers FROM questions q JOIN outside_tasks o ON o.taskId = q.taskId
+          WHERE q.id = ? AND o.repositoryTaskId = ? AND o.notice = 0 AND q.status = 'answered'
+            AND q.approvesMerge IS NOT NULL`,
+      )
+      .get(decisionId, taskId) as
+      | { approvesMerge: string; answers: string }
+      | undefined;
+    if (!row) return false;
+    const [answer, ...others] = Object.values(
+      questionAnswersSchema.parse(JSON.parse(row.answers)),
+    );
+    return (
+      !others.length &&
+      !answer?.text &&
+      answer?.optionIds.length === 1 &&
+      answer.optionIds[0] === row.approvesMerge
+    );
   }
 
   /** The operator's Start, which approves it and wakes the lead; refused with reasons. */

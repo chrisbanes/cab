@@ -2281,7 +2281,7 @@ html {
 
 .decision
   .decision-option[data-recommended]
-  :is(.decision-recommended, .decision-consequence) {
+  :is(.decision-recommended, .decision-approves, .decision-consequence) {
   color: var(--accent-fill-muted-text);
 }
 
@@ -2294,7 +2294,7 @@ html {
 
 .decision
   .decision-option[data-chosen]
-  :is(.decision-recommended, .decision-consequence) {
+  :is(.decision-recommended, .decision-approves, .decision-consequence) {
   color: inherit;
 }
 
@@ -2324,7 +2324,8 @@ html {
   font-size: 14.5px;
 }
 
-.decision-recommended {
+.decision-recommended,
+.decision-approves {
   color: var(--fg-3);
   font-size: var(--type-sm);
   font-weight: var(--weight-medium);

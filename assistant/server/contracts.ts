@@ -230,6 +230,8 @@ export const assistantDecisionSchema = z
      */
     stopped: stoppedSchema.optional(),
     holdsUp: holdsUpSchema.optional(),
+    /** The id of the option that approves the merge of its repository task; absent when none does or it is withheld. */
+    approvesMerge: z.string().min(1).optional(),
     createdAt: timestamp,
     /** When its outside asker last updated it in place; absent until it does. */
     updatedAt: timestamp.optional(),
@@ -366,6 +368,8 @@ const blockFields = {
 };
 /** The repository task a new question is about; none when omitted. A Notice and an update take none. */
 const taskField = { repositoryTaskId: uuid.optional() };
+/** The label of the option that approves the task's merge. */
+const mergeField = { approvesMerge: z.string().optional() };
 /** A Notice's content: its headline in `notice`, and none of a question's own fields. */
 const postedNotice = askedQuestion
   .omit({ question: true, deadline: true, preparationMinutes: true })
@@ -376,9 +380,11 @@ const postedNotice = askedQuestion
  */
 export const assistantOutsideDecisionCreateSchema = z.union([
   askedQuestion
-    .extend({ ...outsideFields, ...blockFields, ...taskField })
+    .extend({ ...outsideFields, ...blockFields, ...taskField, ...mergeField })
     .strict(),
-  askedForm.extend({ ...outsideFields, ...blockFields, ...taskField }).strict(),
+  askedForm
+    .extend({ ...outsideFields, ...blockFields, ...taskField, ...mergeField })
+    .strict(),
   postedNotice.extend(outsideFields).strict(),
 ]);
 export type AssistantOutsideDecisionCreate = z.infer<
@@ -395,8 +401,10 @@ export type AssistantOutsideDecisionCreateInput = z.input<
  * subject and source never change, nor whether it is a Notice.
  */
 export const assistantOutsideDecisionUpdateSchema = z.union([
-  askedQuestion.extend({ commandId: uuid, ...blockFields }).strict(),
-  askedForm.extend({ commandId: uuid, ...blockFields }).strict(),
+  askedQuestion
+    .extend({ commandId: uuid, ...blockFields, ...mergeField })
+    .strict(),
+  askedForm.extend({ commandId: uuid, ...blockFields, ...mergeField }).strict(),
   postedNotice.extend({ commandId: uuid }).strict(),
 ]);
 export type AssistantOutsideDecisionUpdate = z.infer<
@@ -703,7 +711,7 @@ export type MayReason = z.infer<typeof mayReasonSchema>;
 export const assistantRepositoryTaskMaySchema = z
   .object({
     action: z.enum(["start", "merge"]),
-    /** For a merge: the id of the answered question in which the operator approved it. */
+    /** For a merge: the id of a question answered with exactly its marked option, nothing typed. */
     approval: uuid.optional(),
   })
   .strict();

@@ -380,44 +380,138 @@ test("Hold and Release, and each button only where it applies", async (t) => {
   assert.match((await sent())[0]!.message, /the operator released it/);
 });
 
-test("a merge without asking off needs an answered question about that task", async (t) => {
+const mergeOptions = (labels: string[]) => ({
+  version: 1,
+  questions: [
+    {
+      id: "answer",
+      kind: "single-choice",
+      label: "Merge the sign fix?",
+      required: false,
+      customAllowed: true,
+      options: labels.map((label, n) => ({
+        id: `o${n}`,
+        label,
+        description: `What ${label} does`,
+      })),
+    },
+  ],
+});
+
+test("a merge without asking off needs the marked option of a question about that task", async (t) => {
   const s = await cab(t);
   const { repository, add, may, agent, operator } = s;
   await repository();
   const task = await add({ stage: "merging", files: ["a.ts"] });
   const other = await add({ stage: "merging", files: ["b.ts"] });
-  const asked = await agent.post(`${api}/decisions`, {
-    commandId: randomUUID(),
-    question: "Merge the sign fix?",
-    repositoryTaskId: task.id,
-  });
-  assert.equal(asked.status, 201);
-  const { decision } = assistantDecisionResponseSchema.parse(
-    await asked.json(),
-  );
-  assert.deepEqual(await may(task.id, "merge"), ["needs-approval"]);
-  // The refused merge shows on the task until one is answered yes.
+  const ask = async (approvesMerge?: string) => {
+    const response = await agent.post(`${api}/decisions`, {
+      commandId: randomUUID(),
+      form: mergeOptions(["Merge now", "Do not merge"]),
+      repositoryTaskId: task.id,
+      ...(approvesMerge ? { approvesMerge } : {}),
+    });
+    assert.equal(response.status, 201);
+    return assistantDecisionResponseSchema.parse(await response.json())
+      .decision;
+  };
+  const answer = async (
+    decision: { id: string; revision: number },
+    optionIds: string[],
+    text = "",
+  ) => {
+    const response = await operator.post(
+      `${api}/decisions/${decision.id}/answer`,
+      {
+        commandId: randomUUID(),
+        expectedRevision: decision.revision,
+        answers: { answer: { optionIds, text } },
+      },
+    );
+    assert.equal(response.status, 200);
+  };
+  const refused = ["needs-approval"];
+
+  const marked = await ask("Merge now");
+  assert.equal(marked.approvesMerge, "o0");
+  assert.deepEqual(await may(task.id, "merge"), refused);
+  assert.deepEqual(await may(task.id, "merge", marked.id), refused);
   assert.equal(
     (await s.task(task.id)).mergeRefused?.reasons[0]?.code,
     "needs-approval",
   );
-  assert.deepEqual(await may(task.id, "merge", decision.id), [
-    "needs-approval",
-  ]);
-  const answered = await operator.post(
-    `${api}/decisions/${decision.id}/answer`,
-    {
-      commandId: randomUUID(),
-      expectedRevision: decision.revision,
-      answers: { answer: { optionIds: [], text: "Merge it" } },
-    },
-  );
-  assert.equal(answered.status, 200);
-  assert.deepEqual(await may(task.id, "merge", decision.id), []);
+  await answer(marked, ["o0"]);
+  assert.deepEqual(await may(task.id, "merge", marked.id), []);
   assert.equal((await s.task(task.id)).mergeRefused, null);
-  assert.deepEqual(await may(other.id, "merge", decision.id), [
-    "needs-approval",
-  ]);
+  assert.deepEqual(await may(other.id, "merge", marked.id), refused);
+
+  const no = await ask("Merge now");
+  await answer(no, ["o1"]);
+  assert.deepEqual(await may(task.id, "merge", no.id), refused);
+  const typed = await ask("Merge now");
+  await answer(typed, [], "Merge now");
+  assert.deepEqual(await may(task.id, "merge", typed.id), refused);
+  const unmarked = await ask();
+  await answer(unmarked, ["o0"]);
+  assert.deepEqual(await may(task.id, "merge", unmarked.id), refused);
+  const dismissed = await ask("Merge now");
+  const gone = await operator.post(`${api}/decisions/${dismissed.id}/dismiss`, {
+    commandId: randomUUID(),
+    expectedRevision: dismissed.revision,
+  });
+  assert.equal(gone.status, 200);
+  assert.deepEqual(await may(task.id, "merge", dismissed.id), refused);
+});
+
+test("a mark is refused without a task or one option to name, and an update replaces it", async (t) => {
+  const s = await cab(t);
+  const { repository, add, agent } = s;
+  await repository();
+  const task = await add({ stage: "merging", files: ["a.ts"] });
+  const form = mergeOptions(["Merge now", "Do not merge"]);
+  const ask = (body: object) =>
+    agent.post(`${api}/decisions`, { commandId: randomUUID(), ...body });
+  const about = { repositoryTaskId: task.id, approvesMerge: "Merge now" };
+  const two = {
+    version: 1,
+    questions: [
+      form.questions[0],
+      { ...form.questions[0], id: "again", label: "Tag it too?" },
+    ],
+  };
+  for (const body of [
+    { form, approvesMerge: "Merge now" },
+    { ...about, question: "Merge the sign fix?" },
+    { ...about, question: "Merge the sign fix?", context: "Head abc." },
+    { ...about, form, approvesMerge: "Ship" },
+    { ...about, form, approvesMerge: "o0" },
+    { ...about, form: mergeOptions(["Merge now", "Merge now"]) },
+    { ...about, form: two },
+    { ...about, notice: "Ready to merge" },
+  ])
+    assert.equal((await ask(body)).status, 400, JSON.stringify(body));
+
+  const read = async (response: Response) =>
+    assistantDecisionResponseSchema.parse(await response.json()).decision;
+  const update = (id: string, body: object) =>
+    agent.post(`${api}/decisions/${id}/update`, {
+      commandId: randomUUID(),
+      form,
+      ...body,
+    });
+  const asked = await read(await ask({ ...about, form }));
+  assert.equal((await update(asked.id, { approvesMerge: "Ship" })).status, 400);
+  const moved = await read(
+    await update(asked.id, { approvesMerge: "Do not merge" }),
+  );
+  assert.equal(moved.approvesMerge, "o1");
+  const cleared = await read(await update(asked.id, {}));
+  assert.equal(cleared.approvesMerge, undefined);
+  const loose = await read(await ask({ form }));
+  assert.equal(
+    (await update(loose.id, { approvesMerge: "Merge now" })).status,
+    400,
+  );
 });
 
 test("a dependency done, or a lead changed, wakes the lead once", async (t) => {
