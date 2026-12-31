@@ -6,12 +6,15 @@ the Claude runtime, and how evidence is recorded. The scope is reviewed and conf
 change to scope or guarantees returns for review. Scenarios are requirements, not passing
 results.
 
-Each area records one of three states:
+Each requirement is in one of three states:
 
 - **Passed:** the named evidence meets the criteria within the scope its record states.
 - **Bounded:** the evidence is a finite journey, a fixture or partial coverage; the
   claim stops at the limits its record states.
 - **Unproved:** no qualifying evidence exists, so the requirement stands.
+
+This plan records no evidence for a scenario below unless it names a state; treat it as
+unproved.
 
 Use real SQLite files and deterministic runtime doubles for fault coverage;
 separately test the actual runtime and service/UI. Record exact source/runtime
@@ -78,6 +81,7 @@ identity, persistence, duplicate-prevention or hold requirements.
 | --- | --- | --- | --- |
 | UI01 | Agent issues individual and grouped questions using free text, single choice and multiple choice; operator answers on desktop and phone | Question/option text, descriptions, explicit recommendations and selection constraints are preserved; custom text is available when permitted; recommended/preselected choices do not submit themselves; validation identifies the affected question; failed submission retains input and unresolved status; confirmed submission shows a recorded answer, distinct from approval or ordinary messaging | Service + UI + SQLite |
 | UI02 | Selected runtime issues its supported AskUserQuestion-style equivalent; restart around answer persistence/delivery, replay submissions, or answer a stale/cancelled/already answered request | The durable question maps to the exact requesting assignment/runtime request; persisted answers survive restart and produce no duplicate answer or continuation; stale/cancelled requests reject new answers and conflicting repeats cannot replace accepted answers; pause, Stop, dependency and ownership holds remain effective; unsupported/unavailable interactions are explicit, with no fabricated answer or silent chat fallback; record the actual runtime API/version and observed round trip | Runtime + service fault injection + UI |
+| UI03N | Turn on browser notifications in a browser, then create a question, resolve a question, and turn the browser off and revoke another | One encrypted push per new alert per active browser: the payload contains no question or approval text, reason, task content, error text, credential, endpoint or key; an unchanged alert (including after a notifier restart and with a second browser turned on later) sends nothing; a 404 or 410 revokes the browser and a 400 or 403 does not; sends are bounded and a hung push service delays neither the Inbox nor other browsers; only vendor push hosts over HTTPS are contacted and redirects are never followed; every push route needs the browser session, Origin and CSRF token and refuses CLI credentials; the private key is only in an owner-only file; opening a notification link selects the exact request after sign-in and answers nothing; a revoked or turned-off browser receives nothing and can turn on again. | UI + service + browser |
 
 ### Claude execution harness scenarios
 
@@ -89,9 +93,11 @@ tests already cover fault handling, capability rejection and policy denial.
 
 | ID | Given / when | Required observable result | Layer |
 | --- | --- | --- | --- |
+| C5-1 | Claude lead on a disposable repository | The lead asks a question through `cab_ask_question`, receives the operator's answer | Service + Claude runtime |
+| C5-3 | Stop a running Claude turn; separately, kill the service mid-turn and restart | Stop is observed or the hold stays visible. After the crash and restart, nothing retries automatically | Service + Claude runtime |
 | C5-4 | Sandboxed Bash in a Claude turn reads its environment | The subprocess token scrub is qualified, or any residual exposure is recorded as a disclosed limit | Claude runtime |
 
-## Required evidence by area
+## Failures and changes
 
 A failure blocks the dependent claim. Only an explicit product decision changes a
 requirement, and a changed contract is not a retroactive pass of an earlier probe.

@@ -1,9 +1,17 @@
 # Standalone macOS operations
 
-This document covers building the self-contained `darwin-arm64` release and publishing
-tagged releases. To install and run `cab-assistant`, see
-[the macOS service guide](assistant-service-macos.md). Building a release does not read
-or migrate the installed Haze prototype or authorize production deployment or cutover.
+This document covers the hosts browser alerts contact, building the self-contained
+`darwin-arm64` release and publishing tagged releases. To install and run `cab-assistant`,
+see [the macOS service guide](assistant-service-macos.md). Building a release does not
+read or migrate the installed Haze prototype or authorize production deployment or
+cutover.
+
+## Browser notifications
+
+For browser alerts, the service makes outbound HTTPS requests only to the browsers' push
+services: `fcm.googleapis.com`, `updates.push.services.mozilla.com`,
+`web.push.apple.com` and subdomains of `push.apple.com` and `notify.windows.com`. It
+accepts no other host, port, IP address or redirect.
 
 ## Release build
 
@@ -45,7 +53,9 @@ partial directory, so remove it to rebuild. The output contains:
 A release directory contains `bin/cab-assistant`, `node/bin/node` and its licence,
 `dist/assistant/server`, `dist/assistant/public`, the production `node_modules`,
 `package.json`, `package-lock.json`, `LICENSE` and `manifest.json`. It needs `codex` on
-`PATH` like a checkout build. It does not include `claude`.
+`PATH` like a checkout build. It does not include `claude`: a release without one on the
+service `PATH` fails Claude runs and never falls back to another runtime; installing
+`claude` on that `PATH` enables them.
 
 `manifest.json` records the schema `cab.release/v1`, name, version, platform,
 commit, the Node version with the official tarball's SHA-256, and a tree digest.

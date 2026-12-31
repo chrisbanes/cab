@@ -79,18 +79,15 @@ workspace setting loads. The [connector tool list](#connector-tool-list) is cab'
 MCP tools, and cab-assistant's hook enforces it: besides file-tool paths, it refuses every
 MCP tool but cab's own. A skill's `SKILL.md` reaches the turn through the Skill tool. The
 hook refuses Read, Glob and Grep on the skill's other files outside cab's directories;
-Bash can still read them. Codex keeps explicit approval policy `never`, workspace-write,
-`tools.update_plan.enabled=true` and disabled subagents. Its configuration follows the App
-Server lifecycle, so restart it after configuration changes. Claude loads native
-configuration per query. Tools requiring interactive approvals remain unavailable; no
-API/provider fallback occurs.
+Bash can still read them. Codex keeps explicit approval policy `never`, workspace-write
+and disabled subagents. Its configuration follows the App Server lifecycle, so restart it
+after configuration changes. Claude loads native configuration per query. Tools requiring
+interactive approvals remain unavailable; no API/provider fallback occurs.
 
 ## Workspaces and execution access
 
-New projects default to Codex `workspaceWrite` with explicit task writable roots,
-command network access disabled and approval policy `never`. Broader command
-sandbox escalation is denied; expanding that policy requires separate operator
-approval and fresh admission.
+Codex turns use `workspaceWrite` with explicit task writable roots, command network access
+disabled and approval policy `never`. Broader command sandbox escalation is denied.
 
 Reads retain Codex full read access subject to host permissions; outside-read denial is
 not implied. Runtime temporary write roots and protected paths must be disclosed with the
@@ -109,6 +106,8 @@ uncertain states. Keep known state and uncertainty legible and retain unfinished
 across transient failures. The assistant web app keeps a tab's unsent drafts when its
 session ends and the operator signs in again; an explicit Sign out removes every draft the
 tab stores.
+
+Any unknown `GET`/`HEAD` address gets the public shell with status 404.
 
 Settings is one page at `/settings` with four sections, Check-ins, Notifications,
 Repositories and Connected agents (the Mac app adds This Mac), each a heading and
@@ -167,9 +166,8 @@ resolves on the service's fixed `PATH`. Its execution policy differs from Codex'
 
 For Claude, the subprocess environment scrub is qualified for sandboxed Bash only;
 inherited hooks may perform external effects beyond cab tools. Surfaces the journeys did
-not test remain limits. Native Claude subscription metadata is checked without a model
-prompt. cab exports no native credential. Anthropic's terms do not explicitly address a
-single-operator service driven by its owner; the [current
+not test remain limits. cab exports no native credential. Anthropic's terms do not
+explicitly address a single-operator service driven by its owner; the [current
 terms](https://code.claude.com/docs/en/legal-and-compliance) are rechecked when
 self-hosting by others is considered.
 
@@ -178,8 +176,9 @@ language: a quiet inline line on success, and one alert with a single action whe
 is rejected, conflicts or has an unknown outcome. Identifiers, versions, command names and
 error codes stay available under a Details disclosure rather than in the message.
 
-The installation bound is 4096 distinct values and 16 MiB; past it, reads and actions fail
-with `503 redaction-limit`.
+The installation bound on redaction exclusions is 4096 distinct values and 16 MiB; past
+it, reads and actions fail with `503 redaction-limit`. A value over 64 KiB withholds text
+rather than failing the read.
 
 Phone layouts support checking progress, creating tasks, messaging, answering
 questions and reviewing approvals. Complex configuration and recovery are
