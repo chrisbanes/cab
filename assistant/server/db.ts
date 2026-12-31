@@ -481,6 +481,15 @@ export const migrations: readonly string[] = [
   );`,
   // The id of the option that approves the merge of the question's repository task.
   "ALTER TABLE questions ADD COLUMN approvesMerge TEXT;",
+  // Signed-in sessions, kept across restarts. The cookie's value is kept only as its hash, and
+  // `passwordSalt` names the password record the sign-in was made under.
+  `CREATE TABLE sessions (
+    idHash TEXT PRIMARY KEY,
+    origin TEXT NOT NULL,
+    passwordSalt TEXT NOT NULL,
+    createdAt INTEGER NOT NULL,
+    lastUsedAt INTEGER NOT NULL
+  );`,
 ];
 
 /** The newest schema this build writes. */

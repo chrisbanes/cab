@@ -35,6 +35,11 @@ export function Changes({
       for (const listener of listeners) listener();
     };
     source.addEventListener("open", notify);
+    // A refused reconnect closes the stream for good, as after Sign out everywhere elsewhere:
+    // one more read finds the ended session, also on a page that reads nothing on a timer.
+    source.addEventListener("error", () => {
+      if (source.readyState === EventSource.CLOSED) notify();
+    });
     source.addEventListener("changed", (event) => {
       try {
         // Every scope means "read again": an unknown one is treated as `all`.

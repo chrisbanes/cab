@@ -27,6 +27,7 @@ import {
   assistantWatchResponseSchema,
   assistantWatchFilePreviewResponseSchema,
   assistantWatchStartersResponseSchema,
+  sessionSchema,
   type AssistantCheckInUpdate,
   type AssistantContextLinkCreate,
   type AssistantCredential,
@@ -579,6 +580,15 @@ export class AssistantClient {
     return this.request(
       assistantCredentialResponseSchema,
       `${assistantApiPrefix}/credentials/${encodeURIComponent(credentialId)}/revoke`,
+      post({}, csrfToken),
+    );
+  }
+
+  /** Ends every other sign-in; this one stays. */
+  logoutOthers(csrfToken: string) {
+    return this.request(
+      sessionSchema,
+      "/api/logout-others",
       post({}, csrfToken),
     );
   }

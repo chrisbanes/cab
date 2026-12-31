@@ -109,12 +109,13 @@ tab stores.
 
 Any unknown `GET`/`HEAD` address gets the public shell with status 404.
 
-Settings is one page at `/settings` with four sections, Check-ins, Notifications,
-Repositories and Connected agents (the Mac app adds This Mac), each a heading and
+Settings is one page at `/settings` with five sections, Check-ins, Notifications,
+Repositories, Connected agents and Sign-ins (the Mac app adds This Mac), each a heading and
 description beside compact summaries. Check-ins, alerts, a repository's slots and Merge
 without asking, and a credential's delivery and sources are edited in place. Adding a
 repository, changing its lead, connecting an agent and issuing a credential open a dialog,
 a bottom sheet on a phone, which then shows a new token once or what connecting did.
+Sign-ins holds Sign out everywhere, which asks first and ends every other signed-in session.
 
 ### Connector tool list
 

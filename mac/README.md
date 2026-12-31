@@ -32,8 +32,9 @@ it in **Settings** (⌘,) or with **Service Address…** in the cab menu. Plain 
 an address the service lists with `--origin`. Each address has its own sign-in, and changing it
 removes everything the old one showed.
 
-Sign in once, in the window or the popover. **A service restart signs the app out**, because the
-service keeps its sessions in memory: both then ask for sign-in and show no old questions. While
+Sign in once, in the window or the popover; a sign-in lasts across service restarts. For a lost
+device, press **Sign out everywhere** in Settings from another one. After a sign-out both the
+window and the popover ask for sign-in and show no old questions. While
 the service can't be reached at launch, or sends the app to another address, both say so and try
 again. If it stops later, the page
 says that what it shows is out of date.
@@ -95,7 +96,7 @@ A click opens the question in the window. The Dock badge counts only the questio
 
 The app alerts only while it runs, is signed in and reaches the service. It then asks the service
 for alerts every 5 seconds while the popover is open, every 30 seconds otherwise, and after each
-change. The service counts it as somewhere to send one for 2 minutes after it last asked. A service restart signs the app out, so **alerts stop until you sign
+change. The service counts it as somewhere to send one for 2 minutes after it last asked. A signed-out app gets no alerts, so **alerts stop until you sign
 in again**. An alert missed meanwhile comes after the sign-in if its question still waits. Neither a
 restart of the app nor of the service repeats an alert.
 

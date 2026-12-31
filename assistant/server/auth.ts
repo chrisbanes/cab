@@ -1,5 +1,6 @@
 import {
   createHash,
+  createHmac,
   randomBytes as nodeRandomBytes,
   scrypt as nodeScrypt,
   timingSafeEqual,
@@ -7,6 +8,8 @@ import {
 import { constants } from "node:fs";
 import { link, lstat, open, rename, unlink } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join } from "node:path";
+import { z } from "zod";
+import type { Database } from "./db.js";
 
 const FORMAT = "cab-operator-auth";
 const KEY_LENGTH = 32;
@@ -21,6 +24,15 @@ const DEFAULT_LOGIN_LOCKOUT_MS = 60 * 1_000;
 const MAX_ACTIVE_DERIVATIONS = 4;
 const MAX_SESSIONS = 256;
 const MAX_AUTH_FILE_BYTES = 4_096;
+/** How often a sign-in's last use is saved: a restart shortens its idle limit by less than this. */
+const LAST_USE_SAVE_MS = 60 * 60 * 1_000;
+
+const storedSessionSchema = z.object({
+  idHash: z.string(),
+  origin: z.string(),
+  createdAt: z.number().int(),
+  lastUsedAt: z.number().int(),
+});
 
 type RandomBytes = (size: number) => Buffer;
 
@@ -38,10 +50,11 @@ type PasswordRecord = {
 type SessionRecord = {
   idHash: string;
   origin: string;
-  csrfToken: string;
   authenticated: boolean;
   createdAt: number;
   lastUsedAt: number;
+  /** The last use in the database, for a signed-in session. */
+  savedAt: number;
 };
 
 export type Session = {
@@ -52,6 +65,8 @@ export type Session = {
 
 export type PasswordAuthOptions = {
   authFile: string;
+  /** Where signed-in sessions are kept across restarts. */
+  db: Database;
   /** The origins a session may be created through. */
   origins: readonly string[];
   now?: () => number;
@@ -76,6 +91,11 @@ function random(randomBytes: RandomBytes, size: number): Buffer {
 
 function sha256(value: string): Buffer {
   return createHash("sha256").update(value).digest();
+}
+
+/** Derived from the cookie's value, so that a stored session needs no token of its own. */
+function csrfTokenOf(id: string): string {
+  return createHmac("sha256", id).update("csrf").digest("base64url");
 }
 
 function safeEqual(left: string, right: string): boolean {
@@ -264,7 +284,9 @@ export class PasswordAuth {
   readonly absoluteTimeoutMs: number;
   private readonly loginFailureLimit: number;
   private readonly loginLockoutMs: number;
+  private readonly db: Database;
   private readonly salt: Buffer;
+  private readonly passwordSalt: string;
   private readonly verifier: Buffer;
   private readonly derivingSessions = new Set<SessionRecord>();
   private activeDerivations = 0;
@@ -296,6 +318,8 @@ export class PasswordAuth {
     ) {
       throw invalidAuthConfiguration();
     }
+    this.db = options.db;
+    this.passwordSalt = record.salt;
     this.salt = decodeBase64Url(record.salt, SALT_LENGTH);
     this.verifier = decodeBase64Url(record.verifier, KEY_LENGTH);
     this.derivePassword =
@@ -337,6 +361,15 @@ export class PasswordAuth {
   }
 
   static async open(options: PasswordAuthOptions): Promise<PasswordAuth> {
+    const auth = await PasswordAuth.configured(options);
+    // Outside `configured`: a database failure is not a configuration one.
+    auth.loadSessions();
+    return auth;
+  }
+
+  private static async configured(
+    options: PasswordAuthOptions,
+  ): Promise<PasswordAuth> {
     try {
       if (!options || typeof options !== "object")
         throw invalidAuthConfiguration();
@@ -453,6 +486,7 @@ export class PasswordAuth {
     const record = this.lookup(id, origin);
     if (!record) return undefined;
     record.lastUsedAt = this.now();
+    this.saveLastUse(record);
     return this.view(record, id);
   }
 
@@ -465,7 +499,7 @@ export class PasswordAuth {
   validateCsrf(id: string, token: string, origin: string): boolean {
     const record = this.lookup(id, origin);
     return Boolean(
-      record && typeof token === "string" && safeEqual(record.csrfToken, token),
+      record && typeof token === "string" && safeEqual(csrfTokenOf(id), token),
     );
   }
 
@@ -473,6 +507,15 @@ export class PasswordAuth {
     if (this.lookup(id, origin)) this.deleteSession(id);
   }
 
+  /** Ends every signed-in session but this one, on every origin. */
+  logoutOthers(id: string, origin: string): void {
+    const kept = this.lookup(id, origin);
+    if (!kept?.authenticated) return;
+    for (const session of this.sessions.values())
+      if (session.authenticated && session !== kept) this.drop(session);
+  }
+
+  /** Stored sessions stay, for the next `open`. */
   close(): void {
     this.closed = true;
     this.sessions.clear();
@@ -491,21 +534,67 @@ export class PasswordAuth {
       const evicted = anonymous.length
         ? anonymous.sort((left, right) => left.createdAt - right.createdAt)[0]!
         : held.sort((left, right) => left.lastUsedAt - right.lastUsedAt)[0]!;
-      this.sessions.delete(evicted.idHash);
+      this.drop(evicted);
     }
     const id = random(this.randomBytes, 32).toString("base64url");
-    const csrfToken = random(this.randomBytes, 32).toString("base64url");
     const now = this.now();
     const idHash = sha256(id).toString("hex");
-    this.sessions.set(idHash, {
+    if (authenticated)
+      this.db
+        .prepare(
+          "INSERT INTO sessions (idHash, origin, passwordSalt, createdAt, lastUsedAt) VALUES (?, ?, ?, ?, ?)",
+        )
+        .run(idHash, origin, this.passwordSalt, now, now);
+    const record = {
       idHash,
       origin,
-      csrfToken,
       authenticated,
       createdAt: now,
       lastUsedAt: now,
-    });
-    return { id, csrfToken, authenticated };
+      savedAt: now,
+    };
+    this.sessions.set(idHash, record);
+    return this.view(record, id);
+  }
+
+  /** Forgets the sign-ins of an earlier password, and takes up the rest. */
+  private loadSessions(): void {
+    this.db
+      .prepare("DELETE FROM sessions WHERE passwordSalt <> ?")
+      .run(this.passwordSalt);
+    const rows = this.db
+      .prepare("SELECT idHash, origin, createdAt, lastUsedAt FROM sessions")
+      .all();
+    for (const row of rows) {
+      const stored = storedSessionSchema.parse(row);
+      this.sessions.set(stored.idHash, {
+        ...stored,
+        authenticated: true,
+        savedAt: stored.lastUsedAt,
+      });
+    }
+  }
+
+  private saveLastUse(record: SessionRecord): void {
+    // Not inside a caller's transaction, whose rollback would undo what `savedAt` records.
+    if (
+      !record.authenticated ||
+      this.db.isTransaction ||
+      record.lastUsedAt - record.savedAt < LAST_USE_SAVE_MS
+    )
+      return;
+    this.db
+      .prepare("UPDATE sessions SET lastUsedAt = ? WHERE idHash = ?")
+      .run(record.lastUsedAt, record.idHash);
+    record.savedAt = record.lastUsedAt;
+  }
+
+  private drop(record: SessionRecord): void {
+    if (record.authenticated)
+      this.db
+        .prepare("DELETE FROM sessions WHERE idHash = ?")
+        .run(record.idHash);
+    this.sessions.delete(record.idHash);
   }
 
   private lookup(id: string, origin: string): SessionRecord | undefined {
@@ -519,25 +608,26 @@ export class PasswordAuth {
       now - record.lastUsedAt >= this.idleTimeoutMs ||
       now - record.createdAt >= this.absoluteTimeoutMs
     ) {
-      this.sessions.delete(idHash);
+      this.drop(record);
       return undefined;
     }
     return record;
   }
 
   private deleteSession(id: string): void {
-    if (typeof id === "string" && id.length <= 64)
-      this.sessions.delete(sha256(id).toString("hex"));
+    if (typeof id !== "string" || id.length > 64) return;
+    const record = this.sessions.get(sha256(id).toString("hex"));
+    if (record) this.drop(record);
   }
 
   private removeExpiredSessions(): void {
     const now = this.now();
-    for (const [idHash, session] of this.sessions) {
+    for (const session of this.sessions.values()) {
       if (
         now - session.lastUsedAt >= this.idleTimeoutMs ||
         now - session.createdAt >= this.absoluteTimeoutMs
       ) {
-        this.sessions.delete(idHash);
+        this.drop(session);
       }
     }
   }
@@ -545,7 +635,7 @@ export class PasswordAuth {
   private view(record: SessionRecord, id: string): Session {
     return {
       id,
-      csrfToken: record.csrfToken,
+      csrfToken: csrfTokenOf(id),
       authenticated: record.authenticated,
     };
   }

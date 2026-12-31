@@ -1727,8 +1727,8 @@ and their agent items, questions, context links, watches
 with their occurrences, links and per-watch link exclusions, repositories with their tasks and each task's history, agents' next steps, created tasks' origins, task moves, findings with their subjects, standing instructions, command receipts, bearer credentials, push subscriptions,
 recorded alerts and looks. `outside_tasks` records each outside task's credential and subject. The VAPID key pair is
 `push-vapid.json` in the data directory, owner-only, created on first use. Its migrations start at 1, and a service refuses a
-database newer than it understands. Sign-in sessions are held in memory, so a restart
-signs every browser out; the password verifier is `auth.json` in the data directory. One
+database newer than it understands. `sessions` keeps signed-in sessions across restarts,
+each cookie value only as its hash; the password verifier is `auth.json` in the data directory. One
 service serves a data directory at a time: it holds an exclusive lock on `service.lock`,
 which the operating system releases when the process exits however it exits, and a
 second service on the same directory refuses to start until then. On shutdown the
@@ -1834,7 +1834,8 @@ The web app holds one stream while signed in. Each event, and each time the stre
 reopens, makes every view shown poll once, as its timer would. The views keep polling on their
 timers, so without a stream (blocked, refused or closed) every change still shows at the next
 poll. The browser reconnects a stream that ended after opening, but not one refused with a
-non-`200` answer: the page then stays on polling until it is reloaded or signed in again.
+non-`200` answer: the page then reads once more, which shows sign-in if its session ended, and
+stays on polling until it is reloaded or signed in again.
 
 ## Authentication
 
@@ -1850,11 +1851,16 @@ Every operation accepts one of two:
   `POST` also requires that origin as `Origin` and the session's `x-csrf-token`.
   A sign-in lasts 30 days without use and 90 days in all, and the cookie carries a matching
   `Max-Age` of 90 days; the service's own expiry decides. Every request counts as use; an open
-  change stream alone does not keep a sign-in. Sessions are held in memory, so restarting the
-  service ends every sign-in and signs a lost device out; it does not revoke bearer
-  credentials, which [Settings](#settings) revokes, or stop alerts to a device already
-  subscribed, which Settings → Notifications turns off. A changed password applies from the next restart. At most 256 sessions are held; a new one evicts the oldest
-  anonymous session, or, when all are signed in, the least recently used sign-in.
+  change stream alone does not keep a sign-in. A sign-in outlasts a restart, and its limits
+  hold across one. Last use is saved at most hourly, so a restart can end an unused sign-in up
+  to an hour early, never later. A changed password applies from the next restart, which ends
+  the sign-ins made under the earlier one. At most 256 sessions are held; a new one evicts the
+  oldest anonymous session, or, when all are signed in, the least recently used sign-in.
+  `POST /api/logout` ends the caller's sign-in. `POST /api/logout-others`, Sign out everywhere
+  in [Settings](#settings), ends every other sign-in on every origin, as for a lost device. It
+  takes `{}` and a signed-in session with its CSRF token; a bearer credential gets
+  `403 forbidden`. Neither revokes bearer credentials, which Settings revokes, or stops alerts to a
+  device already subscribed, which Settings → Notifications turns off.
 - **Bearer credential.** `Authorization: Bearer` with a credential from
   `cab-assistant credential issue`: `GET` needs `read` scope and `POST` needs
   `read-write`. A `POST` checks the credential again after reading the body, just
