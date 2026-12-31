@@ -1,6 +1,5 @@
 import {
   type AssistantDecision,
-  type AssistantMessage,
   type AssistantRepositoryTask,
   type AssistantRepositoryTasks,
   type RepositoryTaskStage,
@@ -44,21 +43,6 @@ export function statusLabel(decision: AssistantDecision): string {
   return decision.status === "withdrawn"
     ? withdrawalNote(decision)
     : statusLabels[decision.status].label;
-}
-
-/**
- * What Today's status line says for the status the service returned, which a replay can make
- * differ from the action sent, naming the card by its title's first line.
- */
-export function settledAnnouncement(
-  decision: Pick<AssistantDecision, "status" | "kind" | "question">,
-): string | null {
-  const title = `“${firstWords(cardTitle(decision))}”`;
-  return decision.status === "answered"
-    ? `Answered ${title}.`
-    : decision.status === "dismissed"
-      ? `Dismissed ${title}.`
-      : null;
 }
 
 /** What a card is called: "Notice", as it asks nothing, else `otherwise`, such as "decision" within a sentence. */
@@ -435,31 +419,6 @@ export function watchNote(
   if (!decision.watch) return null;
   const instruction = firstWords(decision.watch.instruction ?? "");
   return instruction ? `From watch: ${instruction}` : "From a watch";
-}
-
-/**
- * A thread's messages in the order its read gives them, which a moved task's older messages
- * keep, with each decision placed before the first message sent after it was asked.
- */
-export function threadEntries(
-  messages: readonly AssistantMessage[],
-  decisions: readonly AssistantDecision[],
-): ({ message: AssistantMessage } | { decision: AssistantDecision })[] {
-  const entries: (
-    | { message: AssistantMessage }
-    | { decision: AssistantDecision }
-  )[] = [];
-  let next = 0;
-  for (const message of messages) {
-    while (
-      next < decisions.length &&
-      decisions[next]!.createdAt < message.createdAt
-    )
-      entries.push({ decision: decisions[next++]! });
-    entries.push({ message });
-  }
-  for (const decision of decisions.slice(next)) entries.push({ decision });
-  return entries;
 }
 
 /** A state chip: its colour, its words, and the state whose icon goes beside them. */
