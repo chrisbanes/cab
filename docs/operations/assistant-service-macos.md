@@ -121,7 +121,8 @@ only to a version that has the `service` command.
 1. `npm i -g` the old version's tarball.
 2. If the newer version migrated the database, restore the snapshot it took. First stop
    the service and keep it from starting at login until the restore is finished, so that
-   no build serves the restored database before its credentials are checked:
+   no build serves the restored database before its credentials are checked and its sign-ins
+   are ended:
 
    ```sh
    launchctl bootout gui/$(id -u)/<label>      # local.cab.assistant by default
@@ -134,16 +135,16 @@ only to a version that has the `service` command.
    `launchctl print gui/$(id -u)/<label>` must exit 113 ("Could not find service"), and
    `lsof "<data dir>/service.lock"` must list no process (exit 1).
 
-   Then follow steps 2 to 5 of the restore in
+   Then follow steps 2 to 6 of the restore in
    [Storage](../design/assistant-api.md#storage): move the database aside, copy the
-   snapshot, list the credentials to revoke, and revoke them until step 4's check prints
-   nothing. Do not do its step 6 by starting `serve` by hand: step 3 below starts the
-   service instead. An older build refuses a database newer than it understands, so it
-   will not start on the migrated database.
-3. Once Storage's step 4 check prints nothing, run `cab-assistant service upgrade`, which
-   takes the place of Storage's step 6. It stages and starts the version npm installed,
-   whichever direction that is, and writes the activation plist again. Then do Storage's
-   step 7.
+   snapshot, list the credentials to revoke, revoke them until step 4's check prints
+   nothing, and delete the sign-ins. Do not do its step 7 by starting `serve` by hand:
+   step 3 below starts the service instead. An older build refuses a database newer than it
+   understands, so it will not start on the migrated database.
+3. Once Storage's step 4 check prints nothing and its step 6 has deleted the sign-ins, run
+   `cab-assistant service upgrade`, which takes the place of Storage's step 7. It stages
+   and starts the version npm installed, whichever direction that is, and writes the
+   activation plist again. Then do Storage's step 8.
 
 A version that takes one `--origin` cannot read or serve a job installed with several
 origins or with an `http://localhost` origin. To go back to one, run `cab-assistant service
@@ -151,7 +152,7 @@ uninstall` with the newer CLI first, then install with the older one.
 
 To go back to a version without the `service` command, run `cab-assistant service
 uninstall` first (it keeps the data), then install the old tarball, restore the snapshot
-if a migration ran, and run `cab-assistant serve` in the foreground.
+(see [Storage](../design/assistant-api.md#storage)) if a migration ran, and run `cab-assistant serve` in the foreground.
 
 ## Node binary
 

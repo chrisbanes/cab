@@ -1581,8 +1581,9 @@ beside the `Failed` badge. An operator stop keeps precedence: a stopped run is n
 
 The web app's Settings page (`/settings`) edits check-in times, shows alerts on this browser and the others with alerts on
 (the push routes in [Attention](#attention)) and manages the bearer credentials agents outside
-cab connect with. Its routes accept a browser session only: a bearer credential of either
-scope gets `403 forbidden`, so no credential can read the configuration, list credentials or
+cab connect with. Its Sign out everywhere calls `POST /api/logout-others`
+(see [Authentication](#authentication)). Its routes accept a browser session only: a bearer
+credential of either scope gets `403 forbidden`, so no credential can read the configuration, list credentials or
 mint one.
 
 **Check-ins.** `GET /settings/check-ins` answers `config.json`'s `attention.checkIns`, or
@@ -1727,8 +1728,8 @@ and their agent items, questions, context links, watches
 with their occurrences, links and per-watch link exclusions, repositories with their tasks and each task's history, agents' next steps, created tasks' origins, task moves, findings with their subjects, standing instructions, command receipts, bearer credentials, push subscriptions,
 recorded alerts and looks. `outside_tasks` records each outside task's credential and subject. The VAPID key pair is
 `push-vapid.json` in the data directory, owner-only, created on first use. Its migrations start at 1, and a service refuses a
-database newer than it understands. Sign-in sessions are held in memory, so a restart
-signs every browser out; the password verifier is `auth.json` in the data directory. One
+database newer than it understands. `sessions` keeps signed-in sessions across restarts,
+each cookie value only as its hash; the password verifier is `auth.json` in the data directory. One
 service serves a data directory at a time: it holds an exclusive lock on `service.lock`,
 which the operating system releases when the process exits however it exits, and a
 second service on the same directory refuses to start until then. On shutdown the
@@ -1759,8 +1760,9 @@ so a failed or interrupted migration leaves the database at its old schema. Snap
 never pruned automatically; delete old ones yourself. Migrations only go forward, so the way
 back is a snapshot. A restore brings back everything as it stood when the snapshot was
 taken, including what was revoked or removed since: revoked bearer credentials are valid
-again, and revoked context links, paused or removed watches and removed push subscriptions
-come back. So that no revoked credential is ever accepted, restore in this order:
+again, ended sign-ins work again, including one ended for a lost device, and revoked context
+links, paused or removed watches and removed push subscriptions come back. So that no revoked
+credential or ended sign-in is ever accepted, restore in this order:
 
 1. Stop the service.
 2. In the data directory, create a new, empty directory for this restore with
@@ -1779,8 +1781,13 @@ come back. So that no revoked credential is ever accepted, restore in this order
    part of its token between `ens_` and the next `_`.)
 5. Revoke each with the older build's `cab-assistant credential revoke --data-dir <data dir> --id ID`, which works
    while the service is stopped, then run step 4 again: it must print nothing.
-6. Start the build that last ran on the snapshot. A newer build would migrate it again.
-7. Pause or remove the watches, and revoke the context links and push subscriptions, that
+6. End every sign-in the restore brought back. Check that `<data dir>/assistant.sqlite` is
+   there, then run `sqlite3 "<data dir>/assistant.sqlite" "DELETE FROM sessions;"`; a wrong
+   path makes `sqlite3` create an empty file and report the same `no such table`. On the right
+   file, `no such table: sessions` means the snapshot is from before cab kept sign-ins and
+   holds none. Everyone signs in again.
+7. Start the build that last ran on the snapshot. A newer build would migrate it again.
+8. Pause or remove the watches, and revoke the context links and push subscriptions, that
    you had changed since the snapshot. The service can start work before you do: each
    restored watch that is due runs one occurrence at start (missed slots are never
    replayed), and runs the restored database owes start too. Pausing then cancels only
@@ -1789,7 +1796,7 @@ come back. So that no revoked credential is ever accepted, restore in this order
 Apart from step 5, run `credential` commands only from the build that serves the data
 directory: an older build's commands take no lock on a database at their own schema, so one
 run during an upgrade or a restore can change the database behind the snapshot. Snapshots
-keep the database's content and credential verifiers until you delete them.
+keep the database's content, credential verifiers and sign-in hashes until you delete them.
 
 Each stop is a row of `task_stops`: the task, the thread it was in, its `commandId`, when, and
 the run queued or running at the stop (`runId`, null when none was), the only run that reads
@@ -1820,8 +1827,9 @@ database, including commits by another connection such as `cab-assistant watch i
 sends at most one event per check, however many writes it covers, so an event can arrive for a
 write that changed nothing a client shows. Saving the [Settings](#settings)
 check-in times, kept in `config.json`, counts as a change too, and so does a decision's expiry
-passing, which writes nothing, and an edit to `config.json` by hand. Reads write nothing, so reading after an event sends no further event; recording a
-credential's last use, at most once a minute, does.
+passing, which writes nothing, and an edit to `config.json` by hand. Reads write nothing but last
+use, so reading after an event normally sends no further event; recording a credential's last use,
+at most once a minute, or a sign-in's, at most once an hour, does.
 
 A `: keep-alive` comment follows every 15 seconds. The stream ends when its session signs out,
 when the session or credential is no longer valid (ended, revoked or expired; checked every
@@ -1834,7 +1842,8 @@ The web app holds one stream while signed in. Each event, and each time the stre
 reopens, makes every view shown poll once, as its timer would. The views keep polling on their
 timers, so without a stream (blocked, refused or closed) every change still shows at the next
 poll. The browser reconnects a stream that ended after opening, but not one refused with a
-non-`200` answer: the page then stays on polling until it is reloaded or signed in again.
+non-`200` answer: the page then reads once more, which shows sign-in if its session ended, and
+stays on polling until it is reloaded or signed in again.
 
 ## Authentication
 
@@ -1850,11 +1859,16 @@ Every operation accepts one of two:
   `POST` also requires that origin as `Origin` and the session's `x-csrf-token`.
   A sign-in lasts 30 days without use and 90 days in all, and the cookie carries a matching
   `Max-Age` of 90 days; the service's own expiry decides. Every request counts as use; an open
-  change stream alone does not keep a sign-in. Sessions are held in memory, so restarting the
-  service ends every sign-in and signs a lost device out; it does not revoke bearer
-  credentials, which [Settings](#settings) revokes, or stop alerts to a device already
-  subscribed, which Settings → Notifications turns off. A changed password applies from the next restart. At most 256 sessions are held; a new one evicts the oldest
-  anonymous session, or, when all are signed in, the least recently used sign-in.
+  change stream alone does not keep a sign-in. A sign-in outlasts a restart, and its limits
+  hold across one. Last use is saved at most hourly, so a restart can end an unused sign-in up
+  to an hour early, never later. A changed password applies from the next restart, which ends
+  the sign-ins made under the earlier one. At most 256 sessions are held; a new one evicts the
+  oldest anonymous session, or, when all are signed in, the least recently used sign-in.
+  `POST /api/logout` ends the caller's sign-in. `POST /api/logout-others`, Sign out everywhere
+  in [Settings](#settings), ends every other sign-in on every origin, as for a lost device. It
+  takes `{}` and a signed-in session with its CSRF token; a bearer credential gets
+  `403 forbidden`. Neither revokes bearer credentials, which Settings revokes, or stops alerts to a
+  device already subscribed, which Settings → Notifications turns off.
 - **Bearer credential.** `Authorization: Bearer` with a credential from
   `cab-assistant credential issue`: `GET` needs `read` scope and `POST` needs
   `read-write`. A `POST` checks the credential again after reading the body, just

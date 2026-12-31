@@ -54,7 +54,7 @@ const focused = (locator: Locator) =>
 const heading = (page: Page, name: string) =>
   page.getByRole("heading", { level: 1, name, exact: true });
 
-/** Ends the browser's session on the server, as a restart or expiry would. */
+/** Ends the browser's session on the server, as expiry or Sign out everywhere would. */
 async function endSession(page: Page) {
   await page.evaluate(async () => {
     const session = (await (await fetch("/api/session")).json()) as {

@@ -698,3 +698,33 @@ test("on a phone Settings' dialogs are sheets at the bottom edge, and the page a
     await sheet.waitFor({ state: "detached" });
   }
 });
+
+test("Sign out everywhere asks first, keeps this page signed in and shows sign-in on another one", async (t, browser) => {
+  const f = await createFixture(t);
+  const web = await f.startWeb();
+  const open = async () => {
+    const page = await (await browser.newContext()).newPage();
+    page.setDefaultTimeout(5000);
+    await signIn(page, web, "/settings");
+    return page;
+  };
+  const here = await open();
+  const there = await open();
+  const section = here.getByRole("region", { name: "Sign-ins" });
+  const opener = section.getByRole("button", { name: "Sign out everywhere" });
+  const dialog = here.getByRole("dialog", { name: "Sign out everywhere?" });
+
+  await opener.click();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await opener.click();
+  await dialog.getByRole("button", { name: "Sign out everywhere" }).click();
+  await section.getByRole("status").waitFor();
+  assert.equal(
+    await opener.evaluate((el) => el === document.activeElement),
+    true,
+  );
+  // Left alone, the other page learns of it when its ended change stream is refused.
+  await there.getByLabel("Password").waitFor({ timeout: 15_000 });
+  await here.reload();
+  await opener.waitFor();
+});

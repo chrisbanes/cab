@@ -481,6 +481,15 @@ export const migrations: readonly string[] = [
   );`,
   // The id of the option that approves the merge of the question's repository task.
   "ALTER TABLE questions ADD COLUMN approvesMerge TEXT;",
+  // Signed-in sessions, kept across restarts. The cookie's value is kept only as its hash, and
+  // `passwordSalt` names the password record the sign-in was made under.
+  `CREATE TABLE sessions (
+    idHash TEXT PRIMARY KEY,
+    origin TEXT NOT NULL,
+    passwordSalt TEXT NOT NULL,
+    createdAt INTEGER NOT NULL,
+    lastUsedAt INTEGER NOT NULL
+  );`,
 ];
 
 /** The newest schema this build writes. */
@@ -557,7 +566,7 @@ function snapshot(db: Database, dir: string, from: number): void {
       if (checks.length !== 1 || checks[0]!.integrity_check !== "ok")
         throw refuse(
           `the copy failed its integrity check, so assistant.sqlite is likely damaged`,
-          `Check it with sqlite3's PRAGMA integrity_check, and repair it or restore an earlier snapshot with the build that wrote it, then start again.`,
+          `Check it with sqlite3's PRAGMA integrity_check, and repair it, or restore an earlier snapshot by following the restore procedure under Storage in docs/design/assistant-api.md, then start again.`,
         );
       const copied = copy.prepare("PRAGMA user_version").get()!.user_version;
       if (copied !== from)

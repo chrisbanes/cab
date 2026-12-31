@@ -399,7 +399,10 @@ test("the Mac window has the web app's navigation without Sign out, follows the 
   await page.keyboard.press("Escape");
   await page.setViewportSize({ width: 1180, height: 780 });
   await page.getByRole("link", { name: "Threads", exact: true }).waitFor();
-  assert.equal(await page.getByRole("button", { name: "Sign out" }).count(), 0);
+  assert.equal(
+    await page.getByRole("button", { name: "Sign out", exact: true }).count(),
+    0,
+  );
   assert.equal(await page.getByRole("button", { name: "Alerts" }).count(), 0);
   assert.deepEqual((await sent(page, "page")).at(-1)?.title, "Today");
 
@@ -420,7 +423,10 @@ test("the Mac window has the web app's navigation without Sign out, follows the 
   await until(
     async () => (await sent(page, "page")).at(-1)?.path === "/settings",
   );
-  assert.equal(await page.getByRole("button", { name: "Sign out" }).count(), 0);
+  assert.equal(
+    await page.getByRole("button", { name: "Sign out", exact: true }).count(),
+    0,
+  );
   await context.close();
 });
 

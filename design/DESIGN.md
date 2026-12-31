@@ -287,10 +287,11 @@ fixed application dimensions.
   `viewport-fit=cover`, and the phone header's top, the shell's sides, the page's end and
   the tab bar's bottom honour `env(safe-area-inset-*)`.
 - **Settings:** one page, at most 1000px wide, of hairline-separated sections: Check-ins,
-  Notifications, Repositories and Connected agents, after This Mac in the Mac app: its shortcut,
-  alerts, opening at login and service address. Each has its heading and description in
-  a 240px column on the left and one card of summary rows on the right; through 760px they
-  stack, and a row's fields move to a line of their own under its name.
+  Notifications, Repositories, Connected agents and Sign-ins, after This Mac in the Mac app: its
+  shortcut, alerts, opening at login and service address. Each has its heading and description in
+  a 240px column on the left and one card of summary rows on the right (Sign-ins has its Sign out
+  everywhere button there instead); through 760px they stack, and a row's fields move to a line
+  of their own under its name.
   - A row holds what it can edit in place. Check-ins open below their summary (`--raised`
     ground, Cancel and Save), a credential's sources, dates, interruptions, Disconnect and
     Revoke fold open under a chevron, and slots, Merge without asking and delivery save as
@@ -304,8 +305,8 @@ fixed application dimensions.
   - What a step made, such as a token shown once or what connecting did, takes the form's
     place in the same dialog. While a request runs or a token shows, Escape and Close don't
     close it; Done forgets the token.
-  - Revoke, Disconnect and connecting on cab's machine confirm first, with the safe choice
-    focused.
+  - Revoke, Disconnect, Sign out everywhere and connecting on cab's machine confirm first, with
+    the safe choice focused.
 - **Changes pane:** from 1024px the Overview's Changes actions open a split in place of
   the inspector: the conversation (at least 480px) and the Changes view (at least
   320px, one surface card like the inspector, sticky under the page top) share the row,

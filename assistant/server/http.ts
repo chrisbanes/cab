@@ -469,6 +469,7 @@ export class AssistantHttp {
       const origins = servedOrigins(options.origins ?? [], address.port);
       const auth = await PasswordAuth.open({
         authFile: service.authFile,
+        db: service.db,
         origins,
       });
       http = new AssistantHttp(
@@ -580,6 +581,7 @@ export class AssistantHttp {
           | "session"
           | "login"
           | "logout"
+          | "logout-others"
           | "start"
           | "read"
           | "command"
@@ -651,6 +653,13 @@ export class AssistantHttp {
       return { method: "GET", kind: "events", path };
     if (path === "/api/login") return { method: "POST", kind: "login", path };
     if (path === "/api/logout") return { method: "POST", kind: "logout", path };
+    if (path === "/api/logout-others")
+      return {
+        method: "POST",
+        kind: "logout-others",
+        path,
+        sessionOnly: true,
+      };
     if (path === THREADS || MESSAGES.test(path))
       return { method: "POST", kind: "start", path };
     if (
@@ -1378,6 +1387,20 @@ export class AssistantHttp {
       // The cookie stays: clearing it would also clear one a sign-in set while this request
       // was in flight. A cookie naming the ended session authenticates nothing.
       writeJson(response, 200, { authenticated: false });
+      return;
+    }
+    if (route.kind === "logout-others") {
+      z.object({}).strict().parse(body);
+      // Their open change streams end on the next tick, which finds no session.
+      this.auth.logoutOthers(session.id, origin);
+      writeJson(
+        response,
+        200,
+        sessionSchema.parse({
+          authenticated: true,
+          csrfToken: session.csrfToken,
+        }),
+      );
       return;
     }
     if (route.kind === "start") {

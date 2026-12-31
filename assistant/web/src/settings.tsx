@@ -103,7 +103,104 @@ export function Settings({
       <NotificationSettings client={client} session={session} />
       <RepositorySettings client={client} session={session} />
       <ConnectedAgents client={client} session={session} />
+      <SignIns client={client} session={session} />
     </div>
+  );
+}
+
+/** Signs every other browser and app out, after a confirmation; this one stays signed in. */
+function SignIns({
+  client,
+  session,
+}: {
+  client: AssistantClient;
+  session: Session;
+}) {
+  const [outcome, setOutcome] = useState<"done" | "failed" | null>(null);
+  const confirm = useRef<HTMLDialogElement>(null);
+
+  const signOutOthers = async () => {
+    setOutcome(null);
+    try {
+      await client.logoutOthers(session.csrfToken);
+      setOutcome("done");
+    } catch (error) {
+      if (codeOf(error) !== "unauthenticated") setOutcome("failed");
+    }
+  };
+
+  return (
+    <section className="settings-section" aria-labelledby="sign-ins-heading">
+      <header>
+        <h2 id="sign-ins-heading" className="section-heading">
+          Sign-ins
+        </h2>
+        <p className="metadata muted">
+          Sign out every other browser and app, such as one on a lost device.
+          This doesn't revoke agents' credentials, which Connected agents does,
+          or turn off alerts on a device, which Notifications does.
+        </p>
+      </header>
+      <div className="settings-content">
+        {outcome === "done" && (
+          <p className="body" role="status">
+            Every other sign-in has ended.
+          </p>
+        )}
+        {outcome === "failed" && (
+          <p className="metadata" role="alert">
+            Couldn't sign out everywhere else. Try again.
+          </p>
+        )}
+        <div>
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={() => confirm.current?.showModal()}
+          >
+            Sign out everywhere
+          </Button>
+        </div>
+      </div>
+      <dialog
+        ref={confirm}
+        className="watch-confirm"
+        aria-labelledby="sign-ins-confirm-title"
+        aria-describedby="sign-ins-confirm-body"
+      >
+        <h2
+          id="sign-ins-confirm-title"
+          className="section-heading settings-revoke-title"
+        >
+          Sign out everywhere?
+        </h2>
+        <p id="sign-ins-confirm-body" className="body">
+          Every other browser and app signed in to cab must sign in again. This
+          one stays signed in. Agents' credentials and alerts on a device are
+          not affected.
+        </p>
+        <div className="decision-actions">
+          <Button
+            type="button"
+            variant="secondary"
+            autoFocus
+            onClick={() => confirm.current?.close()}
+          >
+            Cancel
+          </Button>
+          <Button
+            type="button"
+            variant="destructive"
+            onClick={() => {
+              confirm.current?.close();
+              void signOutOthers();
+            }}
+          >
+            Sign out everywhere
+          </Button>
+        </div>
+      </dialog>
+    </section>
   );
 }
 

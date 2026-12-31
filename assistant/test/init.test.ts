@@ -140,6 +140,7 @@ async function init(
 async function accepts(dataDir: string, candidate: string) {
   const auth = await PasswordAuth.open({
     authFile: join(dataDir, "auth.json"),
+    db: openDatabase(":memory:"),
     origins: ["http://127.0.0.1:8788"],
   });
   try {

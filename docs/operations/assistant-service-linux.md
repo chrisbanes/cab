@@ -103,9 +103,9 @@ command), or by running `uninstall` and then `cab-assistant serve` in the foregr
 
    Check that no process serves the data directory: `systemctl --user is-active
    NAME.service` prints `inactive` or `failed`, and `fuser "<data dir>/service.lock"`
-   lists no process (exit 1). Then follow steps 2 to 5 of the restore in
-   [Storage](../design/assistant-api.md#storage), without its step 6.
+   lists no process (exit 1). Then follow steps 2 to 6 of the restore in
+   [Storage](../design/assistant-api.md#storage), without its step 7.
 3. Run `cab-assistant service upgrade`, which stages and starts the version npm installed
-   and enables the unit again. Then do Storage's step 7.
+   and enables the unit again. Then do Storage's step 8.
 
 `disable` leaves the unit file in place, so `upgrade` still finds the installed service.
