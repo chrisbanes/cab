@@ -186,14 +186,14 @@ test("a failed reply comes back to Today with Copy reply, Open in its source and
     () => {},
   );
   const { decision } = response;
+  // A revoked credential's reply fails at once.
+  f.service.credentials.revoke(credential.id);
   await f.service.assistant.dismiss(
     decision.id,
     { commandId: randomUUID(), expectedRevision: decision.revision },
     f.service.access(),
     () => {},
   );
-  // A revoked credential's reply fails at once.
-  f.service.credentials.revoke(credential.id);
   await f.service.replies.deliver();
 
   await page.reload();

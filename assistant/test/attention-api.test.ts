@@ -16,6 +16,7 @@ import {
   assistantTodayResponseSchema,
   vapidSubjectSchema,
 } from "../server/contracts.js";
+import { fetchPushTransport } from "../server/push.js";
 import { type Config, AssistantService } from "../server/service.js";
 import {
   createFixture,
@@ -1172,6 +1173,7 @@ test("a late 404 or 410 for a subscription's old keys leaves it renewed", async 
     new Promise((resolve) => {
       release = resolve;
     });
+  t.mock.method(console, "warn", () => {});
   await s.asked([
     { question: "Which train should I take?", deadline: iso(start + hour) },
   ]);
@@ -1189,8 +1191,12 @@ test("a late 404 or 410 for a subscription's old keys leaves it renewed", async 
     ).status,
     200,
   );
+  // Only the old keys are refused: the renewed ones are owed the alert.
+  s.push.respond = undefined;
   release(410);
   await evaluating;
+  await s.evaluate();
+  assert.equal(s.push.sent.length, 2);
   assert.deepEqual(
     s.f.db
       .prepare("SELECT revokedAt FROM push_subscriptions")
@@ -1286,6 +1292,146 @@ test("closing stops new turns before it waits for a held alert send", async (t) 
   release(200);
   await closing;
   assert.equal(s.f.runtime.turns, turn);
+});
+
+test("a push that fails for a passing reason is retried at the next evaluation, for that browser only, until accepted", async (t) => {
+  const s = await setup(t);
+  const warn = t.mock.method(console, "warn", () => {});
+  const accepted = await s.subscribe();
+  const failing = await s.subscribe();
+  const failures: (() => Promise<number | undefined>)[] = [
+    () => Promise.reject(new TypeError(`could not reach ${failing}`)),
+    async () => undefined,
+    async () => 429,
+    async () => 503,
+  ];
+  s.push.respond = async (request) =>
+    request.endpoint === failing ? (failures.shift()?.() ?? 201) : 201;
+  const sentTo = (endpoint: string) =>
+    s.push.sent.filter((r) => r.endpoint === endpoint).length;
+  await s.asked([
+    { question: "Which train should I take?", deadline: iso(start + hour) },
+  ]);
+  for (let i = 0; i < 8; i++) await s.evaluate();
+  assert.equal(sentTo(failing), 5);
+  assert.equal(sentTo(accepted), 1);
+  // Each failure logs its kind or status, never the endpoint.
+  assert.deepEqual(
+    warn.mock.calls.map((call) => call.arguments.join(" ")),
+    ["TypeError", "429", "503"].map(
+      (code) => `cab-assistant: push send failed: ${code}`,
+    ),
+  );
+});
+
+test("a push its service refuses with another 4xx is not retried, nor revoked", async (t) => {
+  const s = await setup(t);
+  t.mock.method(console, "warn", () => {});
+  const endpoint = await s.subscribe();
+  s.push.status.set(endpoint, 403);
+  await s.asked([
+    { question: "Which train should I take?", deadline: iso(start + hour) },
+  ]);
+  await s.evaluate();
+  await s.evaluate();
+  assert.equal(s.push.sent.length, 1);
+  assert.equal(await s.active(endpoint), true);
+});
+
+test("no push is retried once the decision is answered, dismissed, expired or its browser revoked, and a moved deadline is a new alert", async (t) => {
+  const s = await setup(t);
+  t.mock.method(console, "warn", () => {});
+  const endpoint = await s.subscribe();
+  s.push.status.set(endpoint, 503);
+  const deadline = iso(start + hour);
+  const { threadId, turn, ids } = await s.asked([
+    { question: "Which train should I take?", deadline },
+    { question: "Which hotel should I book?", deadline },
+    {
+      question: "Which day should I return?",
+      deadline,
+      expiresAt: iso(start + 2 * hour),
+    },
+    { question: "Which seat should I choose?", deadline },
+  ]);
+  const [answered = "", dismissed = "", expired = "", moved = ""] = ids;
+  const sentFor = async () => {
+    // Evaluations the last change queued send first.
+    await s.evaluate();
+    const before = s.push.sent.length;
+    await s.evaluate();
+    return s.alerted().slice(before).sort();
+  };
+  assert.deepEqual(await sentFor(), [...ids].sort());
+  const revision = async (id: string) =>
+    (await s.thread(threadId)).decisions.find((d) => d.id === id)?.revision;
+  await s.command(`${decisionPath(answered)}/answer`, {
+    expectedRevision: await revision(answered),
+    answers: { answer: { optionIds: [], text: "The 9:15" } },
+  });
+  await s.command(`${decisionPath(dismissed)}/dismiss`, {
+    expectedRevision: await revision(dismissed),
+  });
+  assert.deepEqual(await sentFor(), [expired, moved].sort());
+
+  s.advance(2 * hour);
+  assert.deepEqual(await sentFor(), [moved]);
+  s.f.runtime.turn(turn).hooks.setDeadline({
+    decisionId: moved,
+    deadline: iso(start + 30 * 24 * hour),
+  });
+  assert.deepEqual(await sentFor(), []);
+  // The new deadline alerts again once it is at risk; the old one's push is gone for good.
+  s.advance(30 * 24 * hour - 2 * hour);
+  assert.deepEqual(await sentFor(), [moved]);
+
+  await s.client.post(`${api}/push/subscriptions/revoke`, { endpoint });
+  assert.deepEqual(await sentFor(), []);
+});
+
+test("a push still owed is retried after a restart, and retries leave the Mac app's alerts as they were", async (t) => {
+  const s = await setup(t);
+  t.mock.method(console, "warn", () => {});
+  const endpoint = await s.subscribe();
+  s.push.status.set(endpoint, 500);
+  const { cursor } = await appPoll(s.client);
+  await s.asked([
+    { question: "Which train should I take?", deadline: iso(start + hour) },
+  ]);
+  await s.evaluate();
+  const first = await appPoll(s.client, cursor);
+  assert.equal(first.alerts.length, 1);
+
+  await s.f.reopen();
+  const client = await sessionClient(await s.f.startWeb());
+  s.push.status.delete(endpoint);
+  const before = s.push.sent.length;
+  await s.evaluate();
+  await s.evaluate();
+  // The start's own evaluation or the first one here sends it, once.
+  assert.equal(s.push.sent.length, before + 1);
+  assert.deepEqual(await appPoll(client, cursor), first);
+  assert.deepEqual((await appPoll(client, first.cursor)).alerts, []);
+});
+
+test("the push transport logs why it could not reach a push service, without the endpoint", async (t) => {
+  const warn = t.mock.method(console, "warn", () => {});
+  t.mock.method(globalThis, "fetch", async () => {
+    throw new TypeError("fetch failed", { cause: { code: "ENOTFOUND" } });
+  });
+  const status = await fetchPushTransport(
+    {
+      endpoint: "https://fcm.googleapis.com/fcm/send/secret",
+      headers: {},
+      body: Buffer.alloc(0),
+    },
+    AbortSignal.timeout(1000),
+  );
+  assert.equal(status, undefined);
+  assert.deepEqual(
+    warn.mock.calls.map((call) => call.arguments),
+    [["cab-assistant: push send failed: ENOTFOUND"]],
+  );
 });
 
 test("Today lists decisions asked in the same millisecond in the order they were asked, across threads", async (t) => {

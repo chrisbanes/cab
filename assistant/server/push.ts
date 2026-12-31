@@ -322,7 +322,13 @@ export const fetchPushTransport: PushTransport = async (request, signal) => {
     });
     await response.body?.cancel().catch(() => undefined);
     return response.status;
-  } catch {
+  } catch (error) {
+    // Only the error's code or kind: its message can carry the endpoint.
+    const { name, cause } = error as {
+      name: string;
+      cause?: { code?: string };
+    };
+    console.warn(`cab-assistant: push send failed: ${cause?.code ?? name}`);
     return undefined;
   }
 };

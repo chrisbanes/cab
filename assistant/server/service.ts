@@ -267,6 +267,7 @@ export class AssistantService {
       checkIntervalMs,
       nextCheckIn: configuredCheckIn,
       attentionChanged,
+      settled: () => void this.replies.deliver(),
       vapidSubject,
       t3WebUrl: () => this.config()?.sources?.t3?.webUrl,
       dismissed: (taskId) => this.watches.finished(taskId),

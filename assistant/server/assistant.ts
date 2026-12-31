@@ -227,6 +227,8 @@ export interface AssistantOptions {
   t3WebUrl?: () => string | undefined;
   /** A snooze or push subscription changed: attention needs evaluating. */
   attentionChanged?: () => void;
+  /** A decision was answered or dismissed: a reply may be owed. Must not wait for delivery. */
+  settled?: () => void;
   /** A decision was dismissed, or its dismissal replayed: its task may have no work left to settle. */
   dismissed?: (taskId: string) => void;
   /** Each home thread with an active watch in a persistent gap: which watch, and since when. */
@@ -1797,7 +1799,7 @@ export class Assistant {
     ) => { changes: number | bigint },
   ): boolean {
     const payloadHash = digest({ decisionId, action, request });
-    return transaction(this.db, () => {
+    const applied = transaction(this.db, () => {
       authorized();
       const prior = this.db
         .prepare("SELECT payloadHash, result FROM receipts WHERE commandId = ?")
@@ -1848,6 +1850,8 @@ export class Assistant {
         );
       return true;
     });
+    if (applied) this.options.settled?.();
+    return applied;
   }
 
   /** A recorded command's decision; failing to show it says nothing about the record. */
