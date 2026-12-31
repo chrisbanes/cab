@@ -396,6 +396,12 @@ async function placeKept(
   await near(place);
   // The position is saved as the page scrolls.
   await saved(a);
+  // The Back link is at the top, so clicking it scrolls there first and, if a frame renders
+  // before the click, saves the top as the place. Browser Back leaves without scrolling.
+  if (isNarrow) {
+    await page.goBack();
+    reading_ = false;
+  }
   await open("Book the dentist");
   assert.equal(await composer(page).inputValue(), "Any Tuesday");
   await open("Plan the move");
