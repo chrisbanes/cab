@@ -474,7 +474,7 @@ export class PasswordAuth {
       }
       this.failedLogins = 0;
       this.lockedUntil = 0;
-      this.deleteSession(id);
+      this.drop(current);
       return this.createSession(true, origin);
     } finally {
       this.derivingSessions.delete(current);
@@ -504,7 +504,8 @@ export class PasswordAuth {
   }
 
   logout(id: string, origin: string): void {
-    if (this.lookup(id, origin)) this.deleteSession(id);
+    const record = this.lookup(id, origin);
+    if (record) this.drop(record);
   }
 
   /** Ends every signed-in session but this one, on every origin. */
@@ -612,12 +613,6 @@ export class PasswordAuth {
       return undefined;
     }
     return record;
-  }
-
-  private deleteSession(id: string): void {
-    if (typeof id !== "string" || id.length > 64) return;
-    const record = this.sessions.get(sha256(id).toString("hex"));
-    if (record) this.drop(record);
   }
 
   private removeExpiredSessions(): void {

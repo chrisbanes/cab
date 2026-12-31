@@ -1581,7 +1581,8 @@ beside the `Failed` badge. An operator stop keeps precedence: a stopped run is n
 
 The web app's Settings page (`/settings`) edits check-in times, shows alerts on this browser and the others with alerts on
 (the push routes in [Attention](#attention)) and manages the bearer credentials agents outside
-cab connect with. Its routes accept a browser session only: a bearer credential of either
+cab connect with. Its Sign out everywhere calls `POST /api/logout-others`
+(see [Authentication](#authentication)). Its routes accept a browser session only: a bearer credential of either
 scope gets `403 forbidden`, so no credential can read the configuration, list credentials or
 mint one.
 
@@ -1759,8 +1760,8 @@ so a failed or interrupted migration leaves the database at its old schema. Snap
 never pruned automatically; delete old ones yourself. Migrations only go forward, so the way
 back is a snapshot. A restore brings back everything as it stood when the snapshot was
 taken, including what was revoked or removed since: revoked bearer credentials are valid
-again, and revoked context links, paused or removed watches and removed push subscriptions
-come back. So that no revoked credential is ever accepted, restore in this order:
+again, ended sign-ins work again, including one ended for a lost device, and revoked context
+links, paused or removed watches and removed push subscriptions come back. So that no revoked credential is ever accepted, restore in this order:
 
 1. Stop the service.
 2. In the data directory, create a new, empty directory for this restore with
@@ -1779,8 +1780,11 @@ come back. So that no revoked credential is ever accepted, restore in this order
    part of its token between `ens_` and the next `_`.)
 5. Revoke each with the older build's `cab-assistant credential revoke --data-dir <data dir> --id ID`, which works
    while the service is stopped, then run step 4 again: it must print nothing.
-6. Start the build that last ran on the snapshot. A newer build would migrate it again.
-7. Pause or remove the watches, and revoke the context links and push subscriptions, that
+6. End every sign-in the restore brought back. From the data directory, run
+   `sqlite3 assistant.sqlite "DELETE FROM sessions;"`. If it says `no such table: sessions`,
+   the snapshot is from before cab kept sign-ins and holds none. Everyone signs in again.
+7. Start the build that last ran on the snapshot. A newer build would migrate it again.
+8. Pause or remove the watches, and revoke the context links and push subscriptions, that
    you had changed since the snapshot. The service can start work before you do: each
    restored watch that is due runs one occurrence at start (missed slots are never
    replayed), and runs the restored database owes start too. Pausing then cancels only

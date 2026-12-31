@@ -243,6 +243,17 @@ test("Sign out everywhere keeps the caller and ends sign-ins on every origin, ov
   check(await reopen());
 });
 
+test("a browser's cookie and CSRF token still work after the service restarts", async (t) => {
+  const fixture = await createFixture(t);
+  const web = await fixture.startWeb();
+  const client = await sessionClient(web);
+  await fixture.reopen();
+  // The same port, so the same origin the sign-in was made through.
+  await fixture.startWeb(Number(new URL(web.origin).port));
+  assert.equal((await client.get("/api/assistant/v1/inbox")).status, 200);
+  assert.equal((await client.post("/api/logout", {})).status, 200);
+});
+
 test("POST /api/logout-others needs a signed-in browser session and its CSRF token", async (t) => {
   const fixture = await createFixture(t);
   const web = await fixture.startWeb();
@@ -267,6 +278,16 @@ test("POST /api/logout-others needs a signed-in browser session and its CSRF tok
     { "x-csrf-token": other.csrf },
   );
   assert.equal(forged.status, 403);
+  const missing = await fetch(`${web.origin}/api/logout-others`, {
+    method: "POST",
+    headers: {
+      cookie: caller.cookie,
+      origin: web.origin,
+      "content-type": "application/json",
+    },
+    body: "{}",
+  });
+  assert.equal(missing.status, 403);
   assert.equal(await authenticated(await other.get("/api/session")), true);
   const ended = await caller.post("/api/logout-others", {});
   assert.equal(ended.status, 200);
