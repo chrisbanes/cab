@@ -186,14 +186,14 @@ test("a failed reply comes back to Today with Copy reply, Open in its source and
     () => {},
   );
   const { decision } = response;
+  // A revoked credential's reply fails at once.
+  f.service.credentials.revoke(credential.id);
   await f.service.assistant.dismiss(
     decision.id,
     { commandId: randomUUID(), expectedRevision: decision.revision },
     f.service.access(),
     () => {},
   );
-  // A revoked credential's reply fails at once.
-  f.service.credentials.revoke(credential.id);
   await f.service.replies.deliver();
 
   await page.reload();
@@ -266,7 +266,7 @@ test("a reply card that leaves holding focus, however it left, hands focus to th
     scope: "read-write",
     apps: ["web"],
   });
-  const ids: string[] = [];
+  const asked: { id: string; revision: number }[] = [];
   for (const question of ["First?", "Second?"]) {
     const { response } = await f.service.assistant.askFromOutside(
       credential.id,
@@ -282,18 +282,18 @@ test("a reply card that leaves holding focus, however it left, hands focus to th
       f.service.access(),
       () => {},
     );
+    asked.push(response.decision);
+  }
+  // Revoked first, so each reply fails at once and none reaches the webhook.
+  f.service.credentials.revoke(credential.id);
+  for (const { id, revision } of asked)
     await f.service.assistant.dismiss(
-      response.decision.id,
-      {
-        commandId: randomUUID(),
-        expectedRevision: response.decision.revision,
-      },
+      id,
+      { commandId: randomUUID(), expectedRevision: revision },
       f.service.access(),
       () => {},
     );
-    ids.push(response.decision.id);
-  }
-  f.service.credentials.revoke(credential.id);
+  const ids = asked.map(({ id }) => id);
   await f.service.replies.deliver();
   await page.reload();
   const [first, second] = ids.map((id) => page.locator(`#undelivered-${id}`));

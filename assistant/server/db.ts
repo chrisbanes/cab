@@ -468,6 +468,17 @@ export const migrations: readonly string[] = [
   );
   CREATE INDEX task_wakes_due ON task_wakes(status, nextAttemptAt);
   CREATE INDEX task_wakes_task ON task_wakes(taskId);`,
+  // The pushes an alert still owes: one row per recorded risk and browser, deleted once its push
+  // service accepts or refuses it.
+  `CREATE TABLE alert_sends (
+    decisionId TEXT NOT NULL,
+    deadline INTEGER NOT NULL,
+    preparationMs INTEGER NOT NULL,
+    endpoint TEXT NOT NULL REFERENCES push_subscriptions(endpoint),
+    PRIMARY KEY (decisionId, deadline, preparationMs, endpoint),
+    FOREIGN KEY (decisionId, deadline, preparationMs)
+      REFERENCES alerts(decisionId, deadline, preparationMs)
+  );`,
 ];
 
 /** The newest schema this build writes. */

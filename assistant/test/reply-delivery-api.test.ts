@@ -26,6 +26,7 @@ import {
   createFixture,
   recordingPush,
   sessionClient,
+  until,
 } from "./fixtures.js";
 
 const api = "/api/assistant/v1";
@@ -132,6 +133,12 @@ async function setup(t: TestContext) {
     },
     advance: (ms: number) => (now += ms),
     deliver: () => f.service.replies.deliver(),
+    /** Settles without the delivery that starts at once, so what changes next precedes it. */
+    async held(settle: () => Promise<unknown>) {
+      const held = t.mock.method(f.service.replies, "deliver", async () => {});
+      await settle();
+      held.mock.restore();
+    },
     async ask(body: Record<string, unknown>) {
       const { response } = await f.service.assistant.askFromOutside(
         credential.id,
@@ -192,6 +199,16 @@ const t3Source: OutsideSource = {
   environmentId,
   threadId: "mcp:launch:ab12",
 };
+
+test("an answer and a dismissal reach their askers without waiting for a delivery tick", async (t) => {
+  const s = await setup(t);
+  const first = await s.ask({ question: "Ship it?", source: t3Source });
+  await s.answer(first, { answer: { optionIds: [], text: "Yes." } });
+  await until(() => s.reply(first.id)?.status === "delivered");
+  const second = await s.ask({ question: "Tag it?", source: t3Source });
+  await s.dismiss(second);
+  await until(() => s.reply(second.id)?.status === "delivered");
+});
 
 test("an answered T3 ask sends its reply to the thread on stdin, in cab's fixed frame", async (t) => {
   const s = await setup(t);
@@ -461,7 +478,7 @@ test("a headline ending in a credential pattern keeps the frame whole when sent 
 test("a reply that cannot be redacted fails at once and comes back to Today", async (t) => {
   const s = await setup(t);
   const decision = await s.ask({ question: "Ship it?", source: t3Source });
-  await s.dismiss(decision);
+  await s.held(() => s.dismiss(decision));
   // An exclusion past the per-value bound: sanitizeText cannot redact safely with it.
   const replies = new Replies({
     db: s.f.db,
@@ -514,10 +531,12 @@ test("a hostile ask and answer arrive quoted, with the task's secrets redacted a
     },
     source: t3Source,
   });
-  await s.answer(decision, {
-    pick: { optionIds: ["go"], text: "" },
-    note: { optionIds: [], text: "Use hunter2-secret-value\nthen stop" },
-  });
+  await s.held(() =>
+    s.answer(decision, {
+      pick: { optionIds: ["go"], text: "" },
+      note: { optionIds: [], text: "Use hunter2-secret-value\nthen stop" },
+    }),
+  );
   await s.f.secret("hunter2-secret-value");
   await s.deliver();
   const { stdin } = await s.t3.call(1);
@@ -540,14 +559,16 @@ test("a secret is redacted before quoting escapes it or truncation cuts through 
   const escaped = 'pa"ss\\word9\nline2\tend';
   const cut = "zq7-secret-tail-value";
   const decision = await s.ask({ question: "Ship it?", source: t3Source });
-  await s.answer(decision, {
-    answer: {
-      optionIds: [],
-      // Raw, the second secret straddles the 1999-character cut: truncating before redacting
-      // would send its prefix.
-      text: `Use ${escaped} now. ${"a".repeat(1960)}${cut}${"b".repeat(50)}`,
-    },
-  });
+  await s.held(() =>
+    s.answer(decision, {
+      answer: {
+        optionIds: [],
+        // Raw, the second secret straddles the 1999-character cut: truncating before redacting
+        // would send its prefix.
+        text: `Use ${escaped} now. ${"a".repeat(1960)}${cut}${"b".repeat(50)}`,
+      },
+    }),
+  );
   await s.f.secret(escaped, cut);
   await s.deliver();
   const { stdin } = await s.t3.call(1);
@@ -582,7 +603,7 @@ test("a secret is redacted before quoting escapes it or truncation cuts through 
 test("a reply fails at once when its credential no longer allows the source's app", async (t) => {
   const s = await setup(t);
   const decision = await s.ask({ question: "Ship it?", source: t3Source });
-  await s.dismiss(decision);
+  await s.held(() => s.dismiss(decision));
   s.f.service.credentials.setApps(s.credentialId, ["web"]);
   await s.deliver();
   assert.equal(await s.t3.count(), 0);
@@ -727,7 +748,7 @@ test("a pending reply survives a restart and is delivered after it", async (t) =
 test("a reply for an expired credential fails at once", async (t) => {
   const s = await setup(t);
   const decision = await s.ask({ question: "Ship it?", source: t3Source });
-  await s.dismiss(decision);
+  await s.held(() => s.dismiss(decision));
   // Past the credential's default 90 days: it can no longer read the answer either.
   s.advance(91 * 24 * 60 * minute);
   await s.deliver();
@@ -792,7 +813,7 @@ test("a reply still pending after a day, as after a long outage, fails rather th
 test("a reply for a revoked credential fails at once", async (t) => {
   const s = await setup(t);
   const decision = await s.ask({ question: "Ship it?", source: t3Source });
-  await s.dismiss(decision);
+  await s.held(() => s.dismiss(decision));
   s.f.service.credentials.revoke(s.credentialId);
   await s.deliver();
   assert.equal(await s.t3.count(), 0);
@@ -914,9 +935,11 @@ test("Today's Sent lists each answer with where its reply stands, and none for a
   const s = await setup(t);
   const t3 = await s.ask({ question: "Ship it?", source: t3Source });
   const routeless = await s.ask({ question: "Archive the board?" });
-  await s.answer(t3, { answer: { optionIds: [], text: "Yes" } });
-  s.advance(1);
-  await s.answer(routeless, { answer: { optionIds: [], text: "No" } });
+  await s.held(async () => {
+    await s.answer(t3, { answer: { optionIds: [], text: "Yes" } });
+    s.advance(1);
+    await s.answer(routeless, { answer: { optionIds: [], text: "No" } });
+  });
   let today = await s.today();
   assert.deepEqual(today.decisions, []);
   assert.deepEqual(

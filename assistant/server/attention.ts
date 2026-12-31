@@ -156,12 +156,17 @@ interface Risk extends Attended {
   deadline: number;
 }
 
+/** A push still owed to one browser for one risk. */
+type Owed = Risk & { endpoint: string; p256dh: string; auth: string };
+
 /**
  * Alerts the operator's push subscriptions, and the Mac app while it polls (`appAlerts`), once
  * for each decision that becomes at risk. Each
  * risk (decision, deadline, preparation time) is recorded in `alerts` before anything is sent,
- * so an unchanged risk alerts at most once, across restarts too; a changed deadline or
- * preparation time is a new risk. Evaluations run one at a time, against the clock each time.
+ * so an unchanged risk is recorded once, across restarts too; a changed deadline or
+ * preparation time is a new risk. Each browser's push is owed in `alert_sends` until its push
+ * service accepts or refuses it, and is tried again at each evaluation while the alert still
+ * applies. Evaluations run one at a time, against the clock each time.
  * With neither a subscription that can be pushed to nor a polling app, nothing is sent or
  * recorded, so a risk still open once there is one alerts then. A decision asked through a credential whose delivery is not
  * Time-Sensitive is neither sent nor recorded, so it waits in Today for the check-in, and alerts
@@ -269,13 +274,9 @@ export class Attention {
     const active = () =>
       db
         .prepare(
-          "SELECT endpoint, p256dh, auth FROM push_subscriptions WHERE revokedAt IS NULL ORDER BY createdAt, endpoint",
+          "SELECT endpoint FROM push_subscriptions WHERE revokedAt IS NULL ORDER BY createdAt, endpoint",
         )
-        .all() as {
-        endpoint: string;
-        p256dh: string;
-        auth: string;
-      }[];
+        .all() as { endpoint: string }[];
     // Unconfigured, or with no one to push to, the key file is not touched. Keys that can't be
     // read end this evaluation with nothing recorded, so the next one still alerts the browsers.
     const keys =
@@ -291,12 +292,11 @@ export class Attention {
         this.options.checkIntervalMs(),
         this.options.nextCheckIn,
       );
-    const { fresh, subscriptions } = transaction(db, () => {
+    const owed = transaction(db, () => {
       const subscriptions =
         keys !== undefined && subject !== undefined ? active() : [];
       // With no one to alert, nothing is recorded: a later subscription still gets the alert.
-      if (!subscriptions.length && !this.appPolls())
-        return { fresh: [], subscriptions };
+      if (!subscriptions.length && !this.appPolls()) return [];
       const open = db
         .prepare(
           `SELECT q.id, t.threadId, q.deadline, q.preparationMs, q.snoozedUntil,
@@ -308,49 +308,84 @@ export class Attention {
         )
         .all(now) as unknown as Risk[];
       const record = db.prepare(
-        "INSERT INTO alerts (decisionId, deadline, preparationMs, createdAt) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING",
+        "INSERT INTO alerts (decisionId, deadline, preparationMs, createdAt) VALUES (?, ?, ?, ?)",
       );
-      const fresh = open.filter(
-        (risk) =>
-          atRisk(risk, now, next) &&
-          Number(
-            record.run(risk.id, risk.deadline, risk.preparationMs, now).changes,
-          ) === 1,
+      const owe = db.prepare(
+        "INSERT INTO alert_sends (decisionId, deadline, preparationMs, endpoint) VALUES (?, ?, ?, ?)",
       );
-      return { fresh, subscriptions };
+      for (const risk of open) {
+        if (!atRisk(risk, now, next)) continue;
+        record.run(risk.id, risk.deadline, risk.preparationMs, now);
+        for (const { endpoint } of subscriptions)
+          owe.run(risk.id, risk.deadline, risk.preparationMs, endpoint);
+      }
+      if (!subscriptions.length) return [];
+      // First sends and retries alike: what is owed for an alert that still applies.
+      const sends = db
+        .prepare(
+          `SELECT q.id, t.threadId, q.deadline, q.preparationMs, q.snoozedUntil,
+            th.snoozedUntil AS threadSnoozedUntil, p.endpoint, p.p256dh, p.auth
+          FROM alert_sends s
+          JOIN push_subscriptions p ON p.endpoint = s.endpoint AND p.revokedAt IS NULL
+          JOIN ${mayAlert}
+            AND s.decisionId = q.id AND s.deadline = q.deadline
+            AND s.preparationMs = q.preparationMs
+          ORDER BY q.createdAt, q.rowid, p.createdAt, p.endpoint`,
+        )
+        .all(now) as unknown as Owed[];
+      return sends.filter((send) => atRisk(send, now, next));
     });
     if (keys === undefined || subject === undefined) return;
     // Nothing is awaited between reading the subscriptions and starting the sends, so a
     // subscription revoked before then is not sent to. Every send settles before the next
     // evaluation or `stop`, so nothing writes after the service closes.
     await Promise.allSettled(
-      fresh.flatMap((risk) =>
-        subscriptions.map(async (subscription) => {
-          const status = await this.options.transport(
-            pushRequest(
-              subscription,
-              JSON.stringify({
-                title: alertTitle,
-                url: alertLink(risk.threadId, risk.id),
-              }),
-              keys,
-              now,
-              subject,
-            ),
-            AbortSignal.timeout(sendTimeoutMs),
-          );
-          // The push service no longer knows these keys; a renewal since then keeps its new ones.
-          if (status === 404 || status === 410)
-            db.prepare(
-              "UPDATE push_subscriptions SET revokedAt = ? WHERE endpoint = ? AND revokedAt IS NULL AND p256dh = ? AND auth = ?",
-            ).run(
-              this.options.now(),
-              subscription.endpoint,
-              subscription.p256dh,
-              subscription.auth,
-            );
-        }),
-      ),
+      owed.map((send) => this.send(send, keys, subject, now)),
     );
+  }
+
+  private async send(
+    send: Owed,
+    keys: VapidKeys,
+    subject: string,
+    now: number,
+  ): Promise<void> {
+    const { db } = this.options;
+    let status: number | undefined;
+    try {
+      status = await this.options.transport(
+        pushRequest(
+          send,
+          JSON.stringify({
+            title: alertTitle,
+            url: alertLink(send.threadId, send.id),
+          }),
+          keys,
+          now,
+          subject,
+        ),
+        AbortSignal.timeout(sendTimeoutMs),
+      );
+    } catch (error) {
+      // Only the error's kind: its message can carry the endpoint.
+      console.warn(`cab-assistant: push send failed: ${(error as Error).name}`);
+      return;
+    }
+    // Unreachable: the transport has logged why.
+    if (status === undefined) return;
+    const accepted = status >= 200 && status < 300;
+    if (!accepted) console.warn(`cab-assistant: push send failed: ${status}`);
+    if (status === 429 || status >= 500) return;
+    // The push service no longer knows these keys; a renewal since then keeps its new ones,
+    // and what it is still owed.
+    if (status === 404 || status === 410) {
+      db.prepare(
+        "UPDATE push_subscriptions SET revokedAt = ? WHERE endpoint = ? AND revokedAt IS NULL AND p256dh = ? AND auth = ?",
+      ).run(this.options.now(), send.endpoint, send.p256dh, send.auth);
+      return;
+    }
+    db.prepare(
+      "DELETE FROM alert_sends WHERE decisionId = ? AND deadline = ? AND preparationMs = ? AND endpoint = ?",
+    ).run(send.id, send.deadline, send.preparationMs, send.endpoint);
   }
 }

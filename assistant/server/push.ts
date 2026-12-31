@@ -309,7 +309,7 @@ export type PushTransport = (
 
 /**
  * Posts the encrypted body once. Redirects are never followed, the response body is discarded,
- * and a raw fetch error (which can carry the endpoint URL) is dropped.
+ * and of a fetch error (which can carry the endpoint URL) only its code or name is logged.
  */
 export const fetchPushTransport: PushTransport = async (request, signal) => {
   try {
@@ -322,7 +322,13 @@ export const fetchPushTransport: PushTransport = async (request, signal) => {
     });
     await response.body?.cancel().catch(() => undefined);
     return response.status;
-  } catch {
+  } catch (error) {
+    // Only the error's code or kind: its message can carry the endpoint.
+    const { name, cause } = error as {
+      name: string;
+      cause?: { code?: string };
+    };
+    console.warn(`cab-assistant: push send failed: ${cause?.code ?? name}`);
     return undefined;
   }
 };

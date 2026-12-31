@@ -415,7 +415,8 @@ is `pending` while cab retries it, `delivered`, or `failed`, with `failure` cab'
 (never the provider's text), `deliveredAt` when it was delivered (null until then) and `text` the
 reply as cab would send it, redacted at read time (null unless failed, or when it cannot be shown
 safely). The service delivers one reply at a
-time, every 30 seconds, retrying a transient failure after 30 seconds and then at doubling
+time, at once when a decision is answered or dismissed (without holding up that request) and every
+30 seconds, retrying a transient failure after 30 seconds and then at doubling
 intervals up to an hour, for a day; a revoked or expired credential, one no longer allowed the source's
 app, another machine's T3 thread, a thread T3 does not know or a webhook's 4xx (other than 408 and 429) fails it at once. The
 reply's frame, the T3 command and the webhook signature are in [ask](../ask.md#replies).
@@ -897,13 +898,21 @@ decision without a deadline, or whose expiry has passed, is never at risk.
 
 The service evaluates risk at start (after recovery), every 30 seconds and after each change
 to a deadline, snooze or subscription. Each newly at-risk decision is recorded as an alert
-keyed by decision, deadline and preparation time before anything is sent, then pushed once to
-every active subscription; an unchanged risk alerts at most once, including across restarts,
+keyed by decision, deadline and preparation time before anything is sent, then pushed to
+every active subscription; an unchanged risk is recorded once, including across restarts,
 and a moved deadline or preparation time is a new risk. The Mac app counts as somewhere to send
 an alert too, for 2 minutes after each poll. With neither an active subscription nor a polling app nothing
-is recorded, so a later one still gets the alert. A send that fails is not retried;
-a `404` or `410` from the push service revokes that subscription, unless it was renewed with
-new keys since the send.
+is recorded, so a later one still gets the alert.
+
+A send that ends in a network error, a timeout, `429` or `5xx` is tried again at each later
+evaluation, for that subscription only, across restarts too. Retries stop once the push service
+accepts it, the subscription is revoked, or the alert no longer applies: the decision is answered,
+dismissed, withdrawn or expired, its deadline or preparation time has changed (a new alert), or it
+would not raise a new alert now (no longer at risk, or its credential is no longer Time-Sensitive).
+A browser whose push was accepted is not sent that alert again, but after a timeout, or a crash
+between the push and its record, it may get it twice. A `404` or `410` from the push service
+revokes that subscription, unless it was renewed with new keys since the send, when the new keys
+are tried; any other `4xx` is not retried. A failed send logs only its status or error code.
 
 Each alert is Web Push with an RFC 8291 encrypted payload and RFC 8292 VAPID authorization,
 whose JWT `sub` is `config.json`'s `attention.vapidSubject`, the contact push services see. It is
@@ -963,8 +972,11 @@ Known limits:
 - Two tabs acting within one request's round trip may leave an endpoint the browser no longer
   holds active; its push service's first `404` or `410` revokes it.
 - An alert sent only to endpoints their push services refuse is not sent again to a later
-  subscription: each risk alerts at most once.
-- Revoked endpoints are kept, and never pruned.
+  subscription: each risk is recorded once.
+- Retries have no backoff and ignore `Retry-After`: while a push service keeps failing, each
+  owed push is tried every 30 seconds until the alert no longer applies.
+- Revoked endpoints are kept, and never pruned. So is the record of a push still owed when its
+  decision is settled or its subscription revoked; it is not sent.
 
 ## Looks
 

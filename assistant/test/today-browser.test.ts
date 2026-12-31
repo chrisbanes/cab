@@ -3441,7 +3441,7 @@ test("a reply not delivered is a row that opens with its recorded answer, the fa
     scope: "read-write",
     apps: ["web"],
   });
-  const ids: string[] = [];
+  const asked: { id: string; revision: number }[] = [];
   for (const question of ["First?", "Second?"]) {
     const { response } = await f.service.assistant.askFromOutside(
       credential.id,
@@ -3457,19 +3457,18 @@ test("a reply not delivered is a row that opens with its recorded answer, the fa
       f.service.access(),
       () => {},
     );
-    await f.service.assistant.dismiss(
-      response.decision.id,
-      {
-        commandId: randomUUID(),
-        expectedRevision: response.decision.revision,
-      },
-      f.service.access(),
-      () => {},
-    );
-    ids.push(response.decision.id);
+    asked.push(response.decision);
   }
   // A revoked credential's reply fails at once; the second fails with a long reason.
   f.service.credentials.revoke(credential.id);
+  for (const { id, revision } of asked)
+    await f.service.assistant.dismiss(
+      id,
+      { commandId: randomUUID(), expectedRevision: revision },
+      f.service.access(),
+      () => {},
+    );
+  const ids = asked.map(({ id }) => id);
   await f.service.replies.deliver();
   const reason =
     "the webhook refused the reply (403): the credential no longer allows replies to this web source";
