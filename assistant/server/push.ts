@@ -309,7 +309,7 @@ export type PushTransport = (
 
 /**
  * Posts the encrypted body once. Redirects are never followed, the response body is discarded,
- * and a raw fetch error (which can carry the endpoint URL) is dropped.
+ * and of a fetch error (which can carry the endpoint URL) only its code or name is logged.
  */
 export const fetchPushTransport: PushTransport = async (request, signal) => {
   try {

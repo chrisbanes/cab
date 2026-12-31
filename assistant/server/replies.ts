@@ -256,8 +256,9 @@ interface Due {
 }
 
 /**
- * Delivers the replies owed to outside askers, one at a time, every 30 seconds: to a T3 thread on
- * this machine with `t3 thread send`, or as a signed POST to a web source's webhook. A transient
+ * Delivers the replies owed to outside askers, one at a time, after an answer or dismissal and
+ * every 30 seconds: to a T3 thread on this machine with `t3 thread send`, or as a signed POST to a
+ * web source's webhook. A transient
  * failure retries with backoff from 30 seconds, doubling to an hour, for a day; a permanent one,
  * or a day of retries, marks the reply failed. Each row is read again before it is sent, so a
  * restart resends any reply not yet recorded delivered: delivery is at least once. The wakes owed

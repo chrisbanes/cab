@@ -163,7 +163,7 @@ type Owed = Risk & { endpoint: string; p256dh: string; auth: string };
  * Alerts the operator's push subscriptions, and the Mac app while it polls (`appAlerts`), once
  * for each decision that becomes at risk. Each
  * risk (decision, deadline, preparation time) is recorded in `alerts` before anything is sent,
- * so an unchanged risk alerts at most once, across restarts too; a changed deadline or
+ * so an unchanged risk is recorded once, across restarts too; a changed deadline or
  * preparation time is a new risk. Each browser's push is owed in `alert_sends` until its push
  * service accepts or refuses it, and is tried again at each evaluation while the alert still
  * applies. Evaluations run one at a time, against the clock each time.
