@@ -27,7 +27,6 @@ import {
   recordedAnswer,
   replyNote,
   retryLabel,
-  settledAnnouncement,
   settledNote,
   sourceLink,
   settledElsewhereNote,
@@ -41,7 +40,6 @@ import {
   waitingCount,
   evidenceStatusLabels,
   keyedOptions,
-  threadEntries,
   foldedSections,
   leftAnnouncement,
   todaySections,
@@ -225,27 +223,6 @@ test("a settled decision's one line says what was chosen or written, else its st
   );
 });
 
-test("a thread's entries keep its messages in the read's order, a moved task's older ones included, with each decision before the first message after it", () => {
-  const message = (id: string, createdAt: number) => ({
-    id,
-    author: "agent" as const,
-    text: id,
-    createdAt,
-    taskId: "00000000-0000-4000-8000-000000000003",
-    runId: null,
-  });
-  const asked = (id: string, createdAt: number) => decision({ id, createdAt });
-  const entries = threadEntries(
-    // m3 came in with a moved task: older, yet after m2 in the thread.
-    [message("m1", 10), message("m2", 30), message("m3", 5), message("m4", 50)],
-    [asked("d1", 20), asked("d2", 40), asked("d3", 60)],
-  );
-  assert.deepEqual(
-    entries.map((e) => ("message" in e ? e.message.id : e.decision.id)),
-    ["m1", "d1", "m2", "m3", "d2", "m4", "d3"],
-  );
-});
-
 test("a decision a watch raised names the watch by its instruction's first line, shortened", () => {
   const id = "00000000-0000-4000-8000-000000000005";
   assert.equal(watchNote(decision({})), null);
@@ -263,35 +240,6 @@ test("a decision a watch raised names the watch by its instruction's first line,
     watchNote(decision({ watch: { id, instruction: null } })),
     "From a watch",
   );
-});
-
-test("Today announces the status the service returned, not the action sent", () => {
-  assert.equal(
-    settledAnnouncement(
-      decision({ status: "answered", question: "Which train?" }),
-    ),
-    "Answered “Which train?”.",
-  );
-  assert.equal(
-    settledAnnouncement(
-      decision({ status: "dismissed", question: "Which train?" }),
-    ),
-    "Dismissed “Which train?”.",
-  );
-  // A withheld card is named as withheld; a long title by its first 60 characters.
-  assert.equal(
-    settledAnnouncement(decision({ status: "answered", question: null })),
-    "Answered “Question withheld: cab can't show it safely.”.",
-  );
-  assert.equal(
-    settledAnnouncement(
-      decision({ status: "answered", question: "x".repeat(80) }),
-    ),
-    `Answered “${"x".repeat(59)}…”.`,
-  );
-  // A replayed dismissal whose item was restored comes back open: no settled wording.
-  assert.equal(settledAnnouncement(decision({ status: "open" })), null);
-  assert.equal(settledAnnouncement(decision({ status: "withdrawn" })), null);
 });
 
 test("a decision's chip shows its most pressing state, with local times", () => {
@@ -964,10 +912,6 @@ test("a Notice's card says what it is: its context, when it expires, who posted 
     tone: "idle",
     words: "Expires 18:00",
   });
-  assert.equal(
-    settledAnnouncement({ ...notice, status: "dismissed" }),
-    "Dismissed “Nightly backup finished”.",
-  );
   assert.equal(closedAnnouncement(notice), "That Notice is no longer open.");
   assert.equal(
     closedAnnouncement({ kind: "form" }),

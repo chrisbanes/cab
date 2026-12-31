@@ -20,15 +20,6 @@ function answerIssues(form: QuestionForm, answers: QuestionAnswers) {
   return errors;
 }
 
-/** Questions whose current answer is valid; an empty optional question counts as complete. */
-export function completedQuestionCount(
-  form: QuestionForm,
-  answers: QuestionAnswers,
-) {
-  const errors = answerIssues(form, answers);
-  return form.questions.filter((q) => !(q.id in errors)).length;
-}
-
 /**
  * What the operator selected per question ("Q1 · Red + Home", or "Red + Home" when the ask had one
  * question), and the numbers that still need an answer.
