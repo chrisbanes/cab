@@ -206,8 +206,8 @@ export class AssistantService {
     this.authFile = join(options.dataDir, "auth.json");
     this.credentials = new CredentialStore(db);
     const now = options.now ?? Date.now;
-    // The run path reads the file as it is now, so an invalid one holds runs.
-    const fileNow = () => readConfig(options.dataDir);
+    // The run path takes only the file as it is now, so an invalid one holds runs.
+    const fileNow = () => (this.readNow() ? undefined : this.lastGood);
     const checkIntervalMs = () =>
       (this.config().attention?.checkIntervalMinutes ??
         defaultCheckIntervalMinutes) * 60_000;
@@ -750,10 +750,13 @@ function loadConfig(
   let value: unknown = json;
   for (const key of issue.path)
     value = (value as Record<PropertyKey, unknown> | undefined)?.[key];
+  // A URL can carry a password before its `@`.
   const shown =
     path &&
     !secret &&
-    (value === null || ["string", "number", "boolean"].includes(typeof value));
+    (value === null ||
+      ["string", "number", "boolean"].includes(typeof value)) &&
+    !/^(?!mailto:).*@/is.test(String(value));
   return broken(
     `${name} is invalid`,
     `${name}: ${shown ? `${JSON.stringify(value)} ` : ""}${issue.message}`,

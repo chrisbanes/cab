@@ -892,7 +892,7 @@ the next weekday time, never the interval rule); `timeZone` is an IANA zone, the
 omitted. Days are the local date's in that zone. The next check-in is the earliest such time
 strictly after now; a time a daylight-saving change repeats falls at its first occurrence, and
 one it skips at the transition. When `checkIns` is set, `checkIntervalMinutes` is ignored.
-An invalid `checkIns` stops the service starting, naming the field. An at-risk decision shows
+An invalid `checkIns` makes the file [invalid](#invalid-configuration). An at-risk decision shows
 in Today despite its own or its thread's snooze, flagged `atRisk`; its snoozes stay, and its
 unaffected siblings stay hidden. A passed deadline leaves the decision open and answerable. A
 decision without a deadline, or whose expiry has passed, is never at risk.
@@ -919,8 +919,8 @@ Each alert is Web Push with an RFC 8291 encrypted payload and RFC 8292 VAPID aut
 whose JWT `sub` is `config.json`'s `attention.vapidSubject`, the contact push services see. It is
 a `mailto:` address (one dot-atom local part, no query) or an `https:` URL without credentials or
 fragment, with no whitespace or control characters, on a host name that has a dot and is not
-`localhost`, `*.localhost`, `*.invalid` or an IP address. An invalid one stops the service
-starting, naming the field. It is read on every use, so adding or changing it applies without a
+`localhost`, `*.localhost`, `*.invalid` or an IP address. An invalid one makes the file
+[invalid](#invalid-configuration). It is read on every use, so adding or changing it applies without a
 restart. While it is unset push is unconfigured: the service runs as usual, but evaluating risk
 pushes nothing and records an alert only for a polling Mac app, so otherwise a risk still open once it
 is set alerts then;
@@ -1941,7 +1941,7 @@ navigate: the request stays kept, so returning offers Retry, which opens its thr
 The service refuses to start, and `serve` exits 1, when `config.json` is unreadable, is not
 JSON, or holds an unknown or invalid entry. The message names the entry
 (`config.json sources.t4 is not a known setting`) or says the file is not valid JSON. It never
-prints a value under `secrets`, a `secrets` key that is not a variable name, or the parser's
+prints a value under `secrets`, a URL that can carry a password, a `secrets` key that is not a variable name, or the parser's
 own message, which quotes the file. A missing file means defaults.
 
 A file that becomes invalid while the service runs does not replace the settings in force:

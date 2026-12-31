@@ -562,6 +562,8 @@ export class AssistantHttp {
         await this.bearer(service, route, url, origin, request, response);
       else await this.browser(service, route, url, origin, request, response);
     } catch (error) {
+      // A client that left mid-upload is owed no answer, and its reset is not cab's failure.
+      if (request.destroyed && !request.complete) return;
       const { status, body } = failure(error, method);
       request.resume();
       writeJson(response, status, body);
@@ -991,7 +993,7 @@ export class AssistantHttp {
         status: 200,
         body: previewWatchFile(
           body,
-          service.config()?.network?.allowedDomains ?? [],
+          service.config().network?.allowedDomains ?? [],
         ),
       };
     if (path === WATCH_FILE_IMPORT) {

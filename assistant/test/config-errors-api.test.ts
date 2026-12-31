@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import {
   assistantPushSubscriptionResponseSchema,
   assistantTodayResponseSchema,
@@ -67,6 +69,11 @@ const refusals: [string, string, string][] = [
     "a secret pasted as a name",
     `{"secrets":{"${secret}":"x"}}`,
     "config.json secrets: Invalid key in record",
+  ],
+  [
+    "a URL holding a password",
+    `{"sources":{"t3":{"webUrl":"https://u:${secret}@t3.example/"}}}`,
+    "config.json sources.t3.webUrl: must be an https: origin, with no path, query, fragment or credentials",
   ],
   [
     "broken JSON next to a secret",
@@ -156,7 +163,14 @@ test("a file that breaks while running keeps asks, alerts, question text and che
     "cab-assistant: config.json is not valid JSON; using the previous settings";
   assert.deepEqual(logged(), [problem]);
 
-  await f.configure({ ...config, secrets: { TOKEN: 7 as never } });
+  // A secret rotated just before the file breaks: the run path's read keeps it redacted.
+  const rotated = "rotated-very-private";
+  await f.configure({ ...config, secrets: { TOKEN: rotated } });
+  (
+    f.service.runner as unknown as { options: { configured(): boolean } }
+  ).options.configured();
+  await f.configure({ ...config, secrets: { TOKEN: [secret] as never } });
+  await assert.rejects(ask(`Ship with ${rotated}?`), { code: "invalid-input" });
   assert.equal(
     (await today()).configWarning,
     "config.json secrets.TOKEN is invalid. cab is using the previous settings.",
@@ -166,6 +180,29 @@ test("a file that breaks while running keeps asks, alerts, question text and che
 
   await f.configure(config);
   assert.equal((await today()).configWarning, undefined);
+});
+
+test("a client that leaves mid-upload is not logged", async (t) => {
+  const logged = warnings(t);
+  const f = await createFixture(t);
+  const web = await f.startWeb();
+  const client = await sessionClient(web);
+  const upload = request(`${web.origin}${api}/threads`, {
+    method: "POST",
+    headers: {
+      cookie: client.cookie,
+      origin: web.origin,
+      "x-csrf-token": client.csrf,
+      "content-type": "application/json",
+      "content-length": "100",
+    },
+  });
+  upload.on("error", () => {});
+  await new Promise<void>((sent) => upload.write('{"text":', () => sent()));
+  await delay(50);
+  upload.destroy();
+  await delay(50);
+  assert.deepEqual(logged(), []);
 });
 
 test("an unexpected error is logged with its stack frames and without its message", async (t) => {
