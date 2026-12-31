@@ -14,6 +14,7 @@ import {
 import { sanitizeText } from "./redaction.js";
 import { plainForm } from "./runner.js";
 import type { WakeReason } from "./task-control.js";
+import { logUnexpected } from "./log.js";
 
 /** How an outside decision was settled, as its reply says. */
 export type ReplyOutcome = "answered" | "dismissed" | "expired";
@@ -289,8 +290,8 @@ export class Replies {
   deliver(): Promise<void> {
     if (this.stopping.signal.aborted) return this.queue;
     this.queue = this.queue.then(() =>
-      this.pass().catch(() =>
-        console.warn("cab-assistant: reply delivery failed"),
+      this.pass().catch((error: unknown) =>
+        logUnexpected("reply delivery failed", error),
       ),
     );
     return this.queue;

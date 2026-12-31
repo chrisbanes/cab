@@ -36,6 +36,10 @@ async function setup(
     /** Restarts the service, as recovery after a crash or upgrade does. */
     async restart() {
       await f.reopen();
+      await this.connect();
+    },
+    /** Serves the service as it is now open, and signs in again. */
+    async connect() {
       client = await sessionClient(await f.startWeb());
     },
     advance: (ms: number) => {
@@ -438,8 +442,10 @@ test("a task owed an answer that no run carries yet stops, and the answer is nev
     s.f.service.access(),
     () => {},
   );
+  // The file breaks while running: a start would be refused.
   await writeFile(join(s.f.dataDir, "config.json"), "{ not json");
-  await s.restart();
+  s.f.service.start();
+  await s.connect();
   assert.equal(s.count("runs", `taskId = '${task.taskId}'`), 1);
   assert.equal((await s.readThread(task.threadId)).tasks[0]!.status, "waiting");
   // Once config.json is valid again the task reads queued and offers Stop.

@@ -343,6 +343,11 @@ export function Popover({
           </Button>
         </Alert>
       )}
+      {state.data?.configWarning && (
+        <Alert variant="warning" className="break-words">
+          {state.data.configWarning}
+        </Alert>
+      )}
       {(!state.data || state.error) && (
         <ResourceStatus
           state={state}

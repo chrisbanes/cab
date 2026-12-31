@@ -111,11 +111,16 @@ replies to T3 threads (see [ask](ask.md#replies)): the `t3` command (`t3` on the
 passed as `--base-dir` (`T3CODE_HOME` or `~/.t3` otherwise), whose `userdata/environment-id`
 names this machine's T3 environment.
 
+`serve` refuses to start, exiting 1, when `config.json` is unreadable, is not JSON, or holds
+an unknown or invalid entry, and names it; a missing file means defaults. If the file breaks
+while the service runs, cab keeps the last valid settings and says so in Today and, once per
+problem, in the log; its own agent runs wait until the file is valid (see the
+[API](design/assistant-api.md#invalid-configuration)).
+
 `attention.vapidSubject` is the RFC 8292 contact push services see, a `mailto:` address or
 an `https:` URL on a public host name (not `localhost`, `*.invalid` or an IP address). Push
 alerts need it: without it browsers cannot turn alerts on, and only the
-[Mac app](../mac/README.md#alerts) alerts. An invalid one
-stops `serve` starting.
+[Mac app](../mac/README.md#alerts) alerts.
 
 `runtime` is `claude` or `codex`; each runs with the service user's own login, from
 `claude` or `codex` on the `PATH`. Secrets are passed to the agent's environment and
