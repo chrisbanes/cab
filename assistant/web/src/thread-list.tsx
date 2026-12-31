@@ -126,7 +126,8 @@ export function ThreadList({
   const found = useResource(held.current.search, searchLoader);
   const searching = q === sent ? found : null;
 
-  // A poll skips a read still in flight, so a slow search is never cut short.
+  // A poll skips a read still in flight, so polling never cancels a slow search; only the read
+  // limit ends it.
   const { poll: pollInbox } = inbox;
   const { poll: pollSearch } = found;
   const searchable = !!sent;
