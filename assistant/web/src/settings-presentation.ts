@@ -12,17 +12,36 @@ import {
 import { shortDate } from "./date-presentation.js";
 import { sourceAppLabels } from "./decision-presentation.js";
 
+/** A time's local date as a day number, so a clock change never shortens a count of days. */
+function calendarDay(at: number): number {
+  const date = new Date(at);
+  return (
+    Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86_400_000
+  );
+}
+
 /**
  * A credential's connection state, from the credential alone: cab can't see an agent's config,
- * so a live credential that has been used reads as connected.
+ * so a live credential that has been used reads as connected. In its last 14 days, counted in
+ * local calendar days, a live one reads as expiring instead.
  */
 export function credentialState(
-  credential: Pick<AssistantCredential, "state" | "lastUsedAt">,
+  credential: Pick<AssistantCredential, "state" | "lastUsedAt" | "expiresAt">,
+  now: number,
 ) {
   if (credential.state === "revoked")
     return { label: "Revoked", tone: "idle" } as const;
   if (credential.state === "expired")
     return { label: "Expired", tone: "idle" } as const;
+  const days = calendarDay(credential.expiresAt) - calendarDay(now);
+  if (days <= 14)
+    return {
+      label:
+        days <= 0
+          ? "Expires today"
+          : `Expires in ${days} ${days === 1 ? "day" : "days"}`,
+      tone: "warning",
+    } as const;
   return credential.lastUsedAt === null
     ? ({ label: "Never used", tone: "neutral" } as const)
     : ({ label: "Connected", tone: "success" } as const);

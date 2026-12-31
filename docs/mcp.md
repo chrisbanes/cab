@@ -120,7 +120,11 @@ and where it runs:
 
 Each credential shows its state from the credential alone, since cab cannot see an
 agent's config: Connected (live and used, with when it was last used), Never used, Expired
-or Revoked. **Disconnect** on a connection on this machine confirms, then runs
+or Revoked. For its last 14 days, a live one reads "Expires in N days" instead, used or not,
+and "Expires today" on the last. To replace an agent's key on this machine, **Revoke** it and
+use **Connect agent**, which keeps its sources and delivery; for another machine,
+**Disconnect** it and connect it again, which does not carry over the old key's sources or
+delivery setting. **Disconnect** on a connection on this machine confirms, then runs
 `disconnect`'s steps there, for the credential the page showed: if the agent's token file
 now holds another, nothing changes and Settings asks to check the list. When the agent's
 executable is not on the service's `PATH`, it changes nothing and shows the command, and

@@ -98,16 +98,50 @@ test("a credential's dates say when it was issued, used, and expires or was revo
   );
 });
 
-test("a credential reads as connected, never used, expired or revoked from itself alone", () => {
+test("a credential reads as connected, never used, expired or revoked", () => {
+  const now = new Date(2026, 9, 1, 12).getTime();
   const state = (
     s: AssistantCredential["state"],
     lastUsedAt: number | null = null,
-  ) => credentialState({ state: s, lastUsedAt });
+    expiresAt = new Date(2026, 11, 1).getTime(),
+  ) => credentialState({ state: s, lastUsedAt, expiresAt }, now);
   assert.deepEqual(state("active", 1), { label: "Connected", tone: "success" });
   assert.deepEqual(state("active"), { label: "Never used", tone: "neutral" });
-  assert.deepEqual(state("expired", 1), { label: "Expired", tone: "idle" });
+  assert.deepEqual(state("expired", 1, now - 1), {
+    label: "Expired",
+    tone: "idle",
+  });
   assert.deepEqual(state("revoked", 1), { label: "Revoked", tone: "idle" });
-  assert.deepEqual(state("revoked"), { label: "Revoked", tone: "idle" });
+  assert.deepEqual(state("revoked", null, now), {
+    label: "Revoked",
+    tone: "idle",
+  });
+});
+
+test("a live credential warns of its expiry for its last 14 calendar days, used or not", () => {
+  // Across the autumn clock change where there is one, late in the day and early.
+  const now = new Date(2026, 9, 20, 23).getTime();
+  const state = (days: number, lastUsedAt: number | null) =>
+    credentialState(
+      {
+        state: "active",
+        lastUsedAt,
+        expiresAt: new Date(2026, 9, 20 + days, 23, 30).getTime(),
+      },
+      now,
+    );
+  for (const lastUsedAt of [1, null]) {
+    assert.equal(
+      state(15, lastUsedAt).label,
+      lastUsedAt === null ? "Never used" : "Connected",
+    );
+    for (const [days, label] of [
+      [14, "Expires in 14 days"],
+      [1, "Expires in 1 day"],
+      [0, "Expires today"],
+    ] as const)
+      assert.deepEqual(state(days, lastUsedAt), { label, tone: "warning" });
+  }
 });
 
 test("a credential is a host connection by its token file, a remote one by its agent's name", () => {
