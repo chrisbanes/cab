@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { access, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import {
+  access,
+  mkdir,
+  mkdtemp,
+  readdir,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
@@ -16,7 +23,7 @@ import {
   assistantTodayResponseSchema,
   vapidSubjectSchema,
 } from "../server/contracts.js";
-import { fetchPushTransport } from "../server/push.js";
+import { fetchPushTransport, loadOrCreateVapidKeys } from "../server/push.js";
 import { type Config, AssistantService } from "../server/service.js";
 import {
   createFixture,
@@ -2176,4 +2183,15 @@ test("only a signed-in page counts as the Mac app", async (t) => {
   ]);
   await s.evaluate();
   assert.equal(s.f.db.prepare("SELECT COUNT(*) AS n FROM alerts").get()!.n, 0);
+});
+
+test("racing creators keep one push key and leave no temporary file", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "cab-vapid-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, "push-vapid.json");
+  const keys = await Promise.all(
+    [1, 2, 3].map(() => loadOrCreateVapidKeys(file)),
+  );
+  assert.equal(new Set(keys.map((key) => key.publicKey)).size, 1);
+  assert.deepEqual(await readdir(dir), ["push-vapid.json"]);
 });

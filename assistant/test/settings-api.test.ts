@@ -342,6 +342,14 @@ test("the shared config writer replaces a file atomically as mode 0600", async (
   );
 });
 
+test("the shared config writer keeps mode 0600 under a restrictive umask", async (t) => {
+  const file = join((await createFixture(t)).dataDir, "written.json");
+  const umask = process.umask(0o277);
+  t.after(() => process.umask(umask));
+  await writeAtomic(file, "new\n");
+  assert.equal((await stat(file)).mode & 0o777, 0o600);
+});
+
 test("credentials issued in the same millisecond list in issue order", async (t) => {
   const s = await setup(t);
   const now = Date.now();

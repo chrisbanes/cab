@@ -7,9 +7,9 @@ import {
   sign,
 } from "node:crypto";
 import { constants } from "node:fs";
-import { link, lstat, open, unlink } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { lstat, open } from "node:fs/promises";
 import { z } from "zod";
+import { writeAtomic } from "./config-file.js";
 
 /**
  * Web Push for the assistant: RFC 8291 payload encryption and RFC 8292 VAPID on node:crypto,
@@ -225,7 +225,7 @@ async function readKeyFile(file: string): Promise<string | undefined> {
   }
 }
 
-/** The link() step creates the final name without replacing a file a racing creator made. */
+/** A key file a racing creator made is kept, not replaced. */
 async function createKeyFile(file: string): Promise<void> {
   // The full 32-byte scalar is kept as generated: ECDH.getPrivateKey() drops leading zero bytes.
   const privateKey = randomBytes(32);
@@ -237,28 +237,11 @@ async function createKeyFile(file: string): Promise<void> {
     privateKey: b64(privateKey),
     publicKey: b64(ecdh.getPublicKey()),
   })}\n`;
-  const temporary = join(
-    dirname(file),
-    `.${basename(file)}.${randomBytes(16).toString("hex")}.tmp`,
+  await writeAtomic(file, contents, false).catch(
+    (error: NodeJS.ErrnoException) => {
+      if (error.code !== "EEXIST") throw error;
+    },
   );
-  // Every path removes the temporary file, so a failed write never leaves key material behind.
-  try {
-    const handle = await open(temporary, "wx", 0o600);
-    try {
-      await handle.chmod(0o600);
-      await handle.writeFile(contents, { encoding: "utf8" });
-      await handle.sync();
-    } finally {
-      await handle.close();
-    }
-    try {
-      await link(temporary, file);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-    }
-  } finally {
-    await unlink(temporary).catch(() => undefined);
-  }
 }
 
 /**

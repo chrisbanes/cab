@@ -6,9 +6,10 @@ import {
   timingSafeEqual,
 } from "node:crypto";
 import { constants } from "node:fs";
-import { link, lstat, open, rename, unlink } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join } from "node:path";
+import { lstat, open } from "node:fs/promises";
+import { isAbsolute } from "node:path";
 import { z } from "zod";
+import { writeAtomic } from "./config-file.js";
 import type { Database } from "./db.js";
 
 const FORMAT = "cab-operator-auth";
@@ -227,52 +228,6 @@ function parsePasswordRecord(contents: string): PasswordRecord {
   return record as PasswordRecord;
 }
 
-async function writePasswordRecord(
-  authFile: string,
-  record: PasswordRecord,
-  randomBytes: RandomBytes,
-  replace: boolean,
-): Promise<void> {
-  if (!isAbsolute(authFile)) throw invalidAuthConfiguration();
-  const directory = dirname(authFile);
-  const contents = `${JSON.stringify(record)}\n`;
-  let temporaryFile: string | undefined;
-  let handle: Awaited<ReturnType<typeof open>> | undefined;
-  try {
-    // link() creates the final name without replacing a file created by a racing setup;
-    // rename() replaces an existing record atomically.
-    for (let attempt = 0; attempt < 5; attempt += 1) {
-      temporaryFile = join(
-        directory,
-        `.${basename(authFile)}.${random(randomBytes, 16).toString("hex")}.tmp`,
-      );
-      try {
-        handle = await open(temporaryFile, "wx", 0o600);
-        break;
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      }
-    }
-    if (!handle || !temporaryFile) throw invalidAuthConfiguration();
-    await handle.chmod(0o600);
-    await handle.writeFile(contents, { encoding: "utf8" });
-    await handle.sync();
-    await handle.close();
-    handle = undefined;
-    if (replace) await rename(temporaryFile, authFile);
-    else {
-      await link(temporaryFile, authFile);
-      await unlink(temporaryFile);
-    }
-    temporaryFile = undefined;
-  } catch {
-    throw new Error("Could not initialize assistant authentication");
-  } finally {
-    await handle?.close().catch(() => undefined);
-    if (temporaryFile) await unlink(temporaryFile).catch(() => undefined);
-  }
-}
-
 export class PasswordAuth {
   private readonly origins: ReadonlySet<string>;
 
@@ -340,21 +295,17 @@ export class PasswordAuth {
         throw invalidAuthConfiguration();
       const salt = random(randomBytes, SALT_LENGTH);
       const verifier = await deriveVerifier(password, salt);
-      await writePasswordRecord(
-        authFile,
-        {
-          format: FORMAT,
-          version: 1,
-          algorithm: "scrypt",
-          cost: SCRYPT_COST,
-          blockSize: SCRYPT_BLOCK_SIZE,
-          parallelism: SCRYPT_PARALLELISM,
-          salt: salt.toString("base64url"),
-          verifier: verifier.toString("base64url"),
-        },
-        randomBytes,
-        replace,
-      );
+      const record: PasswordRecord = {
+        format: FORMAT,
+        version: 1,
+        algorithm: "scrypt",
+        cost: SCRYPT_COST,
+        blockSize: SCRYPT_BLOCK_SIZE,
+        parallelism: SCRYPT_PARALLELISM,
+        salt: salt.toString("base64url"),
+        verifier: verifier.toString("base64url"),
+      };
+      await writeAtomic(authFile, `${JSON.stringify(record)}\n`, replace);
     } catch {
       throw new Error("Could not initialize assistant authentication");
     }

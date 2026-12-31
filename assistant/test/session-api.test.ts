@@ -320,3 +320,13 @@ test("the session cookie lasts as long as the sign-in and stays HttpOnly and Sam
   assert.equal(login.status, 200);
   assert.deepEqual(attributes(login), expected);
 });
+
+test("a refused password setup names no path or cause", async (t) => {
+  const { authFile } = await clockedAuth(t);
+  await assert.rejects(
+    PasswordAuth.initialize(authFile, "other"),
+    (error: Error) =>
+      error.message === "Could not initialize assistant authentication" &&
+      error.cause === undefined,
+  );
+});

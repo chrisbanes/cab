@@ -1,5 +1,4 @@
 import { execFile } from "node:child_process";
-import { randomUUID } from "node:crypto";
 import {
   access,
   chmod,
@@ -11,7 +10,6 @@ import {
   readdir,
   readFile,
   realpath,
-  link,
   rename,
   rm,
   stat,
@@ -24,6 +22,7 @@ import { basename, dirname, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { canonicalLoopbackOrigin, servedOrigins } from "./auth.js";
+import { writeAtomic } from "./config-file.js";
 import { acquire } from "./service.js";
 import { defaultUnitDir, systemd } from "./service-systemd.js";
 
@@ -487,17 +486,13 @@ class ServiceCommand {
     await writeAtomic(this.jobFile, text);
     const activation = this.activationFile(job.label);
     await mkdir(dirname(activation), { recursive: true });
-    const temp = `${activation}.${randomUUID()}.tmp`;
-    try {
-      await writeFile(temp, text, { mode: 0o600 });
-      await link(temp, activation).catch((error: NodeJS.ErrnoException) => {
+    await writeAtomic(activation, text, false).catch(
+      (error: NodeJS.ErrnoException) => {
         throw error.code === "EEXIST"
           ? new Error(`${activation} was created by another job meanwhile`)
           : error;
-      });
-    } finally {
-      await rm(temp, { force: true });
-    }
+      },
+    );
   }
 
   /** Removes the activation file only while it is this data directory's own. */
@@ -845,17 +840,6 @@ class ServiceCommand {
     this.print(
       `Uninstalled ${label}; the data directory, password, snapshots and logs are kept`,
     );
-  }
-}
-
-async function writeAtomic(file: string, text: string): Promise<void> {
-  const temp = `${file}.${randomUUID()}.tmp`;
-  try {
-    await writeFile(temp, text, { mode: 0o600 });
-    await rename(temp, file);
-  } catch (error) {
-    await rm(temp, { force: true });
-    throw error;
   }
 }
 
