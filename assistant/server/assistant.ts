@@ -1440,13 +1440,32 @@ export class Assistant {
   }
 
   /**
+   * The threads `today` shows something from: an open question, a failed reply not marked done,
+   * an answer in the sent window, or an agent message for the reading list. It may select more
+   * than are shown (a native question whose turn has ended), never fewer.
+   */
+  private todayThreadIds(now: number): Set<string> {
+    const rows = this.db
+      .prepare(
+        `SELECT t.threadId FROM questions q JOIN tasks t ON t.id = q.taskId
+          WHERE (q.status = 'open' AND q.dismissedAt IS NULL AND t.state = 'open' AND ${unexpired})
+            OR (q.status = 'answered' AND q.answeredAt > ?)
+            OR q.id IN (SELECT decisionId FROM replies WHERE status = 'failed' AND acknowledgedAt IS NULL)
+        UNION SELECT threadId FROM messages WHERE author = 'agent'`,
+      )
+      .all(now, now - sentWindowMs) as { threadId: string }[];
+    return new Set(rows.map((row) => row.threadId));
+  }
+
+  /**
    * Every open decision no snooze hides, oldest first, including archived threads' and those at
    * risk despite a snooze; then the snoozed ones with when they wake; and each thread's latest
    * shown reply to read; and the answers given in the last 24 hours, newest first.
    */
   async today(access: AssistantAccess): Promise<AssistantTodayResponse> {
     const clock = this.clock();
-    const threads = await this.all(access, clock);
+    const wanted = this.todayThreadIds(clock.now);
+    const threads = await this.all(access, clock, (t) => wanted.has(t.id));
     // Questions asked in the same millisecond keep the order they were asked, across threads.
     const asked = new Map(
       (
