@@ -50,7 +50,8 @@ export function filesClash(a: readonly string[], b: readonly string[]) {
 
 /**
  * Why `task` may not be started, or merged, now; none means it may. `tasks` are its repository's,
- * and `approved` says the merge question named is an answered one about this task.
+ * and `approved` says the merge question named is about this task and answered with exactly the
+ * option marked as approving it.
  */
 export function mayI(
   task: ControlTask,
