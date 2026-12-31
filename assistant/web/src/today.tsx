@@ -1371,6 +1371,7 @@ export function DecisionCard({
             describedByContext={!!context && index === 0}
             answer={answer}
             showKeys={keyed !== null}
+            approves={decision.approvesMerge}
             tap={q === tap}
             chosen={chosen}
             onTap={answerOption}
@@ -1718,6 +1719,7 @@ function Question({
   describedByContext,
   answer,
   showKeys,
+  approves,
   tap,
   chosen,
   onTap,
@@ -1733,6 +1735,8 @@ function Question({
   answer: QuestionAnswers[string];
   /** Keys 1 to 9 choose its options, so each shows its key. */
   showKeys: boolean;
+  /** The option that approves the task's merge; undefined when none does. */
+  approves: string | undefined;
   /** Its options are buttons, and a tap answers with one. */
   tap: boolean;
   /** The option a tap chose, shown chosen as the question leaves. */
@@ -1786,6 +1790,9 @@ function Question({
         <InlineText text={option.label} />
         {q.recommended?.includes(option.id) && (
           <span className="decision-recommended"> Recommended</span>
+        )}
+        {approves === option.id && (
+          <span className="decision-approves"> · Approves the merge</span>
         )}
       </span>
       {option.description && (

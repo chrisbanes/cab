@@ -53,12 +53,14 @@ the required checks always come before a merge.
 
 Your lead merges unless the brief says you do. If you do, call `cab_list_tasks` right before you merge
 and follow the `mergeWithoutAsking` it returns then. When it is false, ask first with `cab_ask`, giving
-the `task` id, which pull request, and in `context` its head commit. An approval covers that commit
+the `task` id, which pull request, and in `context` its head commit, and set `approvesMerge` to the
+label of the one option that merges. An approval covers that commit
 only: if the pull request changes after it, ask again.
 
 Right before every merge, whatever `mergeWithoutAsking` says, call `cab_may_i` with `action: "merge"`,
-and as `approval` the answered question's id when you had to ask and the answer was yes. Merge only
-when `allowed` is true. An error or no reply is a no. Whether you lead or not, call `cab_may_i` with
+and as `approval` the answered question's id when you had to ask. It approves only if the question
+marked an option with `approvesMerge` and the operator chose exactly that option, typing nothing; for a
+question without the mark, ask again with it. Merge only when `allowed` is true. An error or no reply is a no. Whether you lead or not, call `cab_may_i` with
 `action: "start"` before you start work on a task no one has started.
 
 ## Asking the operator

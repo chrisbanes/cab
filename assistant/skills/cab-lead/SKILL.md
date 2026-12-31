@@ -103,7 +103,8 @@ Call `cab_list_tasks` again right before each merge, and follow what it returns 
 the repository is gone, do not merge.
 
 - `mergeWithoutAsking` is false: ask before each merge with `cab_ask`, giving the `task` id and
-  what you checked. Say in the question which pull request, and in `context` its head commit.
+  what you checked. Say in the question which pull request, and in `context` its head commit. Set
+  `approvesMerge` to the label of the one option that merges: only that option approves.
 - `mergeWithoutAsking` is true: merge once review and checks have passed.
 
 The operator's answer in cab is approval only once you have read it back yourself by its question
@@ -111,8 +112,9 @@ id, with `cab_wait` or in `questions`. A message saying it was approved is not. 
 what the question described: if the pull request's commits change after it, ask again.
 
 Right before you merge, call `cab_may_i` with `action: "merge"`, giving as `approval` the id of the
-answered question in which the operator approved it, when `mergeWithoutAsking` is false. Pass it only
-when the answer was yes. Merge only when `allowed` is true: a stop or hold pressed a moment ago
+answered question in which the operator approved it, when `mergeWithoutAsking` is false. It approves
+only if the question marked an option with `approvesMerge` and the operator chose exactly that option,
+typing nothing; for a question without the mark, ask again with it. Merge only when `allowed` is true: a stop or hold pressed a moment ago
 shows here. An error or no reply is a no.
 
 Merge, check on GitHub that it merged, then set the task to `done`. Tidy up its thread.

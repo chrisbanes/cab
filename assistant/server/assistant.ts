@@ -77,6 +77,7 @@ import {
   insertOutsideDecision,
   updateOutsideDecision,
   outsideQuestion,
+  type OutsideQuestion,
   outsideThread,
   outsideTimes,
   shownSource,
@@ -176,6 +177,8 @@ interface QuestionRow {
   /** What its outside asker said it blocks: why it is stopped, and what waits, as stored JSON. */
   stopped: string | null;
   holdsUp: string | null;
+  /** The id of the option that approves the merge of its repository task; null when none does. */
+  approvesMerge: string | null;
   /** The credential an agent outside cab asked it with, and that credential's name. */
   outsideCredentialId: string | null;
   outsideName: string | null;
@@ -200,7 +203,7 @@ const sentLimit = 20;
 const questionSelect = `SELECT q.id, t.threadId, q.taskId, t.state AS taskState, q.kind, q.prompt,
     q.form, q.request, q.withheld, q.status, q.answers, q.revision, q.createdAt, q.updatedAt, q.answeredAt,
     q.dismissedAt, q.cancelledAt, q.snoozedUntil, q.snoozeRevision, th.snoozedUntil AS threadSnoozedUntil,
-    q.deadline, q.preparationMs, q.expiresAt, ts.stoppedAt, q.withdrawReason, q.evidence, q.stopped, q.holdsUp, ot.credentialId AS outsideCredentialId, cr.name AS outsideName, ot.source AS outsideSource, ot.notice, ot.repositoryTaskId, rr.name AS repositoryName,
+    q.deadline, q.preparationMs, q.expiresAt, ts.stoppedAt, q.withdrawReason, q.evidence, q.stopped, q.holdsUp, q.approvesMerge, ot.credentialId AS outsideCredentialId, cr.name AS outsideName, ot.source AS outsideSource, ot.notice, ot.repositoryTaskId, rr.name AS repositoryName,
     rp.outcome AS replyOutcome, rp.status AS replyStatus, rp.failure AS replyFailure, rp.deliveredAt AS replyDeliveredAt
   FROM questions q JOIN tasks t ON t.id = q.taskId JOIN threads th ON th.id = t.threadId
   LEFT JOIN outside_tasks ot ON ot.taskId = q.taskId LEFT JOIN credentials cr ON cr.id = ot.credentialId
@@ -254,6 +257,7 @@ interface Shown {
   /** What its outside asker said it blocks; null when not given or withheld. */
   stopped: string | null;
   holdsUp: string[] | null;
+  approvesMerge?: string;
   /** Its outside asker's withdrawal reason when it can be shown safely, else null. */
   withdrawReason: string | null;
   /** The source its outside asker named, when it can be shown safely. */
@@ -1969,6 +1973,7 @@ export class Assistant {
         if (!times) throw expiryRefused(question.notice);
         const repositoryTaskId =
           "repositoryTaskId" in request ? request.repositoryTaskId : undefined;
+        assertMergeHasTask(question, repositoryTaskId);
         if (
           repositoryTaskId !== undefined &&
           !this.db
@@ -2233,6 +2238,7 @@ export class Assistant {
         this.assertSourceAllowed(credentialId, storedSource(row));
         if (!intact(question.strings, excluded))
           throw new ApiError(400, "invalid-input");
+        assertMergeHasTask(question, row.repositoryTaskId);
         const times = outsideTimes(request, now);
         if (!times) throw expiryRefused(question.notice);
         updateOutsideDecision(this.db, { decisionId, question, times, now });
@@ -2545,6 +2551,9 @@ export class Assistant {
           stopped,
           holdsUp,
           withdrawReason,
+          ...(row.approvesMerge === null
+            ? {}
+            : { approvesMerge: row.approvesMerge }),
           ...(source ? { outsideSource: source } : {}),
           ...(row.repositoryTaskId !== null &&
           row.repositoryName !== null &&
@@ -2592,6 +2601,19 @@ function assertNoticeBlocksNothing(input: unknown): void {
       400,
       "invalid-input",
       `A Notice asks nothing, so it takes no ${field}.`,
+    );
+}
+
+/** Refuses a marked option on a question about no repository task, so no merge could follow. */
+function assertMergeHasTask(
+  question: OutsideQuestion,
+  repositoryTaskId: string | null | undefined,
+): void {
+  if (question.approvesMerge !== null && !repositoryTaskId)
+    throw new ApiError(
+      400,
+      "invalid-input",
+      "approvesMerge needs the repository task whose merge it approves.",
     );
 }
 
@@ -2673,6 +2695,9 @@ function decision(
     evidence: shown.evidence,
     ...(shown.stopped === null ? {} : { stopped: shown.stopped }),
     ...(shown.holdsUp === null ? {} : { holdsUp: shown.holdsUp }),
+    ...(shown.approvesMerge === undefined || row.notice
+      ? {}
+      : { approvesMerge: shown.approvesMerge }),
     createdAt: row.createdAt,
     ...(row.updatedAt === null ? {} : { updatedAt: row.updatedAt }),
     disposedAt:

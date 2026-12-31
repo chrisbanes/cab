@@ -479,6 +479,8 @@ export const migrations: readonly string[] = [
     FOREIGN KEY (decisionId, deadline, preparationMs)
       REFERENCES alerts(decisionId, deadline, preparationMs)
   );`,
+  // The id of the option that approves the merge of the question's repository task.
+  "ALTER TABLE questions ADD COLUMN approvesMerge TEXT;",
 ];
 
 /** The newest schema this build writes. */
