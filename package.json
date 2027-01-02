@@ -55,7 +55,7 @@
     "@types/react-dom": "19.3.0",
     "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",
-    "lucide-react": "1.96.0",
+    "lucide-react": "1.97.0",
     "npm-run-all2": "9.1.0",
     "playwright": "1.66.1",
     "react": "19.3.1",
